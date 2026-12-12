@@ -1,0 +1,53 @@
+.route-card{border:1px solid #cadebf;border-radius:18px;background:#eff7e5;overflow:hidden;color:var(--ink);text-align:left;flex:none}
+.route-card summary{display:flex;align-items:center;gap:10px;list-style:none;padding:10px 15px;cursor:pointer;font-size:1.04rem;font-weight:850;color:#185936}
+.route-card summary::-webkit-details-marker{display:none}
+.route-card summary:focus-visible{outline-offset:-4px;outline:3px solid #f5a219}
+.route-card summary:hover{background:#e6f2d8}
+.route-card summary img{width:34px;height:32px}
+.route-card summary svg{margin-left:auto;width:18px;height:18px}
+.route-card[open] summary svg{transform:rotate(180deg)}
+.trip-body{padding:0 15px 15px;display:grid;gap:12px;line-height:1.38}
+.trip-body .trip-switch{display:flex;align-items:center;gap:9px;padding:6px 1px;cursor:pointer;font-size:.94rem;font-weight:690}
+.trip-body .trip-switch input{margin:0;width:19px;height:19px;flex:none;accent-color:var(--green)}
+.trip-prediction,.trip-head,.trip-numbers>div{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:3px 10px}
+.trip-prediction{padding:10px 13px;background:#d7edc6;border-radius:12px;font-size:1rem;font-weight:740}
+.trip-prediction b{font-size:1.14rem}
+.trip-body .trip-loss{color:#ae341e}
+.itinerary{display:flex;gap:10px;align-items:flex-start;padding:4px 0}
+.itinerary+.itinerary{border-top:1px solid #d4e6c8;padding-top:14px}
+.trip-n{color:white;background:#28774b;border-radius:50%;width:25px;height:25px;display:grid;place-items:center;font-size:.875rem;font-weight:800;flex:none}
+.trip-info{flex:1;min-width:0}
+.trip-head{font-size:1rem}
+.trip-head b{color:#167544}
+.trip-body .trip-sub,.trip-body .trip-note{color:#49644f;font-weight:580;font-size:.91rem;line-height:1.42;text-align:left;margin:0}
+.trip-info ol{padding:0;margin:5px 0 0;list-style:none;font-size:.96rem}
+.trip-info li{padding:2px 0}
+.trip-numbers{display:grid;gap:6px;background:var(--tile);border-radius:14px;padding:13px;font-size:.94rem}
+.trip-numbers .trip-total{border-top:1px solid #e1e9d9;padding-top:8px;margin-top:3px}
+.trip-body .trip-alert{background:#ffedcf;color:#874219;font-size:.94rem;padding:10px 12px;border-radius:12px}
+.rain-hero{display:grid;place-items:center;color:#326786}
+.rain-hero svg{width:78%;height:78%}
+details.route-card{padding:0}
+details.route-card[open] summary{margin-bottom:0}
+.trip-body .trip-sub{margin-top:3px}
+.trend{background:#eef5e6;padding:13px 16px 15px}
+.trend-limits,.trend output{display:flex;gap:6px;justify-content:space-between;flex-wrap:wrap;font-size:.88rem;font-weight:670;color:#415f49;line-height:1.4}
+.trend-plot{position:relative;height:88px;margin:4px 3px 29px}
+.trend-plot svg{width:100%;height:100%;display:block;overflow:visible}
+.trend-day{position:absolute;left:var(--px);top:0;height:calc(100% + 25px);transform:translateX(-50%);width:13%;border-radius:9px;color:#45604b;font-size:.875rem}
+.trend-day:not(:disabled):active{transform:translateX(-50%)}
+.trend-day:hover,.trend-day:focus-visible{background:#24714612}
+.trend-day:before{content:"";position:absolute;top:calc(var(--py)*.77876);left:50%;width:8px;height:8px;border-radius:50%;border:2px solid #258152;background:white;transform:translate(-50%,-50%)}
+.trend-day[aria-pressed=true]{color:#135a34}
+.trend-day[aria-pressed=true]:before{width:11px;height:11px;background:#238750;border-color:white;box-shadow:0 0 0 2px #268352}
+.trend-day span{position:absolute;bottom:1px}
+.trend output{background:#fffdf5;border-radius:10px;padding:7px 10px;color:#234f36}
+@media(max-width:425px){.trend{padding-inline:10px}.trend-day{width:14%}}
+@media(prefers-reduced-motion:reduce){.tag i,.spinner,.toast,.burst,.route,.milking img{animation:none!important}.burst{display:none}}
+body.reduce .tag i,body.reduce .spinner,body.reduce .toast,body.reduce .burst,body.reduce .route,body.reduce .milking img{animation:none!important}
+body.reduce .burst{display:none}
+.transfer{display:flex;gap:9px;flex-wrap:wrap}
+.transfer button{flex:1;min-width:112px;font-size:.94rem}
+.transfer input[hidden]{display:none!important}
+#importError:empty{display:none}
+#importError{color:#a0441f;font-size:.94rem}

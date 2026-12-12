@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#215441">
+<meta name="description" content="Молочная долина. Развивайте ферму, планируйте выпуск молочных продуктов и поставки в магазины. Экономическая игра по мотивам брендов «Логики молока».">
+<title>Молочная долина · Логика молока</title>
+<link rel="icon" href="assets/cow.webp">
+<link rel="preload" href="assets/valley.webp" as="image">
+<link rel="stylesheet" href="style.css">
+<script defer src="sim.js"></script>
+<script defer src="map.js"></script>
+<link rel="stylesheet" href="routes.css">
+<script defer src="routes.js"></script>
+<script defer src="game.js"></script>
+</head>
+<body>
+<main id="screen" aria-label="Молочная долина">
+ <div id="camera">
+  <div id="world">
+   <img id="valley" src="assets/valley.webp" alt="Пастбище с коровами, красная ферма, молокозавод, магазин и склад в Молочной долине" draggable="false" fetchpriority="high">
+   <div id="additions"></div>
+   <canvas id="life" aria-hidden="true"></canvas>
+   <div id="targets"></div>
+   <div id="freight"></div>
+  </div>
+ </div>
+ <div id="sunset"></div>
+ <div id="hud">
+  <header>
+   <button class="tile brand" data-act="profile" aria-label="Моя ферма"><img src="assets/logo.svg" alt="Логика молока"></button>
+   <div class="tile stats" id="stats"></div>
+   <div class="right-top">
+    <button class="tile clock" data-act="weather" id="clock"></button>
+    <button class="tile gear circle" data-act="settings" aria-label="Настройки" id="gear"></button>
+   </div>
+  </header>
+  <div class="rail">
+   <div class="tile zoom">
+    <button data-act="plus" aria-label="Приблизить карту"></button>
+    <button data-act="minus" aria-label="Отдалить карту"></button>
+   </div>
+   <button class="tile circle focus" data-act="center" aria-label="Центрировать карту"></button>
+  </div>
+  <footer>
+    <button id="task" class="tile" data-act="guide"></button>
+    <nav class="tile" id="dock" aria-label="Разделы игры"></nav>
+    <button class="endturn" data-act="end"></button>
+  </footer>
+ </div>
+</main>
+<dialog id="modal" aria-labelledby="title">
+ <div id="panel"></div>
+</dialog>
+<div id="notice" role="status" aria-live="polite"></div>
+<noscript>Для игры включите JavaScript в браузере.</noscript>
+</body>
+</html>
