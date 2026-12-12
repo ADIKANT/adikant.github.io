@@ -74,7 +74,7 @@ function track(m){
  ]
  const poor=[
   [rain?'Лужи у мельницы':'Кочки у мельницы','В кузове позвякивают бутылки.',0],
-  ['Деревянный мост','Под колёсами старые доски.',0],
+  m.c.bridge?['Каменный мост','Стройка позади. Едем без рывков до конца моста.',1]:['Деревянный мост','Под колёсами старые доски.',0],
   ['Озёрная тропа','Дорога вьётся вдоль камышей.',1],
   ['Переезд у леса','На стыках рельсов кузов может подскочить.',0]
  ]
@@ -139,6 +139,8 @@ function create(kind,c={}){
  case 'feed':{
   const fav=m.fav=clamp(int(m.cow.favorite),0,2)
   m.recipes=[[0,fav],[0,1+rng(2),fav],[0,...shuffle([1,2],rng),fav]]
+  if(c.intro)m.recipes.pop()
+  else if(c.quickFeed)m.recipes=m.recipes.slice(-1)
   break
  }
  case 'milk':
@@ -170,6 +172,8 @@ function create(kind,c={}){
   break
  case 'load':
   m.crates=crateInfo(rng);m.selected=-1
+  m.pool=!c.mode||c.mode==='pool'
+  if(!m.pool)m.crates=m.crates.filter(x=>x.stop<=clamp(int(c.quantity,1),1,4))
   break
  case 'lab':
   m.target=qualities([rng(3),rng(3),rng(3),rng(3)])
@@ -219,7 +223,7 @@ function press(m,action){
   if(confirm&&picks.length===want.length){
    const count=want.filter((v,k)=>picks[k]===v).length
    scores.push(100*count/want.length)
-   if(scores.length===3)return answer(average(scores),average(scores)===100?'Все три угощения пришлись по вкусу!':'Три порции собраны. Корова сыта и довольна.')
+   if(scores.length===m.recipes.length)return answer(average(scores),average(scores)>=85?(m.c.quickFeed?'Узнала знакомое угощение!':'Запомнили любимый завтрак. Со следующего раза хватит одной порции.'):'Корова сыта и довольна.')
    flash(m,count===want.length?'Вкусно! Соберите следующую порцию.':'Угадано '+count+' из '+want.length+'. Проверьте порядок.',count===want.length)
    picks.length=0
   }
@@ -268,7 +272,7 @@ function press(m,action){
   break
  }
  case 'load':{
-  if(i>=0&&i<4&&!picks.some(a=>a.i===i))m.selected=i
+  if(i>=0&&i<m.crates.length&&!picks.some(a=>a.i===i))m.selected=i
   if((i===4||i===5)&&m.selected!==-1){
    const temp=i===4?2:5
    if(picks.filter(x=>x.temp===temp).length>=2)return
@@ -279,10 +283,10 @@ function press(m,action){
    if(m.selected!==-1)m.selected=-1
    else if(picks.length)picks.pop()
   }
-  if(confirm&&picks.length===4){
+  if(confirm&&picks.length===m.crates.length){
    const grades=picks.map((entry,index)=>{
     const crate=m.crates[entry.i]
-    return (crate.temp===entry.temp?50:0)+(crate.stop===4-index?50:0)
+    return (crate.temp===entry.temp?50:0)+(crate.stop===m.crates.length-index?50:0)
    })
    const result=average(grades)
    return answer(result,result===100?'Ящики в нужном порядке. Можно ехать!':'Кладовщик помог расставить ящики перед выездом.')
@@ -361,7 +365,7 @@ function bubbles(m){
  case 'milk':return text(m.cow.name||'Бурёнка')
  case 'mill':return 'Ветер '+m.winds[m.scores.length]+' м/с'
  case 'drive':return m.started?routeNames[paths.indexOf(m.route)]:text(m.c.buyer||'Доставка')
- case 'load':return 'Сборный рейс'
+ case 'load':return m.c.mode==='own'?'Свой фургон':m.c.mode==='hire'?'Наёмный фургон':'Сборный рейс'
  case 'lab':return text(m.c.product||'Пробная партия')
  case 'trade':return text(m.c.buyer||'Магазин')
  }
@@ -389,7 +393,7 @@ function feedPanel(m){
   return '<span class="mini-place '+(state?'mini-'+state:'')+'">'+icon(ready?foodIcons[m.picks[j]]:pic)+(ready?'<i>'+(ok?icon('tick'):'×')+'</i>':'')+'</span>'
  }).join('')+'</div>'
  const food=row(names.map((name,i)=>button('pick'+i,icon(foodIcons[i])+name,'mini-food',m.picks.length===want.length)),'mini-ingredients')
- return progress(m,'Порция',3)+prompt('Соберите слева направо. '+icon('heart')+' означает любимое угощение — '+favorite+'.')+
+ return progress(m,'Порция',m.recipes.length)+prompt('Соберите слева направо. '+icon('heart')+' означает любимое угощение — '+favorite+'.')+
  shelf+food+note(m,m.picks.length===want.length?'Порция готова, пора угощать!':m.picks.length?'Всё верно! Теперь добавьте следующий кусочек.':'Начните с сена. Последний кусочек самый вкусный!')+
  pair(undo(!m.picks.length),primary('Угостить',m.picks.length!==want.length))
 }
@@ -439,16 +443,18 @@ function loadPanel(m){
  const order=row(m.crates.map((crate,i)=>{
   const used=m.picks.findIndex(q=>q.i===i)
   return button('pick'+i,(used!==-1?icon('tick'):icon('box'))+'<b>№ '+crate.stop+'</b><small>+'+crate.temp+' °C</small>',
-   'mini-crate',used!==-1,'Ящик для остановки '+crate.stop+', плюс '+crate.temp+' градусов',m.selected===i)
+   'mini-crate',used!==-1,((m.pool?'Ящик для остановки ':'Груз номер ')+crate.stop)+', плюс '+crate.temp+' градусов',m.selected===i)
  }))
  const chambers=row([2,5].map((temp,i)=>{
   const content=m.picks.filter(x=>x.temp===temp)
   return button('pick'+(i+4),'<b>+'+temp+' °C</b><span>'+[0,1].map(k=>content[k]?'№ '+m.crates[content[k].i].stop:'·').join(' / ')+'</span>','mini-zone mini-zone'+i,m.selected<0||content.length===2,'Отсек плюс '+temp+' градусов, занято '+content.length+' из 2')
  }))
- const info=filled===4?'Сверьте номера перед отправкой.':m.selected>=0?'Выберите отсек с температурой ящика.':'Выберите ящик для остановки № '+(4-filled)+'.'
- return line(label('Порядок погрузки')+tag(filled+' из 4'))+
- prompt('Первый заказ ставим у двери. Грузите от № 4 к № 1, сверяясь с температурой.')+
- order+chambers+note(m,info)+pair(undo(!filled&&m.selected<0),primary('Закрыть кузов',filled!==4))
+ const size=m.crates.length
+ const info=filled===size?'Сверьте номера перед отправкой.':m.selected>=0?'Выберите отсек с нужной температурой.':'Выберите груз № '+(size-filled)+'.'
+ const instruction=m.pool?'Едем вместе с соседями. Наш заказ выгрузят первым. Грузите от № 4 к № 1 по температуре.':
+  size===1?'Один ящик. Поставьте его в отсек с нужной температурой.':'Вся партия для одного магазина. Грузите от № '+size+' к № 1 по температуре.'
+ return line(label('Порядок погрузки')+tag(filled+' из '+size))+
+ prompt(instruction)+order+chambers+note(m,info)+pair(undo(!filled&&m.selected<0),primary('Закрыть кузов',filled!==size))
 }
 function labPanel(m){
  const amounts=qualities(m.picks)
@@ -939,12 +945,19 @@ function mount(host,kind,context={},finish){
  const get=sel=>root.querySelector(sel),form=get('.mini-playbody')
  const canvas=get('canvas'),g=canvas.getContext?.('2d')
  get('.mini-photo').style.cssText=backdrop(sets[kind])
- let stopped=false,frameId=0,last=0,lastDraw=-1,pointer=null
+ let stopped=false,frameId=0,last=0,lastDraw=-1,pointer=null,beatButton=null
  function schedule(){
   if(animate&&!stopped&&!doc.hidden&&!frameId)frameId=win.requestAnimationFrame(frame)
  }
  function shift(){
   if(pointer)pointer.style.left=milkPosition(m,m.t)+'%'
+  if(beatButton){
+   const hold=!m.manual&&m.flash==='next'&&m.t-m.fx<.4
+   if(hold!==beatButton.disabled){
+    beatButton.disabled=hold
+    beatButton.textContent=hold?'Следующий такт…':'Доить'
+   }
+  }
  }
  function draw(){
   if(!g?.setTransform||typeof Path2D==='undefined')return
@@ -1002,6 +1015,7 @@ function mount(host,kind,context={},finish){
    next.focus({preventScroll:true})
   }
   pointer=kind==='milk'?get('.mini-pointer'):null
+  beatButton=pointer?get('[data-mini="next"]'):null
   shift();draw()
  }
  function move(e){

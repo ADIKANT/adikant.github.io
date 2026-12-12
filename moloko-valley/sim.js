@@ -3,8 +3,8 @@ const Dairy=(()=>{
 'use strict'
 const server=typeof module!=='undefined'&&module.exports
 const data=server?require('./content.js'):MilkBook
-const mixins=server?['calendar','herd','works','market','dispatch','village','awards'].map(name=>require('./'+name+'.js')):
- [DairyCalendar,DairyHerd,DairyWorks,DairyMarket,DairyDispatch,DairyVillage,DairyAwards]
+const mixins=server?['calendar','herd','works','market','dispatch','fleet','village','awards','neighbors','strategy'].map(name=>require('./'+name+'.js')):
+ [DairyCalendar,DairyHerd,DairyWorks,DairyMarket,DairyDispatch,DairyFleet,DairyVillage,DairyAwards,DairyNeighbors,DairyStrategy]
 const {products,buildings,staff,levels}=data
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x))
 const sum=(a,f)=>a.reduce((r,x)=>r+f(x),0)
@@ -65,7 +65,7 @@ function assetValue(s){
 }
 function overhead(s){
  const b=s.buildings
- return 78+42*s.cows.length+48*b.works+32*b.cold+34*b.garage+24*b.lab+10*b.mill+sum(staff,x=>s.staff[x.id]?x.wage:0)
+ return 78+42*s.cows.length+48*b.works+32*b.cold+34*b.garage+24*b.lab+10*b.mill+D.wages(s)
 }
 function credit(s,pay=false){
  if(pay){
@@ -84,38 +84,7 @@ function employ(s,i){
  if(!Number.isInteger(i)||!a||s.buildings[a.building]<a.level||s.total.ship<5)return false
  s.staff[i]=!s.staff[i];return true
 }
-function auto(s){
- if(!s.staff.some(Boolean)||s.today.minutes>=795)return
- if(s.staff[3]){
-  const missing=D.feedNeed(s)-s.feed-D.reserved(s,'feed')
-  if(missing>0){
-   const n=Math.min(4,Math.ceil(missing/40)),a=D.buyInfo(s,0,'feed',n)
-   if(!a.why&&a.cost<=s.budget-s.today.autoSpent&&D.buy(s,0,'feed',n))s.today.autoSpent+=a.cost
-  }
-  if(!s.orders.some(o=>o.accepted)){
-   const possible=s.orders.filter(o=>o.q<=D.capacity(s)&&D.stock(s,o.p)+Math.floor((D.raw(s)+D.reserved(s,'raw')+D.milkInfo(s).qty)/products[o.p].raw)>=o.q)
-    .map(o=>({o,net:o.q*(o.unit-D.unitCost(s,o.p)-products[o.p].raw*28)-D.freight(s,o,D.bestMode(s,o)).freight})).sort((a,b)=>b.net-a.net)
-   if(possible[0]?.net>0)D.accept(s,possible[0].o.id)
-  }
- }
- if(s.staff[0]&&D.unmilked(s).length&&s.buildings.barn){
-  for(const c of D.unmilked(s))D.pet(s,c.id)
-  if(!D.milkInfo(s).why)D.milk(s)
-  else if(s.feed>=D.feedNeed(s))for(const c of D.unmilked(s))D.milk(s,c.id)
- }
- const targets=s.orders.slice().sort((a,b)=>Number(b.accepted)-Number(a.accepted)||a.until-b.until)
- if(s.staff[2])for(const o of targets)if(o.accepted)D.ship(s,o.id)
- if(s.staff[1]){
-  for(const o of s.orders.slice().sort((a,b)=>Number(b.accepted)-Number(a.accepted))){
-   const coming=sum(s.jobs,j=>j.lot?.p===o.p?j.qty:0)
-   const need=o.q-D.stock(s,o.p,data.shops[o.store].standard)-coming
-   if(need<1)continue
-   const select=data.shops[o.store].standard>D.plan(s,o.p,1).quality
-   const n=Math.min(need,D.plan(s,o.p,1,select).max)
-   if(n>0&&D.plan(s,o.p,n,select).quality>=data.shops[o.store].standard&&D.produce(s,o.p,n,select))break
-  }
- }
-}
+const auto=D.auto
 function nextAt(s){
  return Math.min(s.jobs[0]?.end??Infinity,s.building?.end??Infinity)
 }
@@ -170,7 +139,7 @@ function closeDay(s){
  if(a.interest)book(s,-a.interest,'Проценты')
  book(s,-a.overhead,'Содержание и зарплаты')
  D.collectHonors(s)
- D.herdNight(s);D.closeCompetition(s)
+ D.herdNight(s);D.closeCompetition(s);D.clientsNight(s)
  s.lots=s.lots.filter(l=>l.end>s.day);s.total.profit+=a.profit;s.total.waste+=a.waste
  s.streak=t.done.length&&!a.fines?s.streak+1:0;s.bestStreak=Math.max(s.streak,s.bestStreak)
  const record={...a,expire:a.expire.length,day:s.day,quotes:products.map((_,i)=>D.quote(s,i)),event:s.story?.id??-1,
@@ -184,6 +153,7 @@ function closeDay(s){
  s.due=s.due.filter(d=>d.day>s.day)
  D.suppliesMorning(s);D.villageMorning(s);D.leagueMorning(s)
  s.orders=s.orders.filter(o=>o.accepted&&o.until>=s.day).concat(D.orders(s))
+ D.addShelfOrder(s)
  while(s.jobs.length&&s.jobs[0].end<=now(s))process(s,s.jobs.shift())
  D.finishBuild(s)
  if((s.day-1)%14===0){

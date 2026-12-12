@@ -270,7 +270,8 @@ function vehicle(j){
  const id=j.type==='feed'&&j.origin==='field'?'field':materials?'raw':
   j.type==='order'&&['fast','safe'].includes(j.route)?j.route:j.type
  const route=routes[id]
- return {...j,route,travel:id==='field'?'tractor':travel}
+ const span=j.tour?{start:j.tour.start,end:j.tour.end}:{}
+ return {...j,...span,route,travel:id==='field'?'tractor':travel}
 }
 function convoyJobs(s,clock=Dairy.now?Dairy.now(s):currentTime){
  if(!s.jobs)return jobs.map(j=>({...j,end:j.start+j.duration})).filter(j=>j.start<=time)
@@ -288,7 +289,7 @@ function convoy(g,t,c,still,s,see){
  const labels=[]
  const real=!!s.jobs,clock=real?currentTime:time
  const moving=convoyJobs(s,clock)
- const chosen=follow&&(followID!==null?moving.find(j=>j.id===followID):moving.find(j=>j.type===followType)||moving[0])
+ const chosen=follow&&(followID!==null?moving.find(j=>j.id===followID||j.tour?.id===followID):moving.find(j=>j.type===followType)||moving[0])
  if(chosen)focusPoint=placement(chosen,clock)
  else if(!s.jobs?.some(j=>j.id===followID)){follow=false;focusPoint=null;followID=null}
  if(!moving.length&&real&&follow&&!s.jobs.some(j=>routes[j.type]))follow=false
@@ -806,6 +807,7 @@ function draw(g,s,nodes,ms,still=false,v) {
   }
  }
  if(typeof Terrain!=='undefined')Terrain.ambient(g,s,t,currentTime,c)
+ if(typeof DistrictArt!=='undefined')DistrictArt.paint(g,s,t,c,see,still)
  if(see(82,565,318,124)&&s.cows)trough(g,t,s.feed===0)
  if(s.calf&&see(302,477,132,94)){
   const v=t*.61,face=cos(v)
@@ -834,6 +836,7 @@ function draw(g,s,nodes,ms,still=false,v) {
  const labels=convoy(g,t,c,still,s,see)
  swallows(g,t,c)
  weather(g,t,c,s,see)
+ if(typeof DistrictArt!=='undefined')DistrictArt.light(g,s,t,c,see,still)
  nameplates(g,labels,v)
 }
 return {draw,dispatch,reset,focus,release,pose,routes,watch,track,animal,makeHerd,convoyJobs,placement}

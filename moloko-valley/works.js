@@ -28,15 +28,36 @@ const DairyWorks=E=>{
   const used=Math.max(1,qty-left)
   return {cost,quality:Math.round(q/used),fat:Math.round(fat*10/used)/10,missing:left,origin,sources:[...new Set(sources)].slice(0,20)}
  }
+ // Suppliers sell from a daily allocation. The morning's weather and
+ // commitments are deterministic. Multiple smaller calls cannot restock it.
+ const partnerDay=(s,i)=>Object.keys(s.today.ordered||{}).some(k=>k.startsWith(i+'_'))
+ const previousDays=(s,i)=>Math.max(0,s.loyalty[i]-Number(partnerDay(s,i)))
+ function supply(s,i,kind){
+  const seller=E.sellers[i],key=i+'_'+kind,used=s.today.ordered?.[key]||0
+  const familiar=Math.min(2,Math.floor(previousDays(s,i)/7))
+  const milk=kind==='raw',feed=kind==='feed',season=E.climate(s,210)
+  const variation=E.roll(s.seed,s.day,i,Object.keys(materials).indexOf(kind),893)
+  const scarce=milk&&(season.temp>=28||season.snow>.4)
+  const limit=i===0&&milk?(s.day<6?6:Math.max(2,3+Math.floor(variation*3)+familiar-Number(scarce))):
+   i===0&&feed?Math.max(8,Math.floor(8+variation*4))+familiar:
+   (milk||feed?seller.max+familiar:seller.max*2+familiar)
+  const left=Math.max(0,limit-used),max=Math.min(left,seller.max)
+  return {key,limit,used,left,max,scarce}
+ }
  function buyInfo(s,i,kind,n=1){
   const b=E.sellers[i],feed=kind==='feed',rawMilk=kind==='raw',m=materials[kind]
   if(!b||!Object.hasOwn(materials,kind)||!b.kinds.includes(kind)||!Number.isInteger(n)||n<1||n>b.max)return {why:'Уточните товар и количество'}
   const rate=feed?s.feedIdx*(mods(s).feed||1):rawMilk?s.rawIdx*(mods(s).raw||1):1
-  const discount=Math.min(.14,Math.floor(s.loyalty[i]/3)*.02+(n>=5?.04:0))
-  const unit=Math.round(m.base*rate*b.price*(1-discount)*10)/10,qty=n*m.step,cost=Math.round(qty*unit)
+  const a=supply(s,i,kind)
+  const discount=Math.min(.14,Math.floor(previousDays(s,i)/3)*.02+(n>=5?.04:0))
+  const quoted=m.base*rate*b.price*(1-discount),qty=n*m.step
+  const urgent=i===0&&rawMilk&&s.day>=6
+  const scarce=urgent&&a.scarce?.05:0
+  const rush=urgent?Math.max(0,Math.min(n,a.used+n-2))*.08/n:0
+  const unit=Math.round(quoted*(1+scarce+rush)*10)/10,cost=Math.round(qty*unit)
   const room=feed?2400-s.feed:rawMilk?tank(s)-raw(s):240-s.supplies[kind].qty
-  const why=qty+reserved(s,kind)>room?'Место занято с учётом поставок':s.cash<cost?'Не хватает денег':''
-  return {qty,cost,unit,discount,kind,i,day:s.day+b.lead,quality:b.quality,why}
+  const why=n>a.left?(a.left?'На сегодня осталось '+(a.left*m.step)+' '+m.unit:'На сегодня всё разобрали'):qty+reserved(s,kind)>room?'Место занято с учётом поставок':s.cash<cost?'Не хватает денег':''
+  return {qty,cost,unit,discount,rush:rush+scarce,kind,i,day:s.day+b.lead,quality:b.quality,why}
  }
  function inboundJob(s,a){
   const type=a.kind==='raw'?'raw':'feed'
@@ -50,7 +71,11 @@ const DairyWorks=E=>{
   book(s,-a.cost,materials[kind].name+' · '+E.sellers[i].name)
   if(a.day===s.day)inboundJob(s,a)
   else s.inbound.push({...a,id:s.seq++})
-  s.loyalty[i]++;s.total.supply++;s.today.purchases++;return true
+  const allocation=supply(s,i,kind)
+  if(!partnerDay(s,i))s.loyalty[i]++
+  s.today.ordered??={}
+  s.today.ordered[allocation.key]=allocation.used+n
+  s.total.supply++;s.today.purchases++;return true
  }
  function suppliesMorning(s){
   const list=s.inbound.filter(a=>a.day<=s.day)
@@ -148,10 +173,10 @@ const DairyWorks=E=>{
  function launch(s){
   const a=s.research
   if(!a||a.ready>s.day)return false
-  if(a.track<0){s.recipes.push(a.p);s.taste[a.p]=a.score>=70?1.15:1.03}
+  if(a.track<0){s.recipes.push(a.p);s.taste[a.p]=a.score>=70?1.15:1.03;E.sample(s,a.p)}
   else s.tech[a.p][a.track]++
   s.research=null;s.xp+=45;s.total.research++;return true
  }
- return {stock,raw,boxes,tank,space,seats,trips,capacity,reserved,take,buyInfo,buy,suppliesMorning,receive,unitCost,recipe,plan,produce,pack,discard,project,research,launch}
+ return {stock,raw,boxes,tank,space,seats,trips,capacity,reserved,take,supply,buyInfo,buy,suppliesMorning,receive,unitCost,recipe,plan,produce,pack,discard,project,research,launch}
 }
 if(typeof module!=='undefined')module.exports=DairyWorks

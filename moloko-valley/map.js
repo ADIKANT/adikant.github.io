@@ -43,7 +43,7 @@ function sites(s){
  return p
 }
 let w=0,h=0,x=0,y=0,z=1,cx=.5,cy=.5,drag,ignore=false,state,active='farm',raf=0,previous=0
-let animals=[],sitesOnScreen=[],places=legacy,motion=null,markup='',view=null,terrainFrame=0
+let labelCache=null,animals=[],sitesOnScreen=[],places=legacy,motion=null,markup='',view=null,terrainFrame=0
 let quality=1,slow=0,busy=false,following=null,knownJobs=new Set(),shownPlot=null
 let arrival=null,deadline=null
 function reveal(){
@@ -78,7 +78,7 @@ function siteMarkup([id,name,X,Y,W,H,L,action=id,lot='',level=0]){
  const on=active===id||!!lot&&active===lot
  const css=['site',on?'on':'',muted?'rural':'',empty?'vacant':'',lot&&state.building?.id===lot?'building':''].join(' ')
  const tagY=empty?50:((L-Y)*100/H+50)
- const title=empty?'Построить · '+name:name
+ const title=empty?'Построить · '+name:id==='farm'?'Ферма на карте':name
  const text=empty?'<b>+</b><span>'+name+'</span>':name
  const rank=level>1&&!empty?'<span aria-hidden="true" class="levels">'+'<b></b>'.repeat(level)+'</span>':''
  const point=on&&!empty?'<i aria-hidden="true">!</i>':''
@@ -92,31 +92,36 @@ function controls(s){
   '<button class="pasture" data-act="field" aria-label="Пшеничное поле" style="left:51%;top:8%;width:24%;height:10%"></button>'
  html+=cows.map(({id,name})=>'<button class="animal" aria-label="'+esc(name)+'" data-act="cow:'+id+'"><span>'+esc(name)+'</span></button>').join('')
  if(markup===html)return
- markup=html;targets.innerHTML=html
+ markup=html;targets.innerHTML=html;labelCache=null
  animals=document.querySelectorAll('#targets .animal')
  sitesOnScreen=Array.from(document.querySelectorAll('#targets .site'),el=>({
   data:lookup(el.dataset.landmark),el,tag:el.querySelector('.tag')
  }))
  for(const el of animals)el.classList.toggle('following',el.dataset.act==='cow:'+following)
 }
+function labelMetrics(){
+ const rect=q=>$(q)?.getBoundingClientRect?.()||{}
+ const header=rect('#hud header'),footer=rect('#hud footer')
+ const frame={width:innerWidth,height:innerHeight,top:header.bottom||0,bottom:footer.top||innerHeight,
+  blocks:[rect('#hud .rail'),rect('#enroute')].filter(r=>r.width&&r.height)}
+ const items=sitesOnScreen.filter(v=>v.data&&v.tag).map(({data,el,tag})=>{
+  const [id,,X,Y,,,L]=data
+  return {id,X,Y,L,W:tag.offsetWidth,H:tag.offsetHeight,active:+el.classList.contains('on'),
+   empty:+el.classList.contains('vacant'),rural:+el.classList.contains('rural')}
+ })
+ return {frame,items}
+}
 function layoutTags(){
- const safe=limit(innerWidth*.089,98,151)+(innerHeight<600?-20:0)
- for(const {tag,data} of sitesOnScreen){
-  if(!data||!tag)continue
-  const [id,,X,Y,a,b,L,act]=data
-  // Move the northern labels below the HUD at overview zoom. A finger can
-  // still reach the shop or mill when the window is very wide.
-  const target=L*h/100+y
-  const northern=id==='field'||id==='mill'
-  const dy=z<1.29&&act!=='build'&&target<safe?limit(safe-target,0,Math.max(northern?72:0,b*.88*h/100)):0
-  // A second row leaves room for the field and mill labels and their stars,
-  // even with the level-three laboratory and creamery on a short screen.
-  const tight=w<1270&&z<1.29, lower=tight&&(id==='lab'||id==='factory')&&act!=='build'
-  const gap=Math.max(0,134-.19*w)/2
-  const dx=lower?(id==='lab'?-gap:gap):id==='field'&&!tight?Math.max(-w*.021,Math.min(0,.075*w-125)):0
-  const offset=lower&&target>-20?Math.max(dy,safe+51-target):dy
-  tag.style.marginLeft=Math.round(dx)+'px'
-  tag.style.marginTop=Math.round(offset)+'px'
+ if(!sitesOnScreen.length)return
+ if(!labelCache)labelCache=labelMetrics()
+ const positions=MapLabels.arrange(labelCache.items,labelCache.frame,{w,h,x,y})
+ for(const {tag,data,el} of sitesOnScreen){
+  const p=data&&positions[data[0]]
+  if(!p)continue
+  tag.style.marginLeft=p.dx+'px'
+  tag.style.marginTop=p.dy+'px'
+  tag.style.setProperty('--tip-x',p.pin+'px')
+  el.classList.toggle('outside',p.hidden)
  }
 }
 function frame(soft=false){
@@ -155,6 +160,15 @@ function center(id,force=false){
  cx=dest?dest[2]/100:.45
  cy=z>1||h>innerHeight*1.13?dest?.[3]/100||.49:.49
  if(id==='farm'){cx=.273;cy=z>1?.55:.5}
+ frame(true)
+}
+function focusProject(id){
+ if(!state||typeof DistrictArt==='undefined')return
+ const loc=DistrictArt.focus(id)
+ if(!loc)return
+ detach()
+ z=narrow()?(id===0?limit(innerWidth/(innerHeight*.296),1.22,2):1.77):2.25
+ cx=loc.x/MW;cy=loc.y/MH
  frame(true)
 }
 function focusCow(id){
@@ -250,7 +264,8 @@ camera.addEventListener('wheel',e=>{
  if(narrow()&&Math.abs(e.deltaX)>Math.abs(e.deltaY)&&!e.ctrlKey){cx+=e.deltaX/w;frame();return}
  adjust(Math.exp(-limit(e.deltaY,-70,70)*.0028),e.clientX,e.clientY,false)
 },{passive:false})
-window.addEventListener('resize',()=>{if(state){quality=1;frame();if(z===1&&narrow())center(active,true)}})
+document.fonts?.ready.then(()=>{if(state){labelCache=null;layoutTags()}})
+window.addEventListener('resize',()=>{if(state){labelCache=null;quality=1;frame();if(z===1&&narrow())center(active,true)}})
 function burst(id,label,pic){
  const p=lookup(id)||places[0]
  const el=document.createElement('div');el.className='burst'
@@ -340,7 +355,7 @@ function render(s,next){
   Terrain.attach($('#additions'),refreshTerrain)
   if(changed)approach(s)
  }
- controls(s)
+ labelCache=null;controls(s)
  if(!motion||reduce())frame()
  else layoutTags()
  const fresh=s.jobs?.find(j=>!knownJobs.has(j.id)&&Landscape.routes[j.type]&&j.start<=Dairy.now(s))
@@ -361,8 +376,10 @@ function suspend(){
  pointers.clear();drag=null;knownJobs.clear()
  detach();Landscape.reset()
  if(typeof Terrain!=='undefined')Terrain.suspend?.()
+ if(typeof DistrictArt!=='undefined')DistrictArt.clear()
 }
+if(typeof DistrictArt!=='undefined')DistrictArt.ready(()=>{if(state&&graphics&&reduce())paint()})
 document.addEventListener('visibilitychange',animate)
 media.addEventListener?.('change',()=>{if(state&&reduce())frame();else animate()})
-return {render,center,reset,adjust,burst,drive,reduce,paint,focusCow,watchJob,suspend,arriving:()=>!!arrival}
+return {render,center,reset,adjust,burst,drive,reduce,paint,focusCow,focusProject,watchJob,suspend,arriving:()=>!!arrival}
 })()

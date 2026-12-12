@@ -22,7 +22,9 @@ const DairyHerd=E=>{
   if(!Number.isInteger(b)||!Number.isInteger(coat)||coat<0||coat>3||purchaseInfo(s,b).why)return false
   const c=makeCow(s,b,name,coat)
   s.cows.push(c);book(s,-breeds[b].cost,'В стаде · '+c.name,'asset')
-  s.xp+=20;return true
+  s.xp+=20;s.today.milked=false
+  if(s.staff[0]&&!E.shift(s).pause&&s.today.minutes<795)E.auto(s)
+  return true
  }
  function skill(s,id,k){
   const c=cow(s,id)
@@ -56,6 +58,35 @@ const DairyHerd=E=>{
   c.xp+=score>=70?3:1;s.xp+=score>=70?5:2
   s.today.fed++;s.today.farmCost+=cost;return true
  }
+ // The visit is a daily choice for one animal. Its bonus stays bound to
+ // tomorrow's milking, including when the player delegates it to Nina.
+ const showCandidate=s=>s.cows.slice().sort((a,b)=>b.trust-a.trust||b.mood-a.mood||b.health-a.health||a.id-b.id)[0]
+ const walkNames=['Клеверный луг','Яблоневый сад','Тихий двор']
+ function walkInfo(s,id,place){
+  const c=cow(s,id)
+  if(!c||!Number.isInteger(place)||!walkNames[place])return {why:'Выберите место'}
+  const w=E.climate(s),shelter=w.rain||w.snow||w.night>.4
+  const best=shelter?2:w.temp>=25?1:0
+  const likes=(c.temper+c.breed)%3===place,bonus=(best===place?1:0)+(likes?1:0)
+  const liters=[3,1,0][place]+(place===0?bonus:0)
+  const grade=[0,4,1][place]+(place===1?bonus:0)
+  const fat=place===1?.3+E.district(s,1)*.1:0
+  const health=place===2?10+bonus*3:0,trust=2+bonus+(place===2?3:0)
+  const xp=4+bonus*2
+  return {place,likes,ideal:best===place,liters,grade,fat:Math.round(fat*10)/10,health,trust,xp,
+   why:s.day<4?'Прогулки откроются на четвёртый день':s.walk?.day===s.day?'Уже гуляли сегодня':c.lastMilk!==s.day?'Сначала подоите бурёнку':''}
+ }
+ function stroll(s,id,place){
+  const a=walkInfo(s,id,place)
+  if(a.why)return false
+  const c=cow(s,id)
+  c.trust=clamp(c.trust+a.trust,0,100);c.mood=clamp(c.mood+8,0,100);c.health=clamp(c.health+a.health,0,100)
+  c.outings=(c.outings||0)+1;c.xp+=a.xp
+  s.walk={id,day:s.day,place,xp:a.xp};s.xp+=a.xp
+  c.nextMeal={day:s.day+1,liters:a.liters,grade:a.grade,fat:a.fat}
+  note(s,c.name+' · '+walkNames[place]+'. Завтра к удою +'+a.liters+' л, к качеству +'+a.grade+'.','cow')
+  return true
+ }
  function milkFactors(s,c,score=0){
   const b=breeds[c.breed],weather=E.climate(s,180),m=E.mods(s)
   const comfort=s.buildings.barn,hot=weather.temp>=28||m.hot,cold=weather.temp<=0
@@ -67,9 +98,10 @@ const DairyHerd=E=>{
   const climate=Math.max(0,(m.yield||1)-1)-hardship*(1-resistance)
   const bonus=score*.0008
   const coefficient=clamp(1+trust+care+food+facility+climate+bonus,.64,1.58)
-  const liters=Math.max(s.day<=3?20:1,Math.round(b.yieldL*coefficient))
-  const quality=clamp(Math.round(89+trust*30+care*24+food*27+score*.03+(c.lastCare===s.day?4:0)+c.skills[1]*3+comfort),60,100)
-  return {coefficient,liters,quality,fat:b.fat,trust,care,food,facility,climate,bonus}
+  const outing=c.nextMeal?.day===s.day?c.nextMeal:null
+  const liters=Math.max(s.day<=3?20:1,Math.round(b.yieldL*coefficient)+(outing?.liters||0))
+  const quality=clamp(Math.round(89+trust*30+care*24+food*27+score*.03+(c.lastCare===s.day?4:0)+c.skills[1]*3+comfort+(outing?.grade||0)),60,100)
+  return {coefficient,liters,quality,fat:Math.round((b.fat+(outing?.fat||0))*10)/10,trust,care,food,facility,climate,bonus}
  }
  function milkInfo(s,id=null,score=0){
   const list=unmilked(s).filter(c=>id==null||id===c.id)
@@ -164,6 +196,6 @@ const DairyHerd=E=>{
   E.job(s,'feed',a.qty+' кг с поля',22,{kind:'feed',qty:a.qty,cost:a.cost,quality:94,origin:'field'})
   return true
  }
- return {herd,beds,cow,cowLevel,points,makeCow,purchaseInfo,purchase,skill,pet,rest,feedNeed,unmilked,feedCow,milkFactors,milkInfo,milk,herdNight,buildInfo,build,finishBuild,harvestInfo,harvest,validScore}
+ return {walkInfo,stroll,showCandidate,walkNames,herd,beds,cow,cowLevel,points,makeCow,purchaseInfo,purchase,skill,pet,rest,feedNeed,unmilked,feedCow,milkFactors,milkInfo,milk,herdNight,buildInfo,build,finishBuild,harvestInfo,harvest,validScore}
 }
 if(typeof module!=='undefined')module.exports=DairyHerd

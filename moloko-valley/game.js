@@ -1,6 +1,6 @@
 // Browser controller. Only this layer connects player input and the simulation clock.
 'use strict'
-const pages={about,river:riverPage,village,slots,confirmSlot,restore,setup,firstCow,legacy,shop,farm,cow:cowPage,skills,renameCow:renamePage,
+const pages={weekResult,tour,ride,cherry,buyers,showcase,reviewPlan,team,outing,showWinner,textFarm,lineView,about,river:riverPage,village,slots,confirmSlot,restore,setup,firstCow,legacy,shop,farm,cow:cowPage,skills,renameCow:renamePage,
  field,mill:millPage,upgrades,build:buildPage,factory,warehouse,lot:lotPage,lab:labPage,staff:staffPage,buy:supplies,
  orders,order:orderPage,logistics,garage,planner,market,competition,cup,spot,fair,contract:contractPage,negotiate,
  mini:miniPage,result:resultPage,weather:weatherPage,event:eventPage,end:endPage,morning,finance,loan,profile,journal,manual,settings,map:directory}
@@ -16,7 +16,7 @@ function updateClock(){
   const time=j.end>=s.day*840?'Завтра':eta(j.end)
   if(el.dataset.flight!==j.id+':'+j.start){
    el.dataset.flight=j.id+':'+j.start
-   el.innerHTML=btn('logistics',img(j.pic,'')+'<span><b>'+safe(j.title)+'</b><small>'+time+'</small>'+track(percent)+'</span>','eta')+btn('fast',icon('next'),'rush',false,'До следующего события')
+   el.innerHTML=btn(j.type==='make'?'seeLine:'+j.id:j.type?'seeRide:'+j.id:'logistics',img(j.pic,'')+'<span><b>'+safe(j.title)+'</b><small>'+time+'</small>'+track(percent)+'</span>','eta')+btn('fast',icon('next'),'rush',false,'До следующего события')
   }
   el.querySelector('.track i').style.width=percent+'%'
  }else{delete el.dataset.flight;el.replaceChildren()}
@@ -41,7 +41,8 @@ function hud(){
  $('#task').setAttribute('aria-label',actionTitle+' · '+title)
  $('#speed').innerHTML=s.speed===3?'<b>×3</b>':icon(s.speed?'play':'pause')
  $('#speed').setAttribute('aria-label',s.speed?'Скорость ×'+s.speed:'Время на паузе')
- Valley.render(s,advice?g.site:'')
+ if(journey)journeyBadge()
+ Valley.render(s,journey?'':advice?g.site:'')
 }
 function followTime(minutes,manual=false){
  if(!s)return
@@ -76,6 +77,8 @@ function advanceNext(){
  followTime(Math.max(1,next-D.now(s)),true)
 }
 function tick(){
+ if(journey)return journeyTick()
+ if(s&&root.open&&!document.hidden&&lineClock())return lineStep()
  if(!s||root.open||document.hidden||!s.speed||s.today.minutes>=839||Valley.arriving())return
  if(s.day===1&&!s.jobs.length&&!s.building)return
  followTime(s.speed)
@@ -92,7 +95,10 @@ function openGamePage(id,param,replace=false){
  case 'shop':Object.assign(opt,{breed:0,coat:0,name:D.names[(s.nextCow-1)%D.names.length]});break
  case 'lab':opt.p=param!==undefined?numId:s.research?.p??learnOrder.find(i=>!s.recipes.includes(i))??0;break
  case 'competition':opt.p=param===undefined?0:numId;break
- case 'market':case 'negotiate':case 'factory':case 'spot':case 'fair':case 'contract':
+ case 'contract':
+  opt.p=param!==undefined?numId:D.shift(s).goal==='cup'&&s.league?s.league.p:defaultProduct()
+  break
+ case 'market':case 'negotiate':case 'factory':case 'spot':case 'fair':
   opt.p=param!==undefined?numId:((id==='spot'||id==='fair')&&view.p!==undefined&&s.recipes.includes(view.p)?view.p:id==='factory'?s.orders[0]?.p??0:defaultProduct())
   opt.n=1;opt.markup=0;break
  case 'buy':opt.kind=param||'feed';opt.n=1;opt.vendor=D.sellers.find(b=>b.kinds.includes(opt.kind)).id;break
@@ -104,10 +110,17 @@ function openGamePage(id,param,replace=false){
 }
 function act(action){
  let [id,a,b]=action.split(':'),k=Number(a)
+ if(journey){
+  if(id==='fast')return journeyTick(true)
+  if(id==='stopPlan'||id==='speed')return clearJourney('План остановлен. Уже начатые дела продолжатся.')
+  if(!['plus','minus','view','center'].includes(id))clearJourney()
+ }
  switch(id){
  case 'close':closePanel();return
  case 'back':back();return
  case 'about':show('about');return
+ case 'cherry':return show('cherry')
+ case 'loadCherry':pendingFarm=ValleySaves.validate(CherryFarm());return show('slots',{replaceMode:'import'})
  case 'river':show('river');return
  case 'loadRiver':pendingFarm=ValleySaves.validate(RiverFarm());show('slots',{replaceMode:'import'});return
  case 'audio':
@@ -137,6 +150,9 @@ function act(action){
   return enterFarm(draft.slot,D.create(seed,{...draft,build:true}),true)
  }
  case 'enter':return enterFarm(k)
+ case 'textFarm':return show('textFarm',{slot:k})
+ case 'copyText':return copyFarmText()
+ case 'readText':return readFarmText()
  case 'download':downloadFarm(k);return
  case 'import':$('#importFarm').click();return
  case 'backup':pendingFarm=vault.records[k]?.backup;if(pendingFarm)show('restore',{slot:k});return
@@ -147,13 +163,66 @@ function act(action){
  const p=view.p??0,n=view.n??1
  switch(id){
  case 'home':return leaveFarm()
+ case 'shopSelect':return update({storeId:k})
+ case 'shelfSelect':return update({storeId:k})
+ case 'shelfTier':return update({tier:k})
+ case 'shelfPitch':return update({pitch:k})
+ case 'showcase':
+  if(s.league){s.tips=[...s.tips.filter(t=>!String(t).startsWith('shelf:')),'shelf:'+s.league.start];persist();hud()}
+  return show('showcase',{storeId:D.shelfStores(s)[0],tier:0,pitch:1})
+ case 'buyers':return show('buyers',{storeId:Number.isInteger(k)?k:undefined})
+ case 'askShelf':return update({confirmShelf:true},false)
+ case 'shelfBack':return update({confirmShelf:false},false)
+ case 'confirmShelf':{
+  if(view.id!=='showcase'||!view.confirmShelf)return
+  if(D.bookShelf(s,view.storeId,view.tier,view.pitch)){sound('new');hud();persist();return update({confirmShelf:false},false)}
+  return refresh('Проверьте условия заявки.')
+ }
  case 'salesDays':return update({span:k})
  case 'salesAll':return update({all:!!k})
  case 'district':return update({districtId:k})
  case 'invest':if(D.invest(s,k)){sound('new');refresh('Первый шаг сделан.','trophy')}return
+ case 'weekResult':return show('weekResult',{index:k})
+ case 'tour':return newTour()
+ case 'tourPin':return tourPick(k,true)
+ case 'tourPick':return tourPick(k)
+ case 'tourClear':return update({ids:[]},false)
+ case 'tourFlip':return update({ids:view.ids.slice().reverse()})
+ case 'tourUp':{
+  const ids=view.ids.slice()
+  if(!ids[k]||k<1)return
+  const prior=ids[k-1]
+  ids[k-1]=ids[k];ids[k]=prior
+  return update({ids})
+ }
+ case 'tourRoad':return update({route:a})
+ case 'tourHint':{
+  const best=D.bestTour(s,view.ids,view.route)
+  if(best)return update({ids:best.ids},false)
+  return
+ }
+ case 'tourReview':case 'tourEdit':return update({confirm:id==='tourReview'},false)
+ case 'tourGo':return sendTour()
+ case 'seeRide':{
+  const job=s.jobs.find(j=>j.id===k&&j.type!=='make'&&j.start<=D.now(s))
+  if(job)return show('ride',{job,hold:s.speed===0})
+  return show('logistics')
+ }
+ case 'seeLine':{
+  const job=currentLine()
+  if(job?.id===k)return show('lineView',{job,hold:s.speed===0})
+  return show('logistics')
+ }
+ case 'pauseLine':return update({hold:!view.hold})
+ case 'finishLine':return lineStep(true)
  case 'watch':closePanel();Valley.watchJob(Number.isInteger(k)?k:a);return
  case 'centerMap':closePanel();Valley.reset();return
  case 'centerSite':closePanel();Valley.center(a,true);return
+ case 'outing':return show('outing',{cowId:k,place:0})
+ case 'outingCow':return update({cowId:k})
+ case 'place':return update({place:k})
+ case 'stroll':if(D.stroll(s,view.cowId,view.place)){sound('moo');persist();hud();update({finished:true},false)}return
+ case 'focusProject':closePanel();Valley.focusProject(k);return
  case 'focusCow':closePanel();Valley.focusCow(k);return
  case 'view':mapScreen.classList.toggle('scenic');return
  case 'center':Valley.reset();return
@@ -168,7 +237,7 @@ function act(action){
   if(g.action==='shop'&&!s.tips.includes('shop'))s.tips.push('shop')
   if(g.action==='build:works'&&!s.tips.includes('plant'))s.tips.push('plant')
   if(g.action==='build:lab'&&!s.tips.includes('lab'))s.tips.push('lab')
-  if(g.action==='planner')s.tips=[...s.tips.filter(t=>!String(t).startsWith('plan:')),'plan:'+s.day]
+  if(g.action==='planner'||g.action==='buyPlan')s.tips=[...s.tips.filter(t=>!String(t).startsWith('plan:')),'plan:'+s.day]
   closePanel();hud();persist()
   if(g.site)Valley.center(g.site)
   return act(g.action)
@@ -194,6 +263,13 @@ function act(action){
   return
  }
  case 'mini':case 'easy':return beginRound(a,b===undefined?undefined:Number(b),id==='easy')
+ case 'confirmTrip':{
+  const go=currentResult?.go
+  if(view.id!=='result'||!go||!orderFor(go.orderId))return
+  currentResult=null
+  Object.assign(view,{mode:go.mode,route:go.route})
+  return act('ship:'+go.orderId)
+ }
  case 'resultNext':return resultNext()
  case 'herdMilk':{
   const q=D.milkInfo(s).qty
@@ -217,10 +293,25 @@ function act(action){
   return
  case 'askDiscard':case 'cancelDiscard':return update({confirm:id==='askDiscard'})
  case 'discard':return success(D.discard(s,k),'Партия списана.','case')
+ case 'reviewPlan':return show('reviewPlan',{buy:!!k,only:Number(b)||0})
+ case 'runPlan':return startJourney()
+ case 'nextMove':return nextMove(!!k,Number(b)||0)
+ case 'orderRoute':return show('order',{orderId:k,route:b})
+ case 'batch':return show('factory',{p:k,n:Number(b)})
+ case 'buyPlan':return show('planner',{allowBuy:true})
+ case 'dinner':return quickFeed()
+ case 'prepTomorrow':case 'buyTomorrow':return tomorrowAction(id==='buyTomorrow')
+ case 'shift':return roleSettings(a,b)
+ case 'holdShift':{
+  const paused=!D.shift(s).pause
+  if(D.configure(s,'pause',paused))refresh(paused?'Смена на паузе.':'Помощники продолжат работу.','journal')
+  return
+ }
+ case 'runShift':D.auto(s);persist();hud();closePanel();toast(D.shiftReason(s),'journal');return
  case 'staffing':
   if(D.employ(s,k)){D.auto(s);refresh(s.staff[k]?'Смена началась.':'Смена закончена.','journal')}return
  case 'budget':s.budget=D.clamp(s.budget+k,0,20000);refresh();return
- case 'vendor':return update({vendor:k,n:Math.min(n,D.sellers[k].max)})
+ case 'vendor':return update({vendor:k,n:Math.max(1,Math.min(n,D.supply(s,k,view.kind).max))})
  case 'purchaseSupply':{
   const m=D.materials[view.kind],q=D.buyInfo(s,view.vendor,view.kind,n)
   return success(D.buy(s,view.vendor,view.kind,n),m.name+' · '+q.qty+' '+m.unit+(q.day===s.day?' в пути':' привезут в день '+q.day),m.pic)
@@ -238,14 +329,17 @@ function act(action){
   if(!o)return show('orders')
   const short=D.shipInfo(s,o).short
   if(D.raw(s)<pr(o.p).raw&&s.day===1&&D.unmilked(s).length)return act('cow:'+D.unmilked(s)[0].id)
-  return show('factory',{p:o.p,n:Math.max(1,short),select:D.plan(s,o.p,Math.max(1,short)).quality<stores(o.store).standard})
+  return show('factory',{p:o.p,n:Math.max(1,short),select:D.plan(s,o.p,Math.max(1,short)).quality<D.standard(o)})
  }
  case 'sign':if(D.sign(s,p)){refresh('Договор подписан!','journal');sound('success')}return
  case 'allow':return update({allowBuy:!!k})
+ case 'priceMark':return changePrice(k)
  case 'sellSpot':return success(D.spot(s,p,view.markup||0),'Оптовики забирают товар.','truck')
  case 'stall':return success(D.fair(s,p,n),'Ярмарка открыта.','market')
  case 'borrow':case 'pay':if(D.credit(s,id==='pay'))refresh(id==='pay'?'Платёж внесён.':'Деньги в кассе.','coin');return
- case 'decide':if(D.decide(s,k)){D.note(s,D.events[s.story.id].name+' · '+(k?D.events[s.story.id].choice:'Без участия'),'journal');success(true,'Решение принято.','journal')}return
+ case 'decide':if(D.decide(s,k)){D.note(s,D.events[s.story.id].name+' · '+(k?D.events[s.story.id].choice:'Без участия'),'journal')
+  if(s.showAward?.day===s.day){persist();hud();sound('success');return show('showWinner',{},true)}
+  success(true,'Решение принято.','journal')}return
  case 'tomorrow':
   persist();D.closeDay(s);persist();closePanel();hud();Valley.reset();sound('new');GameAudio.environment();show('morning');return
  default:
@@ -264,13 +358,21 @@ root.addEventListener('cancel',e=>{e.preventDefault();closePanel()})
 root.addEventListener('click',e=>{if(e.target===root)closePanel()})
 root.addEventListener('input',e=>{
  if(e.target.id!=='markup')return
- const markup=Number(e.target.value),p=view.p??0,a=D.spotInfo(s,p,markup)
+ changePrice(Number(e.target.value))
+})
+function changePrice(markup){
+ if(view.id!=='spot'||!Number.isInteger(markup)||Math.abs(markup)>25)return
+ const p=view.p??0,a=D.spotInfo(s,p,markup)
+ $('#markup').value=markup
+ const marker=$('#priceMarker')
+ if(marker){marker.setAttribute('x1',priceX(markup));marker.setAttribute('x2',priceX(markup))}
+ $('#markup').setAttribute('aria-valuetext',plusPct(markup/100)+' · '+plural(a.n)+' · '+signed(a.net))
  view.markup=markup
  $('#markupText').textContent=plusPct(markup/100)
  $('#estimate').innerHTML=spotEstimate(p,markup)
  const button=panel.querySelector('[data-act=sellSpot]')
  if(button){button.disabled=!!a.why;button.textContent='Продать · '+rub(a.value)}
-})
+}
 document.addEventListener('keydown',e=>{
  if(e.defaultPrevented||e.repeat||e.altKey||e.ctrlKey||e.metaKey)return
  if(root.open){
@@ -281,6 +383,7 @@ document.addEventListener('keydown',e=>{
   return
  }
  if(!s)return
+ if(e.key==='Escape'&&journey)return clearJourney('План остановлен.')
  if(e.key==='Escape')mapScreen.classList.remove('scenic')
  if(e.key==='+'||e.key==='=')act('plus')
  if(e.key==='-')act('minus')

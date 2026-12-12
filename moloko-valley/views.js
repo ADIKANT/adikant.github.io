@@ -22,7 +22,7 @@ function farm(){
  return sheet('Коровник','cow',
   metrics(['Стадо',s.cows.length+' из '+D.beds(s)],['Корм',num(s.feed)+' кг'],['Надоили',s.today.litres+' л'])+
   (isFirst()&&s.guide?tip('Загляните к бурёнке. Погладьте её и угостите любимым лакомством.'):s.calf?note('Звёздочка подрастает. С '+s.calf.due+' дня ей понадобится свободное место.'):'')+
-  list+(s.cows.length<D.beds(s)&&!isFirst()?line('cow','Купить корову','Шесть пород, у каждой свой характер','shop',icon('plus')):'')+
+  outingDoor()+list+(s.cows.length<D.beds(s)&&!isFirst()?line('cow','Купить корову','Шесть пород, у каждой свой характер','shop',icon('plus')):'')+
   (a.feed>s.feed?line('hay','Нужен корм','Не хватает '+(a.feed-s.feed)+' кг','field',flag('За кормом')):'')+
   (a.free<a.qty?line('milk','Освободите танк','Вмещается ещё '+a.free+' л','factory',flag('На розлив')):'')+
   (s.cows.length>1&&!a.why?small('Общее доение включает кормление. За личный уход коровы дадут больше молока. Израсходуем '+a.feed+' кг корма.'):'')+
@@ -44,18 +44,21 @@ function cowPage({cowId}){
   blocked?mainBtn(!fed?'field':'factory',!fed?'Заготовить корм':'Освободить танк'):
    btn('easy:'+next+':'+c.id,'Поручить')+mainBtn('mini:'+next+':'+c.id,fed?'Подоить':'Покормить · '+b.feed+' кг')
  return sheet(cowName(c),'',
-  `<div class="cow-window" style="background-image:url('${asset('barn')}')">${pictureCow(c,loved?'happy':fed?'eat':'idle')}${btn('pet:'+c.id,icon('heart')+(loved?'Довольна':'Погладить'),'coat pet',loved)}</div>`+
+  `<div class="cow-window" style="background-image:url('${asset('barn')}')"><div id="encounter">${pictureCow(c,loved?'happy':fed?'eat':'idle')}</div>${btn('pet:'+c.id,icon('heart')+(loved?'Довольна':'Погладить'),'coat pet',loved)}</div>`+
   row('<b>'+D.personalities[c.temper]+' · Ур. '+level+'</b>',heartBar(c.trust))+
+  (c.ribbon?flag(c.ribbon===2?'Золотая лента выставки':'Участница выставки','yellow'):'')+
   (done?note('Спасибо! Сегодня '+cowName(c)+' дала '+c.lastYield+' л. Следующее доение завтра.'):
    isFirst()&&s.guide?tip(!fed?'Любимое угощение — '+D.snacks[c.favorite].toLowerCase()+'. Выберите «Покормить» и соберите завтрак вместе.':'Утреннее молоко уже пора собирать. Ловите ритм, и молока будет больше.'):'')+
   metrics([done?'Сегодня':'Ожидаем',(done?c.lastYield:r.liters)+' л'],['Удой','×'+num(r.coefficient)],['Доверие',c.trust+' / 100'])+
   (blocked&&!done?whyNote(fed?a.why:'Нужно ещё '+(b.feed-s.feed)+' кг корма'):'')+
+  (done?outingDoor(c):'')+
+  (c.nextMeal?.day===s.day?small('После прогулки · +'+c.nextMeal.liters+' л · качество +'+c.nextMeal.grade+' · жирность +'+num(c.nextMeal.fat)+'%'):'')+
   (points?line('star','Новый навык','Распределите очки · '+points,'skills:'+c.id,flag('Развить')):row('<b>Навыки</b>',link('skills:'+c.id,'Открыть')))+
   (!points&&levelEnd?track(c.xp/levelEnd*100)+small(c.xp+' из '+levelEnd+' опыта до следующего уровня'):'')+
   details('Что влияет на удой?',count('Порода',b.yieldL+' л'),count('Доверие',plusPct(r.trust)),count('Самочувствие',plusPct(r.care)),count('Рацион',plusPct(r.food)),
    count('Условия и навыки',plusPct(r.facility)),count('Погода и события',plusPct(r.climate)),
    small('От ×0,64 до ×1,58. За точное доение можно добавить до 8%. Первые три дня кооператив гарантирует не меньше 20 л.'))+
-  card(count('Качество',quality(done?c.quality:r.quality)),count('Жирность',num(b.fat)+'%'),count('Рекорд',c.record+' л'),count('Всего молока',num(c.litres)+' л'),
+  card(count('Качество',quality(done?c.quality:r.quality)),count('Жирность',num(r.fat)+'%'),count('Рекорд',c.record+' л'),count('Всего молока',num(c.litres)+' л'),
    metrics(['Здоровье',c.health+'%'],['Настроение',c.mood+'%'],['Корм',b.feed+' кг']),
    c.lastRest!==s.day&&(c.mood<95||c.health<100)?btn('rest:'+c.id,'Уход · 95 ₽','quiet',s.cash<95):'')+
   group(link('renameCow:'+c.id,'Переименовать'),link('focusCow:'+c.id,'Найти на карте')),actions,b.name+' порода')
@@ -113,6 +116,7 @@ function buildPage({key}){
   hero(o.pic,now?'Стройка идёт':a.n?'Уровень '+a.n:'Свободный участок',now?'До '+eta(s.building.end):a.n===3?'Полностью готово':a.n?'Улучшение':'Новая постройка',small(now?'Бригада уже на месте':a.n===3?'Все улучшения открыты':a.mins+' мин игрового времени'))+
   (now?track(100*(D.now(s)-s.building.start)/(s.building.end-s.building.start)):a.n<3?whyNote(a.why):'')+
   (key==='works'&&!a.n?tip('Сейчас соседний цех берёт 120 ₽ за каждый ящик сверх обычной цены. Своя линия уберёт доплату и удвоит выпуск.'):'')+
+  (!now&&a.n<3&&!a.why&&s.day>1?projectCash(key):'')+
   desc+link('upgrades','Все участки'),
   now?mainBtn('watch:'+key,'Смотреть стройку'):btn('centerSite:'+atSite[key],'На карте')+(a.n===3?mainBtn('close','Готово'):mainBtn('buildNow:'+key,(a.n?'Улучшить':'Построить')+' · '+rub(a.cost),!!a.why)),cashCaption())
 }
@@ -120,7 +124,7 @@ function buildPage({key}){
 const learnOrder=[0,5,6,7,1,8,2,4,9,10,3,11]
 const article=p=>pr(p).name+' «'+pr(p).brand+'»'
 const recipeList=(p,a)=>s.recipes.length>1?shelf(s.recipes,p,a):''
-function conveyor(p){
+function classicLine(p){
  const active=s.jobs.find(j=>j.type==='make'&&j.start<=D.now(s)),open=!!active
  const lineProduct=active?.lot?.p??p
  return `<div class="creamery ${open?'running':''}" style="background-image:url('${asset('creamery')}')"><div class="bottles">${Array.from({length:11},()=>img('p'+lineProduct,'')).join('')}</div><i></i><i></i><div class="cream-label">${open?'Розлив до '+eta(active.end):s.buildings.works?'Собственная линия':'Соседний цех'}</div></div>`
@@ -137,7 +141,8 @@ function factory({p=0,n=1,select=false}){
   small('Цех сам докупает недостающее. Заранее заказанные материалы снижают плату за розлив.'),
   link('buy:pack','Найти поставщика'))
  return sheet(s.buildings.works?'Молокозавод':'Соседний цех','plant',
-  conveyor(p)+recipeList(p,'makeChoice')+
+  lineWindow(p)+recipeList(p,'makeChoice')+
+  (s.orders.some(o=>o.trial&&o.p===p)?line('truck','Один ящик на пробу','Добрая лавка заберёт новинку бесплатно. Отзывы помогут продажам.','order:'+s.orders.find(o=>o.trial&&o.p===p).id,flag('Сегодня','yellow')):'')+
   (isFirst()&&s.guide&&!a.why?tip('Для магазина «У дома» нужен один ящик. Соседи разольют 20 л по бутылкам и довезут до склада.'):'')+
   line('p'+p,article(p),t.pack+' в ящике',s.buildings.lab?'lab:'+p:'',flag('Есть · '+stock))+
   (pending?jobLink():'')+
@@ -202,10 +207,10 @@ function labPage({p,track:tech}){
   'Открыто '+s.recipes.length+' из '+D.products.length+' рецептов')
 }
 function staffPage(){
- return sheet('Команда','journal',note('Помощники выходят утром и после каждого рейса. Выберите тех, кому хотите поручить ежедневные дела. Зарплата списывается вечером.')+
+ return sheet('Команда','journal',shiftDoor()+note('Помощники выходят утром и после каждого рейса. Выберите тех, кому хотите поручить ежедневные дела. Зарплата за начатую смену списывается вечером, даже если отпустить сотрудника пораньше.')+
  D.staff.map(a=>{
   const ready=s.buildings[a.building]>=a.level&&s.total.ship>=5,on=s.staff[a.id]
   return card(person(a.id,a.name,rub(a.wage)+' в день',ready?btn('staffing:'+a.id,on?'Отдых':'Нанять',on?'quiet':'primary'):icon('lock')),small(a.about),
   !ready?link('build:'+a.building,D.buildings[a.building].name+' · Ур. '+a.level+' и 5 поставок'):on&&a.id===3?row(btn('budget:-500','−500'),'<b>'+rub(s.budget)+'</b>'+btn('budget:500','+500'))+small('Лимит закупок корма на день. Сегодня потрачено '+rub(s.today.autoSpent)+'.'):'')
- }).join('')+small('Технолог расходует сырьё и оплачивает розлив. Водитель оплачивает рейсы. Эти расходы идут отдельно от лимита закупок.'),mainBtn('close','Готово'),'Зарплаты · '+rub(D.sum(D.staff,a=>s.staff[a.id]?a.wage:0))+' в день')
+ }).join('')+small('Технолог расходует сырьё и оплачивает розлив. Водитель оплачивает рейсы. Эти расходы идут отдельно от лимита закупок.'),mainBtn('close','Готово'),'Зарплаты · '+rub(D.wages(s))+' в день')
 }

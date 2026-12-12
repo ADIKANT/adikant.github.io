@@ -77,7 +77,7 @@ function shelf(ids,p,action,locked=false){
  return '<div class="shelf inventory">'+ids.map(i=>btn(action+':'+i,img('p'+i,'')+(locked&&!s.recipes.includes(i)?'<span>'+icon('lock')+'</span>':D.stock(s,i)?'<span>'+D.stock(s,i)+'</span>':''),'product '+(p===i?'selected ':'')+(!s.recipes.includes(i)?'closed':''),false,pr(i).name+' · '+pr(i).brand)).join('')+'</div>'
 }
 const fieldInput=(id,label,value,len=28)=>`<label>${label}<input type="text" autocomplete="off" id="${id}" value="${safe(value)}" maxlength="${len}" placeholder="${safe(value)}"></label>`
-const pictureCow=(c,state='idle',className='')=>`<canvas class="portrait-cow ${className}" data-cow="${c.id}" data-breed="${c.breed}" data-coat="${c.coat}" data-state="${state}" aria-label="${safe(c.name||D.breeds[c.breed].name)}"></canvas>`
+const pictureCow=(c,state='idle',className='')=>`<canvas class="portrait-cow ${className}" data-cow="${c.id}" data-breed="${c.breed}" data-coat="${c.coat}" data-state="${state}" aria-hidden="true"></canvas>`
 const makePortrait=(breed,coat=0)=>({id:-breed-1,breed,coat,name:D.breeds[breed].name,trust:40,mood:80})
 const reduced=()=>s?.animationChoice?s.reduce:s?.reduce||mediaMotion.matches
 let previewFrame=0
@@ -99,7 +99,7 @@ function portraits(){
    const g=cv.getContext('2d'),t=reduced()?0:ms*.001
    g.clearRect(0,0,width,height)
    const happy=d.state==='happy',k=Math.min(width/137,height/(happy?119:104))
-   PastureArt.cow(g,c.breed,width*.46,height*.94,k,t,1,0,d.state==='eat'?.9:0,t*5,happy?1:0,c,d.state)
+   PastureArt.cow(g,c.breed,width*.46,height*.94,k,t,1,d.state==='walk'?.68:0,d.state==='eat'?.9:0,t*5,happy?1:0,c,d.state)
   }
  }
  draw(performance.now())
@@ -118,7 +118,7 @@ let focusReturn=null
 function render(keep=false){
  const scroll=keep?panel.querySelector('.content')?.scrollTop||0:0
  const current=keep?document.activeElement?.dataset?.act:null
- MiniScenes.destroy()
+ stopScenes()
  const fn=pages[view.id]
  if(!fn)throw Error('Unknown view '+view.id)
  root.dataset.view=view.id
@@ -128,6 +128,7 @@ function render(keep=false){
  panel.querySelector('.content').scrollTop=scroll
  if(current)Array.from(panel.querySelectorAll('button[data-act]')).find(b=>b.dataset.act===current)?.focus({preventScroll:true})
  else if(!keep)panel.querySelector('[data-act=close]')?.focus({preventScroll:true})
+ startScenes()
  portraits()
  if(view.id==='mini')playRound()
 }
@@ -143,7 +144,7 @@ function back(){
  view=historyStack.pop();render()
 }
 function closePanel(){
- MiniScenes.destroy();cancelAnimationFrame(previewFrame)
+ stopScenes();cancelAnimationFrame(previewFrame)
  if(root.open)root.close()
  $('#flash').replaceChildren()
  view={id:''};historyStack=[];activity=null

@@ -2,36 +2,52 @@
 const DairyDispatch=E=>{
  const {sum,clamp,shops,products,book,take,stock,mods}=E
  const {round,min,max,floor}=Math
- function freight(s,o,mode='pool',route='short'){
-  const km=shops[o.store].km,weather=E.climate(s),rate=E.paths[route],own=mode==='own'
-  const collective=mode==='pool',base=own?62+km*5+o.q*13:collective?100+km*6+o.q*32:360+km*11+o.q*34
+ function freight(s,o,mode='pool',route='short',legKm=null,joint=false){
+  if(o.trial)return {freight:0,minutes:21}
+  const km=legKm??shops[o.store].km,weather=E.climate(s),rate=E.paths[route],own=mode==='own'
+  const collective=mode==='pool',later=legKm!==null
+  const base=own?(later?18:62)+km*5+o.q*13:collective?(later?0:joint?68:100)+km*6+o.q*32:360+km*11+o.q*34
   const conditions=(mods(s).road||1)*(1+weather.rain*.29+weather.snow*.25+weather.fog*.17)
   const impact=route==='safe'?1+(conditions-1)*.12:route==='fast'?1+(conditions-1)*.32:conditions
-  const load=s.today.load?.[o.id]||0,drive=s.today.drive?.[o.id]?.score||0
+  const load=s.today.load?.[o.id]||0,run=s.today.drive?.[o.id],drive=run?.route===route?run.score:0
   const discount=(load*.0006+drive*.0011)
   const bridge=1-E.district(s,0)*.06
   const cost=round(base*rate[2]*impact*(1-discount)*bridge)
-  const minutes=round((12+km*.94+(collective?4:0))*rate[3]*impact*(1-load*.001)*bridge)
+  const minutes=round(((later?8:12)+km*.94+(collective&&!later?4:0))*rate[3]*impact*(1-load*.001)*bridge)
   return {freight:cost,minutes}
  }
+ const onRoad=s=>s.jobs.filter(j=>j.mode==='own'&&j.start<=E.now(s)).length
+ function cooling(s,o,mode,route,minutes){
+  const protectedTrip=route==='safe'||mode==='own'&&s.buildings.garage===3||!!o.trial
+  const heat=max(0,E.climate(s).temp-22),drive=s.today.drive[o.id]
+  const skilled=drive?.route===route&&drive.score>=85
+  const loss=protectedTrip||s.day<7?0:clamp(floor(heat*max(0,minutes-22)/85)-Number(skilled),0,8)
+  return {protectedTrip,loss}
+ }
  function bestMode(s,o){
-  return s.buildings.garage&&s.today.used<E.trips(s)&&o.q<=E.seats(s)&&s.jobs.filter(j=>j.mode==='own').length<s.buildings.garage?'own':o.q<=3&&o.store<=1?'pool':'hire'
+  if(o.trial)return 'pool'
+  return s.buildings.garage&&s.today.used<E.trips(s)&&o.q<=E.seats(s)&&onRoad(s)<s.buildings.garage?'own':o.q<=3&&o.store<=1?'pool':'hire'
  }
  function shipInfo(s,o,mode,route){
   if(!o||!shops[o.store])return {why:'Заказ закрыт'}
+  if(o.trial){mode='pool';route='short'}
   mode=mode||bestMode(s,o);route=route||s.today.drive[o.id]?.route||'short'
   if(!Object.hasOwn(E.paths,route)||!['pool','hire','own'].includes(mode))return {why:'Выберите маршрут'}
-  const b=shops[o.store],lot=take(s,o.p,o.q,false,b.standard)
+  const b=shops[o.store],lot=take(s,o.p,o.q,false,E.standard(o))
   const {freight:fee,minutes}=freight(s,o,mode,route),value=o.unit*o.q
   const end=E.now(s)+minutes,arrival=floor(end/840)+1
+  const {protectedTrip,loss}=cooling(s,o,mode,route,minutes)
+  const quality=max(0,lot.quality-loss)
+  const expires=arrival>s.day&&s.lots.some(l=>lot.origin.includes(l.id)&&l.end<arrival)
   const why=lot.missing?(stock(s,o.p)>=o.q?'Не подходит качество':'Не хватает ящиков'):
    mode==='pool'&&(o.store>1||o.q>3)?'Сборный рейс берёт до 3 ящиков в ближние магазины':
    mode==='own'&&!s.buildings.garage?'Сначала постройте гараж':
    mode==='own'&&o.q>E.seats(s)?'Нет места в машине':
    mode==='own'&&s.today.used>=E.trips(s)?'Рейсы на сегодня закончились':
-   mode==='own'&&s.jobs.filter(j=>j.mode==='own').length>=s.buildings.garage?'Машина в пути':
-   arrival>o.until?'До закрытия магазина не успеть':s.cash<fee?'Не хватает на доставку':''
-  return {value,freight:fee,minutes,end,arrival,net:value-fee-lot.cost,cost:lot.cost,short:lot.missing,quality:lot.quality,mode,route,lag:b.lag,why}
+   mode==='own'&&onRoad(s)>=s.buildings.garage?'Машина в пути':
+   arrival>o.until?'До закрытия магазина не успеть':expires?'Срок партии истечёт в пути':
+   quality<E.standard(o)?'В жару качество упадёт ниже нормы. Выберите шоссе с охлаждением':s.cash<fee?'Не хватает на доставку':''
+  return {value,freight:fee,minutes,end,arrival,net:value-fee-lot.cost,cost:lot.cost,short:lot.missing,quality,loss,protectedTrip:!!protectedTrip,mode,route,lag:E.payment(o),why}
  }
  function prepare(s,id,kind,score,route='short'){
   if(!['drive','load'].includes(kind)||!E.validScore(score)||!s.orders.some(o=>o.id===id)||Object.hasOwn(s.today[kind],id)||!Object.hasOwn(E.paths,route))return false
@@ -43,8 +59,11 @@ const DairyDispatch=E=>{
   const o=s.orders.find(o=>o.id===id)
   const a=shipInfo(s,o,mode,route)
   if(a.why)return false
-  const batch=take(s,o.p,o.q,true,shops[o.store].standard)
+  const batch=take(s,o.p,o.q,true,E.standard(o))
+  batch.quality=a.quality
+  if(a.loss)batch.loss=a.loss
   if(a.mode==='own')s.today.used++
+  if(o.trial)a.mode='pickup'
   s.orders=s.orders.filter(o=>o.id!==id)
   return send(s,'order',shops[o.store].name,o.p,o.q,a,batch,o)
  }
@@ -62,19 +81,50 @@ const DairyDispatch=E=>{
   s.total.qty+=qty;s.total.ship++;s.xp+=18+min(12,qty)
   if(!s.total.brands.includes(p))s.total.brands.push(p)
   if(o){
-   t.done.push({...o,mode:j.mode,freight,net:value-freight-batch.cost})
+   E.served(s,o,batch)
+   if(j.tour)E.tourArrived(s,j)
+   t.done.push({...o,mode:j.mode,grade:batch.quality,freight,net:value-freight-batch.cost})
    s.rep=min(100,s.rep+(o.store>1?4:2));s.total.deals++
    if(o.series)s.total.series++
   }
   s.market[p].filled+=qty
   E.note(s,name+' · '+(lag?'оплата в день '+(s.day+lag):'получено '+value+' ₽'),'coin')
  }
+ // Purchasers see the oldest available lot. Their ceiling is stable for
+ // this product and day. Visiting a shop never draws another random number.
+ function appetite(s,p){
+  const lot=s.lots.filter(a=>a.p===p).sort((x,y)=>x.end-y.end||x.id-y.id)[0]
+  const quality=lot?.quality||90,days=lot?lot.end-s.day:3
+  const expiring=days===0?12:days===1?4:0
+  const deal=E.active(s)?s.rivals.reduce((low,a)=>a.stock[p]>0?min(low,a.rates[p]):low,1):1
+  const crowd=clamp((E.demand(s,p)-1)*18,-6,6),competition=(1-deal)*29
+  const local=(E.roll(s.seed,s.day,p,951)-.5)*10
+  const ceiling=clamp(round(16+(s.rep-50)*.06+(quality-90)*.42+crowd+local-expiring-competition),-8,25)
+  const drop=clamp(2.5/E.demand(s,p),1.4,4)
+  return {quality,days,ceiling,drop,deal}
+ }
  function spotInfo(s,p,markup=0){
-  const quality=take(s,p,1).quality||90
+  const appetiteQuote=appetite(s,p)
+  const {quality,ceiling,drop}=appetiteQuote
   const unit=round(E.quote(s,p)*(1+markup/100))
   const a=E.compete(s,p,markup,quality)
-  const n=min(stock(s,p),a.demandQty),cost=take(s,p,n).cost
-  return {...a,n,unit,cost,value:n*unit,net:n*unit-cost,why:s.today.spot.includes(p)?'Торги завершены':!stock(s,p)?'Нет запаса':!n?'Снизьте цену или дождитесь нового спроса':''}
+  const demandQty=min(a.demandQty,max(0,1+floor((ceiling-markup)/drop)))
+  const n=min(stock(s,p),demandQty),cost=take(s,p,n).cost,net=n*unit-cost
+  const end=E.now(s)+15
+  const expiring=s.lots.filter(l=>l.p===p&&l.end===s.day)
+  const count=sum(expiring,l=>l.qty),left=max(0,count-n)
+  const waste=left?sum(expiring,l=>l.cost)-take(s,p,n).cost:0
+  const why=s.today.spot.includes(p)?'Торги завершены':!stock(s,p)?'Нет запаса':
+   count&&end>=s.day*840?'Срок партии истечёт до приёмки':
+   !n?markup>ceiling?'Цена выше бюджета покупателей':'Снизьте цену или дождитесь нового спроса':''
+  return {...a,...appetiteQuote,markup,demandQty,n,unit,cost,value:n*unit,net,end,count,left,waste,after:net-waste,why}
+ }
+ function priceOptions(s,p){
+  const all=Array.from({length:51},(_,i)=>spotInfo(s,p,i-25))
+  const valid=all.filter(a=>!a.why)
+  const best=valid.slice().sort((a,b)=>b.after-a.after||b.n-a.n)[0]
+  const volume=valid.slice().sort((a,b)=>b.n-a.n||b.net-a.net)[0]
+  return {all,best,volume}
  }
  function spot(s,p,markup){
   if(!s.recipes.includes(p)||!Number.isInteger(markup)||markup< -25||markup>25)return false
@@ -90,9 +140,10 @@ const DairyDispatch=E=>{
   const rate=[.85,1,1.4,.56][c.slot]*(1-reduction)*(mods(s).fair||1)
   const buyers=max(0,floor((2.1+s.rep/42)*E.demand(s,p)*rate)-s.market[p].shelf)
   const avail=stock(s,p,95),unit=round(E.quote(s,p)*1.32),fee=mods(s).fee??(390-130*hall)
-  const value=n*unit,cost=take(s,p,n,false,95).cost
+  const value=n*unit,batch=take(s,p,n,false,95),cost=batch.cost
+  const expires=E.now(s)+21>=s.day*840&&s.lots.some(l=>batch.origin.includes(l.id)&&l.end===s.day)
   return {max:buyers,stockQty:avail,unit,value,cost,fee,net:value-cost-fee,
-   why:s.today.fair?'Сегодня уже торговали':avail<n?'Нужно качество от 95':buyers<n?'Мало покупателей':fee>s.cash?'Не хватает на место':''}
+   why:s.today.fair?'Сегодня уже торговали':avail<n?'Нужно качество от 95':buyers<n?'Мало покупателей':expires?'Партия не успеет на ярмарку до истечения срока':fee>s.cash?'Не хватает на место':''}
  }
  function fair(s,p,n){
   if(!s.recipes.includes(p)||!Number.isInteger(n)||n<1)return false
@@ -120,6 +171,6 @@ const DairyDispatch=E=>{
   s.trading.unshift({day:s.day,sales})
   if(s.trading.length>7)s.trading.length=7
  }
- return {freight,bestMode,shipInfo,prepare,ship,arrive,spotInfo,spot,fairInfo,fair,missingOrders,penalty,closeCompetition}
+ return {freight,onRoad,cooling,bestMode,shipInfo,prepare,ship,arrive,appetite,priceOptions,spotInfo,spot,fairInfo,fair,missingOrders,penalty,closeCompetition}
 }
 if(typeof module!=='undefined')module.exports=DairyDispatch

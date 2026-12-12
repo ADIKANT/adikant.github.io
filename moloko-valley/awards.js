@@ -18,7 +18,12 @@ const achievements=[
  ['star','Меценат','Завершить все этапы проектов долины',12,s=>D.sum(s.village?.levels||[],v=>v)],
  ['trophy','Золотая долина','Улучшить все семь зданий',21,s=>D.sum(Object.values(s.buildings),v=>v)],
  ['p8','Дебют в лиге','Получить призовое место в кубке',1,s=>D.sum(s.league?.cups||[],n=>n)],
- ['trophy','Кубок долины','Занять первое место три раза',3,s=>s.league?.cups[0]||0]
+ ['trophy','Кубок долины','Занять первое место три раза',3,s=>s.league?.cups[0]||0],
+ ['cow','Мой любимый луг','Побывать на десяти прогулках с бурёнками',10,s=>D.sum(s.cows,c=>c.outings||0)],
+ ['trophy','Обаяние долины','Получить золотую ленту выставки',1,s=>s.cows.some(c=>c.ribbon===2)?1:0],
+ ['journal','Нас здесь знают','Заслужить доверие трёх магазинов',3,s=>s.clients?.filter(c=>c.trust>=55).length||0],
+ ['star','Любимцы долины','Собрать знаки всех шести магазинов за витрины',6,s=>D.sealCount(s)],
+ ['van','Один рейс на четверых','Развезти четыре заказа одной машиной',4,s=>s.tours?.max||0]
 ]
 function collectHonors(s){
  const earned=[]
@@ -52,6 +57,10 @@ function leagueMorning(s){
  if(l){
   const {rank,sold}=standings(s)
   recent.unshift({until:l.until,p:l.p,rank,sold})
+  if(s.replay?.week===l.start&&s.replay.rank===undefined){
+   Object.assign(s.replay,{rank,count:sold[0],seal:!!D.currentShelf(s)?.sealed})
+   D.note(s,'Реванш · '+(rank&&rank<=3?'пьедестал ваш!':'кубок завершён.')+' Продано '+sold[0]+' ящ.','trophy')
+  }
   recent.length=Math.min(recent.length,8)
   if(rank&&rank<=3){
    cups[rank-1]++

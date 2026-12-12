@@ -55,7 +55,7 @@ function about(){
  return sheet('Молочная долина','cow',
   strip('pasture')+'<h2>От первой коровы до своего завода</h2><p>Ухаживайте за стадом, создавайте новые вкусы и везите свежие продукты в магазины. У каждого покупателя свои привычки, а у каждой коровы свой характер.</p>'+
   tip('Я Аня, ваша соседка. Помогу обустроить ферму и выполнить первый заказ.')+
-  small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.0.2.'),
+  small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.1.0.'),
   btn('river','Испытание «Ливень»')+mainBtn('close','Понятно'))
 }
 function slots({replaceMode}){
@@ -67,8 +67,8 @@ function slots({replaceMode}){
   const desc=(vault.blocked(i)?'Только в памяти вкладки · ':'')+'День '+v.day+' · '+plural(v.cows.length,'корова','коровы','коров')+' · '+rub(v.cash)
   return card(`<div class="slot">${pictureCow({...v.cows[0],id:-1})}<div class="flex">${small('Хозяйство '+(i+1)+(i===currentSlot?' · Открыто':''))}<h2>${safe(v.name)}</h2>${small(desc)}</div></div>`,
    mode?btn(mode==='import'?'restore:'+i:'newgame:'+i,'Заменить это хозяйство'):group(mainBtn('enter:'+i,i===currentSlot?'К игре':'Продолжить'),btn('download:'+i,icon('save'),'plain',false,'Скачать ферму № '+(i+1))),
-   !mode?row(link('newgame:'+i,'Начать заново'),item.backup?link('backup:'+i,'Вернуть день '+item.backup.day):''):'')
- }).join('')+(!mode?line('truck','Испытание «Ливень»','Попробовать развитую ферму','river',flag('День '+RiverFarm().day)):'')+small((vault.failed?'Скачивайте копию перед выходом. ':demo?'Демоверсия сохраняется только в этой вкладке. ':'Прогресс сохраняется после каждого действия. ')+'Для переноса на другое устройство скачайте хозяйство и загрузите файл там.'),
+   !mode?row(link('textFarm:'+i,'Текст копии'),link('newgame:'+i,'Начать заново')):'',!mode&&item.backup?link('backup:'+i,'Вернуть день '+item.backup.day):'')
+ }).join('')+(!mode?btn('textFarm','Вставить текст сохранения')+line('trophy','Испытание «Реванш»','Вернуть «Черёмуху» на пьедестал','cherry',flag('День 22','yellow'))+line('truck','Испытание «Ливень»','Попробовать развитую ферму','river',flag('День '+RiverFarm().day)):'')+small((vault.failed?'Скачивайте копию перед выходом. ':demo?'Демоверсия сохраняется только в этой вкладке. ':'Прогресс сохраняется после каждого действия. ')+'Для переноса на другое устройство скачайте хозяйство и загрузите файл там.'),
  mode?btn('back','Отмена'):btn('import',icon('save')+'Загрузить файл')+(s?btn('download:'+currentSlot,'Скачать ферму'):''))
 }
 function confirmSlot({slot}){
@@ -134,4 +134,28 @@ function leaveFarm(){
  persist();closePanel();Valley.suspend?.();mapScreen.hidden=true;home.hidden=false
  audioOn=s.sound;ambienceOn=s.ambient
  document.body.classList.remove('reduce');s=null;currentSlot=-1;cover();butterflies();GameAudio.environment()
+}
+
+function textFarm({slot}){
+ const source=Number.isInteger(slot)?vault.records[slot]?.state:null
+ return sheet(source?'Текст копии':'Перенос фермы','journal',
+  (source?line('shed',safe(source.name),'День '+source.day+' · '+rub(source.cash))+small('Скопируйте весь текст. На другом устройстве откройте «Мои хозяйства» и выберите «Вставить текст сохранения».'):
+   small('Вставьте сюда текст сохранения целиком. После проверки можно будет выбрать место для фермы.'))+
+  '<textarea id="farmText" dir="ltr" aria-label="Текст сохранения" maxlength="2000000" autocomplete="off" autocorrect="off" spellcheck="false" '+(source?'readonly':'')+'>'+safe(source?ValleySaves.pack(source):'')+'</textarea>',
+  btn('back','Назад')+(source?mainBtn('copyText','Скопировать'):mainBtn('readText','Проверить')))
+}
+async function copyFarmText(){
+ const input=$('#farmText')
+ input.focus();input.select()
+ try{
+  await window.navigator.clipboard.writeText(input.value)
+  if(view.id==='textFarm')toast('Текст сохранения скопирован.','journal')
+ }catch{if(view.id==='textFarm')toast('Текст выделен. Выберите «Копировать» в меню устройства.','journal')}
+}
+function readFarmText(){
+ try{
+  const imported=ValleySaves.read($('#farmText').value.trim())
+  pendingFarm=imported
+  show('slots',{replaceMode:'import'})
+ }catch{toast('Не удалось прочитать копию. Проверьте, что вставили текст целиком.','journal',true)}
 }

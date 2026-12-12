@@ -1,0 +1,150 @@
+// Repeat customers and the weekly shelf. Scores depend on the retailer,
+// actual service history and a stable rival proposal, never the number of views.
+const DairyNeighbors=D=>{
+ const {max,min,round,floor}=Math
+ const {clamp,products,shops,rivals,roll}=D
+ const fresh=()=>({trust:0,delivered:0,lost:0,last:0,grade:0,seals:0,stock:products.map(()=>0)})
+ const client=(s,i)=>s.clients?.[i]||fresh()
+ const customer=(s,i)=>(s.clients??=shops.map(fresh))[i]
+ const standard=o=>o.standard??shops[o.store].standard
+ const payment=o=>o.lag??shops[o.store].lag
+ const relation=(s,i)=>{
+  const a=client(s,i),level=a.trust>=55?2:a.trust>=20?1:0
+  return {...a,level,name:['Знакомство','Постоянный покупатель','Партнёр'][level],premium:[0,2,5][level],lag:max(0,shops[i].lag-Number(level===2))}
+ }
+ function storeTerms(s,i,p,unit){
+  if(!D.active(s))return {unit}
+  const b=relation(s,i)
+  const rival=s.rivals.filter(r=>r.stock[p]>0).sort((x,y)=>x.rates[p]-y.rates[p])[0]
+  const full=min(13,round(b.stock[p]*1.35))
+  const pressure=rival?min(9,max(0,round((1-rival.rates[p])*50))):0
+  const move=b.premium-full-pressure
+  return {unit:round(unit*(1+move/100)),lag:b.lag,move,full,pressure}
+ }
+ function sample(s,p){
+  // A guaranteed small trial at launch, without a forced commitment.
+  const unit=round(D.quote(s,p)*1.07)
+  s.orders.unshift({id:s.seq++,store:1,p,q:1,unit,trial:true,accepted:false,until:s.day,lag:0})
+  D.note(s,'Добрая лавка заберёт на пробу один ящик · '+products[p].name+'. Самовывоз до вечера.','p'+p)
+ }
+ function served(s,o,batch){
+  const a=customer(s,o.store)
+  const same=a.last===s.day
+  const points=(same?1:4)+(batch.quality>=95?2:0)+(o.trial?4:0)+(o.shelf?3:0)
+  const before=relation(s,o.store).level
+  a.trust=clamp(a.trust+points,0,100)
+  a.grade=batch.quality;a.last=s.day;a.delivered+=o.q
+  a.stock[o.p]=min(60,a.stock[o.p]+o.q)
+  if(o.trial)s.taste[o.p]=min(1.35,s.taste[o.p]+(batch.quality>=92?.09:.04))
+  if(before<relation(s,o.store).level)D.note(s,shops[o.store].name+' · '+relation(s,o.store).name+'. Условия новых заявок стали лучше.','journal')
+  if(o.shelf&&s.shelf?.won&&s.shelf.week===o.shelf){
+   const w=s.shelf
+   if(!w.done.includes(o.stop))w.done.push(o.stop)
+   if(w.done.length===3&&!w.sealed){
+    w.sealed=true;a.seals++;a.trust=min(100,a.trust+8);s.xp+=90
+    s.taste[o.p]=min(1.35,s.taste[o.p]+.12)
+    D.note(s,'Знак магазина · '+shops[o.store].name+'. Все поставки на витрину вовремя!','trophy')
+   }
+  }
+ }
+ function clientsNight(s){
+  for(const o of D.missingOrders(s)){
+   const a=customer(s,o.store);a.trust=max(0,a.trust-14);a.lost++
+   if(o.shelf&&s.shelf?.week===o.shelf&&!s.shelf.lost.includes(o.stop))s.shelf.lost.push(o.stop)
+  }
+  if(!s.clients)return
+  s.clients.forEach((c,i)=>{
+   if(c.last&&s.day-c.last>=8)c.trust=max(0,c.trust-1)
+   for(const p of s.recipes){
+    const v=c.stock[p]
+    if(v)c.stock[p]=max(0,round(v*.69-(i===0?1:1.5)*D.demand(s,p)))
+   }
+  })
+ }
+ const shelfLevels=[
+  {q:2,grade:86,name:'На пробу',fee:.6},
+  {q:4,grade:92,name:'Семейная',fee:1.75},
+  {q:7,grade:96,name:'Большая',fee:3.6}
+ ]
+ const pitches=[-10,0,9]
+ const currentShelf=s=>s.league&&s.shelf?.week===s.league.start?s.shelf:null
+ const shelfStores=s=>{
+  if(!s.league)return []
+  const k=floor((s.league.start-15)/7)
+  return [k%2?0:1,k%2?2:3,k%2?4:5]
+ }
+ const sealCount=s=>s.clients?.filter(c=>c.seals).length||0
+ function rivalBid(s,store){
+  const week=s.league,p=week.p
+  return s.rivals.map(r=>{
+   const quality=r.quality,fit=rivals[r.id].family===products[p].family
+   const pitch=roll(s.seed,week.start,r.id,store,120)
+   const grade=round(55+quality*.09+r.reliability*.06+pitch*8+(fit?4:0)+(store>=2?4:0)+min(5,sealCount(s)))
+   return {foe:r.id,score:grade}
+  }).sort((a,b)=>b.score-a.score||a.foe-b.foe)[0]
+ }
+ function shelfBid(s,store,tier=0,pitch=1){
+  const l=s.league,z=shelfLevels[tier],b=shops[store]
+  if(!l||!shelfStores(s).includes(store)||!Number.isInteger(tier)||!z||!Number.isInteger(pitch)||pitches[pitch]===undefined)return {why:'Выберите магазин и условия'}
+  const p=l.p,r=relation(s,store),opponent=rivalBid(s,store)
+  const {q}=z,standard=max(z.grade,b.standard),change=pitches[pitch]
+  const fit=b.priority==='size'?tier*2:b.priority==='price'?-change*.38:b.priority==='quality'?standard-91:0
+  const score=round(42+s.rep*.19+r.trust*.115+(standard-80)*.84+q*1.95-change*.98+fit)
+  const won=score>=opponent.score,unit=round(D.quote(s,p)*b.rate*(1+(change+r.premium)/100))
+  const fee=round(products[p].price*z.fee/10)*10
+  const dates=[s.day,floor((s.day+l.until)/2),l.until]
+  const why=currentShelf(s)?'Заявка этой недели уже подана':l.until-s.day<2?'Заявки на эту неделю закрыты':
+   s.rep<b.rep?'Нужно репутации · '+b.rep:D.capacity(s)<q?'Не хватает мощности цеха':s.cash<fee?'Не хватает на оформление витрины':''
+  return {week:l.start,p,store,tier,pitch,standard,q,unit,fee,dates,lag:r.lag,won,foe:opponent.foe,score,theirs:opponent.score,why}
+ }
+ function addShelfOrder(s){
+  const w=currentShelf(s)
+  if(!w?.won||!w.dates.includes(s.day)||w.sent.includes(s.day))return
+  w.sent.push(s.day)
+  const {store,p,q,unit,standard,lag,week}=w
+  s.orders.unshift({id:s.seq++,store,p,q,unit,standard,lag,accepted:true,shelf:week,stop:s.day,until:s.day})
+  D.note(s,shops[store].name+' ждёт поставку на витрину · '+products[p].name+' × '+q,'p'+p)
+ }
+ function bookShelf(s,store,tier,pitch){
+  const a=shelfBid(s,store,tier,pitch)
+  if(a.why)return false
+  // The competing buyer can revise its final bid by three points. The
+  // same seed and week produce the same sealed bid after a reload.
+  a.theirs+=floor(roll(s.seed,a.week,a.foe,store,588)*7)-3
+  a.won=a.score>=a.theirs
+  const {why,...record}=a
+  s.shelf={...record,done:[],lost:[],sent:[],sealed:false}
+  if(!a.won){
+   s.rivals[a.foe].won++
+   D.note(s,'Витрина досталась ферме «'+rivals[a.foe].name+'». Плата не списана.','list')
+  }else{
+   D.book(s,-a.fee,'Оформление витрины · '+shops[a.store].name)
+   s.today.extra+=a.fee
+   addShelfOrder(s)
+  }
+  return true
+ }
+ function salesPace(s){
+  if(!s.league)return null
+  const l=s.league
+  const rows=(s.trading||[]).filter(r=>r.day>=l.start&&r.day<s.day).slice().reverse()
+  const tally=[0,0,0,0,0]
+  const points=[[...tally]]
+  for(const r of rows){
+   for(let i=0;i<tally.length;i++)tally[i]+=r.sales[l.p][i]
+   points.push([...tally])
+  }
+  const live=D.standings(s,true),sold=live.sold
+  points.push([...sold])
+  const now=[...sold]
+  const split=D.compete(s,l.p,0,89,0,true).split
+  for(const x of split)now[x.id+1]+=x.sold
+  const coming=D.sum(s.jobs,j=>j.p===l.p&&j.end<s.day*840?j.qty:0)
+  now[0]+=coming
+  const byVolume=now.slice(1).sort((a,b)=>b-a)
+  const need=max(0,byVolume[0]-now[0]+1),medal=max(now[0]?0:1,byVolume[2]-now[0])
+  return {points,now,sold,need,medal,leader:now.indexOf(byVolume[0],1),coming}
+ }
+ return {client,standard,payment,relation,storeTerms,sample,served,clientsNight,shelfLevels,pitches,currentShelf,shelfStores,sealCount,shelfBid,bookShelf,addShelfOrder,salesPace}
+}
+if(typeof module!=='undefined')module.exports=DairyNeighbors

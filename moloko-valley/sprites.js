@@ -226,8 +226,17 @@ function torso(pose,p,breed,coat,detail){
  const {lift,stance,walk,phase,graze}=pose
  const legs=[hoofPose(stance+PI,walk,true,false,lift),hoofPose(stance+.32*PI,walk,false,false,lift),
   hoofPose(stance,walk,true,true,lift),hoofPose(stance+1.32*PI,walk,false,true,lift)]
- soft(-8,-.8,57,8.6,'#1e3410a1')
- if(detail)soft(-6,-.4,41,4.8,'#1d321170')
+ // A standing cow occasionally shifts her weight onto three feet. The
+ // planted hooves compensate for torso lift, just as they do during a step.
+ const adjust=(l,f,sign)=>{
+  if(!f)return
+  l.x+=2.8*f*sign;l.y-=4.2*f;l.rise+=4.2*f
+  l.knee+=4.34*f*sign;l.ky-=2.7*f
+ }
+ adjust(legs[1],pose.shift,1)
+ adjust(legs[0],pose.cue?.backStep,-1)
+ soft(-8,-.8,57,8.6,pose.cue?'#58201291':'#1e3410a1')
+ if(detail)soft(-6,-.4,41,4.8,pose.cue?'#401a1255':'#1d321170')
  for(const leg of legs)soft(leg.x+.9,leg.far?-3.2:.75,8+leg.rise*.35,1.9,leg.rise>2?'#2221094b':'#22210988')
  g.save();g.translate(0,-lift)
  const [hind,front,farBack,farFront]=legs
@@ -239,9 +248,12 @@ function torso(pose,p,breed,coat,detail){
  }
  g.save()
  g.translate(28*pose.turn,-17*pose.turn)
- tail(phase,walk,p)
+ tail(phase+(pose.cue?.swish||0),walk,p)
  g.restore()
  g.save();g.translate(0,-13*pose.turn)
+ if(pose.cue?.milked){
+  g.translate(-21,-29);g.scale(.94,.82);g.translate(21,29)
+ }
  // The calf that can join during a valley event uses the same art and gait.
  if(!pose.calf)layer('udder',-35,-35,29,23,()=>{
   for(let i=0;i<4;i++){
@@ -253,8 +265,8 @@ function torso(pose,p,breed,coat,detail){
  })
  g.restore()
  const arch=[0,1.68,.75,-1.8,-1.25,.5][breed]
- const high=-68+arch+.8*graze
- const roundness=sin(phase*2.4)*.43
+ const high=-68+arch+.8*graze-(pose.cue?.breath||0)*.43
+ const roundness=pose.cue?pose.breath*.96:sin(phase*2.4)*.43
  g.beginPath()
  g.moveTo(-44,-49)
  g.bezierCurveTo(-44,high+1,-36,high-4.3,-24,high-2)
@@ -376,10 +388,59 @@ function collar(pose,strap,side,detail){
   line(...a,...b,'#aa5820',2.34);line(...a,...b,'#ffd746',1.56)
   line(a[0],a[1]-.45,b[0],b[1]-.45,'#fff4b0',.57)
  }
+ if(pose.ribbon&&!pose.calf){
+  const pin=along(outer,.37-.19*factor)
+  g.save();g.translate(pin[0]-2.71,pin[1]+.89)
+  g.rotate(.081*sin(phase*1.98)+.127*walk*sin(stance+.2)-.15+graze*.22)
+  rosette(pose.ribbon,phase)
+  g.restore()
+ }
  g.translate(...along(outer,.85-.35*factor))
- g.rotate(.24*walk*sin(stance+.6)+.094*sin(phase*2.1)+graze*.1)
+ g.rotate(.24*walk*sin(stance+.6)+.094*sin(phase*2.1)+graze*.1+(pose.cue?.bell||0))
  bell()
  g.restore()
+}
+// The pleats and medal are one reusable tile per award. Motion belongs to the
+// pin on the collar. Its fabric moves separately from the heavier brass bell.
+function rosette(award,phase){
+ const gold=award===2
+ layer('ribbon'+award,-13,-11,26,30,()=>{
+  const [deep,shadow,base,light,edge]=gold
+   ? ['#922d0d','#d1640e','#f7a420','#ffde53','#fff2a6']
+   : ['#13286b','#124293','#1f6fda','#50b7ff','#a0e8ff']
+  soft(.45,4.1,10.2,10.1,'#33141c9c')
+  for(const sign of [-1,1]){
+   g.save();g.scale(sign,1);g.rotate(sign>0?-.14:-.24)
+   paint('M-1 1L4 1L6.7 15.4L3.64 13.64L1.41 16.2L-1 5Z',
+    grad(-.29,7,5.26,6,deep,shadow,base,light,base),'#4b291f8f',.41)
+   line(.7,5.55,1.72,14.84,edge,.46)
+   line(4.06,4.7,5.79,14.13,edge,.41)
+   g.restore()
+  }
+  oval(.2,.9,7.21,7.17,deep)
+  const pleat=grad(-1.82,-5.38,1.58,-6.63,shadow,base,light,base,shadow)
+  for(let i=0;i<14;i++){
+   g.save();g.rotate(i*tau/14)
+   paint('M-.84 -2.6L-2 -6.56Q-.86 -8.69 1.72 -7.42L.66 -2.52Z',pleat,deep,.34)
+   arc(-1.57,-6.4,-.33,-7.51,1.1,-7.04,edge,.47)
+   line(-.67,-4.55,-.82,-6.38,light,.61)
+   g.restore()
+  }
+  oval(.19,.57,5.29,5.36,'#45231878')
+  oval(0,0,5.15,5.15,grad(-1,-4,1,5,'#fff7b3','#ffcf33','#f1a627','#b45416'))
+  oval(0,0,4.18,4.18,grad(.2,-3.6,0,4,deep,shadow,base))
+  oval(-.25,-.08,3.78,3.78,grad(0,-3.37,0,3,shadow,base,light))
+  paint('M0 -3.12L.99 -1.09L3.21 -.88L1.6 .78L2.01 3.04L0 2L-2.02 3.04L-1.6 .78L-3.22 -.88L-.99 -1.09Z',
+   grad(0,-3,0,2.94,'#fffde7','#fffaad','#ffe257','#fff8dc'),gold?'#9f450a':'#123475',.33)
+  paint('M0 -2.86L0 -.16L-1 1L-1.82 2.71L-1.47 .72L-2.81 -.8L-.92 -.89Z','#fffdeab2')
+  arc(-4.42,-1.98,-3.43,-4.65,-.84,-4.69,'#fffbd7',.59)
+ })
+ const gleam=pulse(phase*1.26+.48,19)
+ if(gleam>.02){
+  g.save();g.translate(-3.15,-3.58);g.scale(gleam,gleam)
+  paint('M0 -3.78L.52 -.64L2.73 0L.54 .59L0 3.78L-.54 .61L-2.78 0L-.49 -.57Z','#fffde9')
+  g.restore()
+ }
 }
 function bell(){
  layer('bell',-6,-3,12,15,()=>{
@@ -411,12 +472,13 @@ function ear(side,breed,p,pose,detail){
  const {phase,happy,doze,walk,stance,graze}=pose
  g.save();g.scale(side,1)
  const earY=breed===1?-10:-9
- const angle=side===1 ? .07:-.015
+ const depth=side*(pose.cue?pose.profile:1)
+ const angle=.0275+.0425*depth
  const flick=pulse(phase*1.8+side*1.82+.55,32)
- const droop=pose.need*.31+doze*.2+graze*.18+([.02,-.1,.09,.12,-.18,-.03][breed])
- g.translate(side===1?13.1:13.6,earY)
+ const droop=pose.need*.31+doze*.2+graze*.18+(pose.cue?.ear||0)*(1+.46*side)+([.02,-.1,.09,.12,-.18,-.03][breed])
+ g.translate(13.35-.25*depth,earY+(pose.cue ? .62*depth:0))
  g.rotate(angle+droop+flick*.47+.076*sin(phase*3+side)+walk*.11*cos(stance*2+side)-.18*happy)
- g.scale((side===1 ? .86:1)*(breed===1?1.1:1),breed===4 ? .89:1)
+ g.scale((.93-.07*depth)*(breed===1?1.1:1),breed===4 ? .89:1)
  layer('ear'+p[0],-4,-8,22,16,()=>{
   paint('M-3 -3Q3 -8 10 -5Q14 -2 16 -4C14 3 10 6 4 5Q-2 5 -3 -3Z',
    grad(0,-6,2,5,p[0],p[1],p[2],p[3]),'#4b252760',.62)
@@ -431,10 +493,11 @@ function ear(side,breed,p,pose,detail){
  })
  g.restore()
 }
-function horn(side,breed,p,detail){
- g.save();g.scale(side,1);g.translate(10.5,-14.19)
+function horn(side,breed,p,detail,pose){
+ const depth=side*(pose.cue?pose.profile:1)
+ g.save();g.scale(side,1);g.translate(10.5+(pose.cue ? .8*depth:0),-14.19+(pose.cue ? .42*depth:0))
  g.rotate([-.08,.25,.33,.12,.42,.17][breed])
- g.scale(side===1 ? .85:1,[.86,.72,.94,1.02,.99,.91][breed])
+ g.scale(.925-.075*depth,[.86,.72,.94,1.02,.99,.91][breed])
  layer('horn'+p[2],-5,-12,13,15,()=>{
   const d='M-3 .65Q-.8 -5.33 4 -10.47Q3.91 -4.74 6 -.46Q4 1.27 1 1.28Z'
   paint(d,grad(-1,-7,5,-4,'#d3a56d','#fff3bf','#f6d796','#b6773e'),'#7643247d',.66)
@@ -467,7 +530,7 @@ function tuft(breed,p,white,detail){
 }
 function eye(side,x,y,p,pose,dark,detail){
  const {blink,doze,phase,happy,interest,yaw,graze}=pose
- g.save();g.translate(x,y);g.scale(.965-side*pose.look*.035,1)
+ g.save();g.translate(x,y);g.scale(.965-side*pose.profile*(pose.cue ? .058:.035),1)
  g.rotate(-side*.1+.051*yaw)
  const height=max(.035,1-blink)
  const browY=-7.4-.43*interest-.76*happy+.48*doze-.27*sin(phase*2+side)
@@ -484,8 +547,9 @@ function eye(side,x,y,p,pose,dark,detail){
   const lid='M-4.4 .8C-4.61 -3.11 -2.5 -5.78 .2 -5.78C3.36 -5.86 5 -3.1 4.62 1C4.42 4.23 2.23 5.49 -.1 5.43Q-4.17 5.2 -4.4 .8Z'
   paint(lid,grad(0,-5,0,4.11,'#bfb8bb','#fffdf7','#fff'),dark?'#381e2aae':'#69372be1',.54)
   g.save();g.clip(path(lid));g.scale(1,1/height)
-  const dx=-side*.59+.48*interest+.36*yaw+pose.watch*pose.look*.72
-  g.translate(dx,.04+graze*.54+pose.watch*.72+.16*sin(phase*1.1))
+  const dx=-side*.59+.48*interest+.36*yaw+pose.watch*pose.look*.72+(pose.cue?.gazeX||0)
+  const dy=.04+graze*.54+pose.watch*.72+.16*sin(phase*1.1)+(pose.cue?.gazeY||0)
+  g.translate(min(1.58,max(-1.58,dx)),min(1.02,max(-1.02,dy)))
   layer('iris',-5,-6,10,12,()=>{
    oval(0,0,3.7,5.15,'#241325')
    oval(-.14,.32,3.17,4.46,grad(-.13,-3,.12,5,'#211126','#331622','#733522','#d28938'))
@@ -519,7 +583,16 @@ function muzzle(phase,breed,pose,detail){
  ['#fcc4b0','#dc9085','#be716c','#804341']:['#ffd0af','#ffa692','#f28579','#b74745']
  g.save()
  const nudge=.36*sin(phase*2.1)
- g.translate(2.65*pose.look+yaw*2.1+chew*.41,10.26+graze*.14+nudge*.16)
+ const nx=2.65*pose.profile+yaw*2.1+chew*.41,ny=10.26+graze*.14+nudge*.16
+ g.translate(nx,ny)
+ if(pose.cue){
+  // These landmarks share the exact jaw transform with the mouthful, steam
+  // and hit testing in the barn. Coordinates are local to the animal.
+  const c=cos(pose.tilt),s=sin(pose.tilt)
+  pose.noseX=pose.hx+c*nx-s*ny;pose.noseY=pose.hy+c*ny+s*nx
+  const u=.66+.55*chew,v=5.86+.85*chew
+  pose.mouthX=pose.noseX+c*u-s*v;pose.mouthY=pose.noseY+c*v+s*u
+ }
  // The lower jaw moves independently with a small side-to-side motion.
  g.save();g.translate(chew*.61,chew*1.08+.28*happy)
  oval(.1,3.2,13.55,8.32,grad(0,5,0,12,pink[3],pink[2],pink[1],pink[3]))
@@ -553,7 +626,8 @@ function muzzle(phase,breed,pose,detail){
   oval(4.18,-6.08,.86,.55,'#fff6df95')
   g.restore()
  })
- const smile=happy*.64+.38*bliss+.25-.8*pose.need, open=(.64*chew+.92*happy)*(1-doze)
+ const lick=pose.cue?.lick||0
+ const smile=happy*.64+.38*bliss+.25-.8*pose.need, open=(.64*chew+.92*happy+.5*lick)*(1-doze)
  g.save();g.translate(.66+.55*chew,4.51+.29*chew)
  const width=4.2+smile*1.08
  g.beginPath();g.moveTo(-width,-.12-.62*smile)
@@ -564,7 +638,21 @@ function muzzle(phase,breed,pose,detail){
  }
  stroke(jersey?'#2f1825':'#7e2f34',1.04)
  if(open>.25){arc(-1.5,1.81*smile+open,0,1.96*smile+open*1.57,2,1.73*smile+open*.82,'#fe8078',.73*open)}
- if(!drink&&!doze&&((graze>.86&&pulse(phase*1.39+.31,12)>.66)||happy>.88)){
+ if(lick>.02){
+  // A single curved lick after a mouthful, with its root anchored at the lip.
+  const tip=1.58-5.04*lick
+  g.save();g.translate(.54,.85);g.scale(lick,lick)
+  g.beginPath();g.moveTo(-.63,.34)
+  g.bezierCurveTo(2.65,.79,6.78,.86,7.19,tip+.06)
+  g.bezierCurveTo(6.72,tip-2.33,10.26,tip-2.57,10.5,tip+.11)
+  g.bezierCurveTo(10.47,2.78,4.56,4.3,-.46,1.67)
+  g.quadraticCurveTo(-1,.99,-.63,.34)
+  fill(grad(.2,2,8.92,tip,'#ad354b','#ff8392','#ff9b9a'))
+  stroke('#923348',.38)
+  arc(1.84,1.68,8.53,2.08,8.63,tip+.62,'#cf5666',.33)
+  oval(8.68,tip-.81,.62,.39,'#ffdbb9',.4)
+  g.restore()
+ }else if(!drink&&!doze&&((graze>.86&&pulse(phase*1.39+.31,12)>.66)||happy>.88)){
   const size=happy>.88?1:limit(3*(pulse(phase*1.39+.31,12)-.66))
   g.save();g.translate(.45,1.47*smile+.46);g.scale(.76,size)
   paint('M-1.88 .5Q.4 -.83 2.73 -.3C3.7 3.71 -1.63 4.74 -1.88 .5Z','#ff8e90','#9c3643',.43)
@@ -580,11 +668,11 @@ function head(pose,p,breed,coat,detail){
  g.save();g.translate(hx,hy);g.rotate(tilt)
  if(pose.calf)g.scale(1.11,1.11)
  const face='M-18 -.77C-18.97 -12.36 -12.54 -19.73 -.69 -19.53C11.29 -19.86 17.49 -12.12 17.42 -2.45C17.37 3.86 18.76 8.1 14.25 13.16C9.81 17.94 4.26 18.09 .89 18.29C-6.29 18.29 -12.8 16.88 -16.18 11.48Q-18.34 7.88 -18 -.77Z'
- for(const side of [-1,1]){ear(side,breed,p,pose,detail);if(!pose.calf)horn(side,breed,p,detail)}
+ for(const side of [-1,1]){ear(side,breed,p,pose,detail);if(!pose.calf)horn(side,breed,p,detail,pose)}
  layer('face'+breed+coat,-20,-25,40,46,()=>{
   paint(face,spot(-3.5,-10,31,'#fffefa','#fff9ef','#f7e7d9','#d09b82'),'#61313093',.88)
   g.save();g.clip(path(face))
-  g.save();g.translate(bake?0:yaw*.89,0)
+  g.save();g.translate(bake?0:yaw*.89+.43*(pose.profile-pose.look),0)
   paint(blazes[breed][coat],grad(-2,-19,2,6,p[0],p[1],p[2],p[3]))
   g.restore()
   soft(-2,-14,14,8,'#fff6d543')
@@ -610,13 +698,13 @@ function head(pose,p,breed,coat,detail){
   tuft(breed,p,![1,4].includes(breed),detail)
  })
  for(const side of [-1,1]){
-  const x=side*9.28+.8*pose.look
+  const x=side*9.28+.8*pose.profile
   const hot=(side===1?rDark:lDark)[breed][coat]
   if(happy>.3)soft(side*13+1,5.3,5,3.61,'#fa604591')
-  eye(side,x+yaw*.98,-3.2+.18*side,p,pose,hot&&breed!==1,detail)
+  eye(side,x+yaw*.98,-3.2+.18*side*(pose.cue?pose.profile:1),p,pose,hot&&breed!==1,detail)
  }
  muzzle(phase,breed,pose,detail)
- if(graze>.84&&!pose.drink&&pose.chew>.13){
+ if(!pose.cue&&graze>.84&&!pose.drink&&pose.chew>.13){
   g.save();g.translate(6,15.5);g.rotate(-.34+.11*sin(phase*5));g.scale(pose.chew,.8)
   paint('M0 0Q5 -3 10 -2Q5 -1 0 0Q9 -1 12 3Q9 2 0 0','#6ca93c','#40561f',.37)
   g.restore()
@@ -631,41 +719,50 @@ function heart(x,y,k,alpha){
  oval(-5.49,-4,2.02,1.23,'#ffe8dd',-.48)
  g.restore()
 }
-function poseAt(i,t,dir,walk,grazing,stride,affection,data,state){
+function poseAt(i,t,dir,walk,grazing,stride,affection,data,state,cue){
  const seed=Number.isSafeInteger(data?.id)?data.id:i
  const phase=t+seed*2.971+.84
  const mood=(data?.mood??78)/100
- const w=limit(walk),doze=state==='rest'?1:0
+ const w=limit(walk),doze=state==='rest'?1:limit(cue?.sleep||0)
  const bliss=(data?.trust??50)*.01
- const happy=state==='happy'?1:affection ? .68+.13*cos(phase*3):0
+ const happy=cue?limit(cue.joy||0):state==='happy'?1:affection ? .68+.13*cos(phase*3):0
  const need=smooth((.52-mood)/.35)*(1-happy)
  const drink=state==='drink'
  const graze=limit(grazing)
  const chewing=state==='eat'||drink||state==='graze'
- const chew=(chewing ? .96:graze*.91+.28*pulse(phase*.64,2))*(.5+.5*cos(phase*(drink?4.1:6.8)))
- const lift=w*1.23*(1-cos(2*stride))+.49*sin(phase*2.28)+happy*.28*sin(phase*6)
+ const chew=cue?limit(cue.chew||0):(chewing ? .96:graze*.91+.28*pulse(phase*.64,2))*(.5+.5*cos(phase*(drink?4.1:6.8)))
+ const breath=cue?.breath??sin(phase*2.28)
+ const lift=w*1.23*(1-cos(2*stride))+.49*breath+happy*.28*sin(phase*6)
  // During milking the cow follows the jug beside her and looks up on success.
  const watch=state==='milk' ? (.69+.25*sin(phase*1.52))*(1-happy) : 0
+ const rest=(1-w)*(1-graze)*(1-doze)*(1-happy)
+ const curious=cue?0:rest*pulse(phase*(data?.temper===1 ? .88:.63)+1.63,6)
  const interest=.16*sin(1.52*phase)+.61*sin(.89*phase)+.16*cos(.72*phase)
  const turn=smooth((1-min(1,abs(dir)))/.35), look=(dir<0?-1:1)*(1-turn)
- const yaw=interest*(.68-.4*watch)+(.14*graze+.46*watch)*look
+ // A glance pivots the ears, horns, eyes and nose around the skull while
+ // the shoulders, feet and coat remain oriented along the animal's course.
+ const profile=look*(1-2*limit(cue?.glance||0))
+ const yaw=interest*(.68-.4*watch)+(.14*graze+.46*watch-curious*.85)*look+(cue?.yaw||0)
  const tilt=-.095+.07*watch+.08*need+.51*graze+.056*sin(phase*1.45)+.097*pulse(phase*.91,7)+.09*happy+.16*doze+.04*w*cos(stride)
- const hx=33.69+graze*3.41+1.11*interest-.51*sin(phase*2)*graze+.45*w*sin(stride)-.72*doze
+  -.1*curious+(cue?.tilt||0)
+ const hx=33.69+graze*3.41+1.11*interest-.51*sin(phase*2)*graze+.45*w*sin(stride)-.72*doze-1.36*curious+(cue?.dx||0)
  const hy=-57.2+graze*35.15-.54*lift+.6*sin(phase*2.34+.38)+.62*w*cos(2*stride+.38)-1.36*happy
-  +doze*(7.5+2*sin(phase*1.54))+(1-graze)*(1.21*(1-mood)+3.32*watch+2.15*need)
+  +doze*(7.5+2*sin(phase*1.54))+(1-graze)*(1.21*(1-mood)+3.32*watch+2.15*need)-.93*curious+(cue?.dy||0)
  // A still portrait sampled at t=0 is always awake unless explicitly resting.
  const period=3.95+.58*sin(seed*4.43)
  const when=.67+(.5+.5*sin(seed*4.95))*(period-1.34)
  const tick=t%period-when
- const blink=max(smooth(1-abs(tick)*8.53),seed%3?0:smooth(1-abs(tick-.27)*10),doze,.96*happy*smooth(1-abs(tick+.42)*5))
- return {phase,seed,need,watch,walk:w,graze,stance:stride,lift,hx,hy,tilt,yaw,turn,look,interest,blink,drink,chew,happy,doze,bliss}
+ const blink=max(smooth(1-abs(tick)*8.53),seed%3?0:smooth(1-abs(tick-.27)*10),doze,.96*happy*smooth(1-abs(tick+.42)*5),limit(cue?.close||0))
+ const shift=cue?.step??(rest*pulse(phase*(data?.temper===3 ? .82:.59)+2,22)*.46)
+ const ribbon=data?.ribbon===2?2:data?.ribbon===1?1:0
+ return {phase,seed,need,watch,walk:w,graze,stance:stride,lift,hx,hy,tilt,yaw,turn,look,profile,interest,blink,drink,chew,happy,doze,bliss,ribbon,cue,shift,breath}
 }
-function cow(ctx,i,x,y,k,t,dir=1,walk=0,grazing=0,stride=t*6,affection=0,cowData=null,stateName='idle'){
+function cow(ctx,i,x,y,k,t,dir=1,walk=0,grazing=0,stride=t*6,affection=0,cowData=null,stateName='idle',cue=null){
  g=ctx
  const breed=cowData?.breed??(i%2?2:0),coat=cowData?.coat??i%4
  const pigment=coats[breed]?.[coat]||coats[0][0]
  const dataValid=!!coats[breed]?.[coat]
- const pose=poseAt(i,t,dir,walk,grazing,stride,affection,cowData,stateName)
+ const pose=poseAt(i,t,dir,walk,grazing,stride,affection,cowData,stateName,cue)
  pose.calf=cowData?.calf===true
  g.save();g.translate(x,y)
  const density=densityAt(k)
@@ -694,6 +791,7 @@ function cow(ctx,i,x,y,k,t,dir=1,walk=0,grazing=0,stride=t*6,affection=0,cowData
   heart(x+dir*19*k,y+(-92-3.3*sin(t*3))*k,k*(.68+.091*sin(5.7*t)),1)
   heart(x+dir*(30+4.21*f)*k,y+(-88-15*f)*k,k*.41,sin(PI*f))
  }
+ if(cue)return pose
 }
 
 // Reuse the milk-drop monogram already shipped in the game's logo.svg.

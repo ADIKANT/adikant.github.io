@@ -100,12 +100,31 @@ function validate(s){
  for(const c of s.cows){
   ensure(num(c.id,1,s.nextCow-1)&&num(c.breed,0,5)&&num(c.coat,0,3)&&str(c.name,18)&&c.name.trim()&&num(c.temper,0,3)&&num(c.favorite,0,2))
   ensure(c.forage===undefined||range(c.forage,60,100))
+  ensure(c.ribbon===undefined||num(c.ribbon,1,2))
+  ensure(c.breakfast===undefined||typeof c.breakfast==='boolean')
+  ensure(c.outings===undefined||num(c.outings,0,s.day))
+  if(c.nextMeal!==undefined){
+   const v=c.nextMeal
+   ensure(v&&num(v.day,1,s.day+1)&&num(v.liters,0,5)&&num(v.grade,0,6)&&range(v.fat,0,.6))
+  }
   ensure(c.treat===undefined||num(c.treat,0,100))
   ensure(exact(c.skills,3)&&c.skills.every(v=>num(v,0,4))&&D.points(c)>=0)
   for(const k of ['trust','mood','health'])ensure(num(c[k],0,100))
   for(const k of ['lastFeed','lastMilk','lastCare','lastRest'])ensure(num(c[k],0,s.day))
   for(const k of ['xp','litres','meals','unfed','record','lastYield','quality'])ensure(num(c[k]))
  }
+ if(s.shift!==undefined)ensure(D.goodShift(s,s.shift))
+ if(s.today.ordered!==undefined){
+  const map=s.today.ordered
+  ensure(map&&typeof map==='object'&&!Array.isArray(map))
+  for(const [key,n] of Object.entries(map)){
+   const [i,kind]=key.split('_')
+   ensure(D.sellers[+i]?.kinds.includes(kind)&&key===Number(i)+'_'+kind&&num(n,1,48))
+  }
+ }
+ if(s.today.worked!==undefined)ensure(arr(s.today.worked,4)&&s.today.worked.every(i=>num(i,0,3))&&unique(s.today.worked))
+ if(s.walk!==undefined)ensure(s.walk&&num(s.walk.day,1,s.day)&&D.cow(s,s.walk.id)&&num(s.walk.place,0,2)&&(s.walk.xp===undefined||[4,6,8].includes(s.walk.xp)))
+ if(s.showAward!==undefined)ensure(s.showAward&&num(s.showAward.day,1,s.day)&&D.cow(s,s.showAward.id)?.ribbon&&[320,1100].includes(s.showAward.prize))
  ensure(s.recipes.includes(0)&&s.recipes.every(pid)&&unique(s.recipes)&&s.total.brands.every(pid)&&s.today.spot.every(pid))
  for(const list of [s.indices,s.taste,s.tech,s.market,s.today.openVolume])ensure(exact(list,size))
  ensure(s.today.openVolume.every(x=>num(x,0,2400)))
@@ -114,6 +133,29 @@ function validate(s){
  if(s.honors!==undefined){
   ensure(s.honors&&typeof s.honors==='object'&&!Array.isArray(s.honors))
   for(const [i,day] of Object.entries(s.honors))ensure(num(Number(i),0,D.achievements.length-1)&&num(day,1,s.day))
+ }
+ if(s.replay!==undefined){
+  const a=s.replay
+  ensure(a&&a.week===22&&s.day>=22&&s.league)
+  if(s.day>28)ensure(num(a.rank,0,5)&&num(a.count,0,70000)&&typeof a.seal==='boolean')
+ }
+ if(s.clients!==undefined){
+  ensure(exact(s.clients,D.shops.length))
+  for(const b of s.clients){
+   ensure(b&&num(b.trust,0,100)&&num(b.delivered)&&num(b.lost)&&num(b.last,0,s.day)&&num(b.grade,0,100)&&num(b.seals,0,s.day))
+   ensure(exact(b.stock,size)&&b.stock.every(v=>num(v,0,60)))
+  }
+ }
+ if(s.shelf!==undefined){
+  const w=s.shelf
+  ensure(w&&s.league&&num(w.week,15,s.league.start)&&num(w.store,0,D.shops.length-1)&&pid(w.p)&&s.recipes.includes(w.p))
+  ensure(typeof w.won==='boolean'&&typeof w.sealed==='boolean'&&num(w.foe,0,3)&&num(w.tier,0,2)&&num(w.pitch,0,2))
+  ensure(w.q===D.shelfLevels[w.tier].q&&w.standard===Math.max(D.shelfLevels[w.tier].grade,D.shops[w.store].standard)&&num(w.fee)&&num(w.unit,1,1e6))
+  ensure(num(w.lag,0,2)&&num(w.score,0,200)&&num(w.theirs,0,200)&&w.won===(w.score>=w.theirs))
+  ensure(exact(w.dates,3)&&num(w.dates[0],w.week,w.week+4)&&w.dates[2]===w.week+6&&w.dates[1]===Math.floor((w.dates[0]+w.dates[2])/2))
+  for(const list of [w.sent,w.done,w.lost])ensure(arr(list,3)&&unique(list)&&list.every(d=>w.dates.includes(d)&&d<=s.day))
+  ensure(w.sealed===(w.done.length===3)&&unique(w.done.concat(w.lost))&&w.done.concat(w.lost).every(d=>w.sent.includes(d)))
+  ensure(!w.won?!w.sent.length:w.sent.length===w.dates.filter(d=>d<=s.day).length)
  }
  if(s.league){
   const l=s.league
@@ -138,7 +180,15 @@ function validate(s){
   for(const x of [a.stock,a.sold])ensure(exact(x,size)&&x.every(v=>num(v,0,10000)))
  }
  const lot=l=>ensure(num(l.p,-1,size-1)&&num(l.qty,1,2400)&&num(l.cost)&&num(l.quality,0,100)&&range(l.fat,0,12)&&arr(l.sources,24)&&l.sources.every(x=>str(x)))
- const order=o=>ensure(num(o.id,1,s.seq-1)&&pid(o.p)&&num(o.q,1,60)&&num(o.store,0,D.shops.length-1)&&num(o.unit,1,1e6)&&typeof o.accepted==='boolean'&&num(o.until,1))
+ const order=o=>{
+  ensure(num(o.id,1,s.seq-1)&&pid(o.p)&&num(o.q,1,60)&&num(o.store,0,D.shops.length-1)&&num(o.unit,1,1e6)&&typeof o.accepted==='boolean'&&num(o.until,1))
+  ensure(o.lag===undefined||num(o.lag,0,2))
+  ensure(o.standard===undefined||num(o.standard,0,100))
+  ensure(o.grade===undefined||num(o.grade,0,100))
+  for(const field of ['full','pressure','move'])ensure(o[field]===undefined||num(o[field],-100,100))
+  if(o.shelf!==undefined)ensure(num(o.shelf,15,s.day)&&o.accepted&&num(o.stop,o.shelf,o.shelf+6)&&o.standard!==undefined)
+  if(o.trial!==undefined)ensure(o.trial===true&&o.q===1&&o.store===1&&o.lag===0&&!o.shelf)
+ }
  for(const l of s.lots){lot(l);ensure(num(l.day,1,s.day)&&num(l.end,s.day,s.day+48)&&num(l.id,1,s.seq-1))}
  for(const o of [...s.orders,...s.today.done])order(o)
  ensure(arr(s.orders,48)&&arr(s.jobs,480)&&arr(s.inbound,400)&&unique([...s.orders,...s.jobs,...s.lots,...s.inbound].map(a=>a.id)))
@@ -150,13 +200,40 @@ function validate(s){
  ensure(s.nextStory.day>s.day&&s.nextStory.day<=s.day+6)
  if(s.story)ensure([0,1,null].includes(s.story.chosen)&&num(s.story.ends,s.day,s.day+4)&&s.story.day<=s.day)
  for(const [key,a] of Object.entries(s.supplies))ensure(num(a.qty,0,240)&&num(a.cost)&&a.qty+D.reserved(s,key)<=240)
+ const checkTour=t=>{
+  ensure(t&&num(t.id,1,s.seq-1)&&arr(t.stores,4)&&t.stores.length>=2&&unique(t.stores))
+  ensure(t.stores.every(i=>num(i,0,D.shops.length-1))&&num(t.saved,-10000,10000))
+  let km=0,from=D.depot
+  for(const i of t.stores){km+=D.roadLeg(from,i).km;from=i}
+  ensure(t.km===km)
+ }
+ if(s.tours!==undefined){
+  const r=s.tours
+  ensure(r&&num(r.count,1,s.total.ship)&&num(r.saved,-1e12)&&num(r.max,2,4))
+  checkTour(r.last);ensure(num(r.last.day,2,s.day)&&r.last.stores.length<=r.max)
+ }
+ const convoys=new Map()
  for(const j of s.jobs){
   ensure(num(j.id,1,s.seq-1)&&str(j.title)&&num(j.start)&&num(j.end,D.now(s)+1,D.now(s)+2000)&&j.end>j.start&&Object.hasOwn(D.paths,j.route)&&num(j.qty,1,2400))
+  if(j.tour!==undefined){
+   const t=j.tour
+   checkTour(t)
+   ensure(j.type==='order'&&['pool','own'].includes(j.mode)&&num(t.index,0,t.stores.length-1)&&t.id+t.index===j.id)
+   ensure(j.order?.store===t.stores[t.index]&&num(t.start,0,j.start)&&num(t.end,j.end,D.now(s)+2000))
+   ensure(!j.order.trial&&t.stores.length<=D.drops(s))
+   const prev=convoys.get(t.id)
+   if(prev){
+    ensure(prev.end===j.start&&prev.tour.index===t.index-1&&prev.route===j.route&&prev.mode===j.mode)
+    ensure(prev.tour.start===t.start&&prev.tour.end===t.end&&prev.tour.saved===t.saved&&prev.tour.stores.join()===t.stores.join())
+   }else ensure(j.start<=D.now(s))
+   convoys.set(t.id,j)
+  }
   if(['make','boxes'].includes(j.type)){
    lot(j.lot);ensure(j.lot.qty===j.qty&&j.kind==='boxes'&&num(j.lot.life,1,40))
   }else if(['order','sale'].includes(j.type)){
    if(j.type==='order'){order(j.order);ensure(j.order.q===j.qty&&j.p===j.order.p&&j.value===j.order.q*j.order.unit)}
    ensure(['own','hire','pool','stall','pickup'].includes(j.mode)&&num(j.batch.quality,0,100)&&j.batch.missing===0)
+   ensure(j.batch.loss===undefined||num(j.batch.loss,0,8))
    ensure(str(j.name)&&pid(j.p)&&num(j.value)&&num(j.freight)&&num(j.lag,0,5)&&num(j.batch.cost))
   }else{
    ensure(['feed','raw','milk'].includes(j.type)&&Object.hasOwn(D.materials,j.kind)&&num(j.cost)&&num(j.quality,0,100))
@@ -164,6 +241,7 @@ function validate(s){
    else ensure(str(j.origin)&&(j.kind!=='raw')===(j.type==='feed'))
   }
  }
+ for(const j of convoys.values())ensure(j.tour.index===j.tour.stores.length-1&&j.end===j.tour.end)
  ensure(s.jobs.every((j,i)=>!i||j.end>=s.jobs[i-1].end))
  ensure(D.raw(s)+D.reserved(s,'raw')<=D.tank(s)&&D.boxes(s)+D.reserved(s,'boxes')<=D.space(s)&&s.feed+D.reserved(s,'feed')<=2400)
  ensure(arr(s.log,240)&&arr(s.history,30)&&arr(s.journal,70))

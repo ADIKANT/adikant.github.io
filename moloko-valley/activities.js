@@ -6,12 +6,12 @@ function beginRound(kind,id,easy=false){
  const cow=D.cow(s,id),o=orderFor(id),v=view
  const p=o?.p??v.p??s.research?.p??learnOrder.find(i=>!s.recipes.includes(i))??0
  const tech=!s.recipes.includes(p)?-1:Math.max(0,v.track??0),bid=D.bidInfo(s,p)
- const buyer=stores(o?.store??bid.store),route=v.route||'short',mode=v.mode||(o&&D.bestMode(s,o))
+ const buyer=stores(o?.store??bid.store),route=v.route||s.today.drive[id]?.route||'short',mode=v.mode||(o&&D.bestMode(s,o))
  const rates=o?Object.fromEntries(Object.keys(D.paths).map(r=>[r,D.freight(s,o,mode,r)])):{}
  const product=article(p),unitCost=D.stock(s,p)?D.take(s,p,1).cost:D.unitCost(s,p)+pr(p).raw*24
  const context={seed:s.seed,day:s.day,weather:D.climate(s),cow,reduced:reduced(),sound,
    price:bid.price,minUnit:bid.minUnit,quantity:o?.q??bid.q,cost:unitCost,product,buyer:buyer.name,
-   route,routeLocked:false,rates}
+   route,routeLocked:false,rates,mode,bridge:D.district(s,0),intro:s.day===1,quickFeed:!!cow?.breakfast}
  activity={kind,id,p,mode,route,tech,context}
  if(easy)return finishRound(activity,{score:0,unit:bid.price,qty:bid.q,route},true)
  show('mini')
@@ -36,8 +36,9 @@ function finishRound(a,r,easy=false){
  let score=D.clamp(Math.round(r.score||0),0,100)
  switch(kind){
  case 'feed':{
-  const prev=c.trust,initial=D.milkFactors(s,c).liters
+  const prev=c.trust,initial=D.milkInfo(s,id).qty
   ok=D.feedCow(s,id,score)
+  if(ok&&score>=85)c.breakfast=true
   const current=D.milkFactors(s,c).liters
   detail='Доверие +'+(c.trust-prev)+' · ожидаем '+current+' л'+(current>initial?' вместо '+initial+' л':'')+'.'
   title=cowName(c)+' позавтракала'
@@ -64,9 +65,9 @@ function finishRound(a,r,easy=false){
   const road=r.route||route,before=D.freight(s,o,mode,road)
   ok=D.prepare(s,id,kind,score,road)
   const after=D.freight(s,o,mode,road)
-  title=kind==='load'?'Ящики на борту':'Маршрут пройден'
-  detail='Экономия на рейсе · '+rub(before.freight-after.freight)+'. Осталось подтвердить отправку в магазин.'
-  label='К отправке';next='order:'+id
+  title=kind==='load'?'Кузов готов':'Маршрут подготовлен'
+  detail='Экономия за '+(kind==='load'?'погрузку':'выбор темпа')+' · '+rub(before.freight-after.freight)+'. '+(kind==='drive'?'Скидка действует на выбранной дороге.':'Всё на месте. Можно подготовить маршрут или отправить машину.')
+  label=kind==='drive'?'Условия':'К маршруту';next='order:'+id
   go={id:'order',orderId:id,mode,route:road}
   break
  }
@@ -96,12 +97,13 @@ function finishRound(a,r,easy=false){
  show('result',{},true)
 }
 function resultPage(){
- const a=currentResult
+ const a=currentResult,trip=a.go&&orderFor(a.go.orderId),q=trip?D.shipInfo(s,trip,a.go.mode,a.go.route):null
  return sheet(a.title,a.pic,
   '<div class="resultBurst">'+img(a.score===100?'trophy':a.pic,'')+'</div>'+
   (a.easy?'':row('<b>Результат</b>',flag(a.score+' из 100'))+track(a.score))+
-  (a.summary?small(a.summary):'')+note(a.detail),
-  a.next==='watch'?mainBtn('resultNext',a.label):btn('close','На карту')+mainBtn('resultNext',a.label))
+  (a.summary?small(a.summary):'')+note(a.detail)+
+  (q?card(row('<b>'+stores(trip.store).name+'</b>',flag(eta(q.end))),small(transport[q.mode]+' рейс · '+D.paths[q.route][0]+' · '+plural(trip.q)),count('Прибыль с учётом рейса',priceText(q.net)),whyNote(q.why)):''),
+  q?btn('resultNext',a.label)+mainBtn('confirmTrip','Отправить · '+rub(q.freight),!!q.why):a.next==='watch'?mainBtn('resultNext',a.label):btn('close','На карту')+mainBtn('resultNext',a.label))
 }
 function resultNext(){
  const a=currentResult

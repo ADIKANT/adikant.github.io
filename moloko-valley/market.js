@@ -59,7 +59,9 @@ const DairyMarket=E=>{
   a.reliability=clamp(a.reliability+round((rand(s,'rivals')-.48)*5),55,100)
   const noise=products.map(()=>[rand(s,'rivals'),rand(s,'rivals')])
   const weights=s.recipes.map(p=>{
-   const preference=brand.family===products[p].family?2.85:1
+   const showcase=E.currentShelf(s)
+   const target=showcase&&showcase.p===p&&showcase.foe===a.id
+   const preference=(brand.family===products[p].family?2.85:1)*(target?(showcase.won?1.35:1.9):1)
    const trend=(a.sold[p]+1)/(a.sold[p]+a.stock[p]+2)
    return {id:p,qty:120,weight:preference*demand(s,p)*(.5+trend)*(.8+.4*noise[p][0])}
   })
@@ -123,7 +125,8 @@ const DairyMarket=E=>{
  }
  function offer(s,p,q,store,extra={}){
   const unit=round(quote(s,p)*shops[store].rate*1.035/10)*10
-  return {id:s.seq++,p,q,unit,store,until:s.day+(store>=2?1:0),accepted:false,...extra}
+  const terms=extra.series||extra.lesson||extra.bid?{}:E.storeTerms(s,store,p,extra.unit??unit)
+  return {id:s.seq++,p,q,unit,store,until:s.day+(store>=2?1:0),accepted:false,...extra,...terms}
  }
  function orders(s){
   if(s.day===1)return [offer(s,0,1,0,{unit:1520,lesson:true})]
