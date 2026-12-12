@@ -1617,4 +1617,3 @@ function orchard(g,season){
 }
 return {paint,wet,front,clear,orchard}
 })()
-

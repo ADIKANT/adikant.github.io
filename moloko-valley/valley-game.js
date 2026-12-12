@@ -15060,7 +15060,7 @@ function about(){
  return sheet('Молочная долина','cow',
   strip('pasture')+'<h2>От первой коровы до своего завода</h2><p>Ухаживайте за стадом, создавайте новые вкусы и везите свежие продукты в магазины. У каждого покупателя свои привычки, а у каждой коровы свой характер.</p>'+
   tip('Я Аня, ваша соседка. Помогу обустроить ферму и выполнить первый заказ.')+
-  small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.2.0.'),
+  small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.2.1.'),
   btn('river','Испытание «Ливень»')+mainBtn('close','Понятно'))
 }
 function slots({replaceMode}){
@@ -15308,6 +15308,19 @@ function classicLine(p){
  const lineProduct=active?.lot?.p??p
  return `<div class="creamery ${open?'running':''}" style="background-image:url('${asset('creamery')}')"><div class="bottles">${Array.from({length:11},()=>img('p'+lineProduct,'')).join('')}</div><i></i><i></i><div class="cream-label">${open?'Розлив до '+eta(active.end):s.buildings.works?'Собственная линия':'Соседний цех'}</div></div>`
 }
+// A small shared dairy has three daily slots. Show the actual alternatives
+// together. A locked size explains its own shortage without a failed purchase.
+function coopSizes(p,n,select,a){
+ const choices=[1,2,3].map(q=>{
+  const b=q===n?a:D.plan(s,p,q,select),on=q===n
+  const action=q===n+1?'more':q===n-1?'less':'max:'+q
+  const cause={limit:'Лимит дня',space:'Нет места',cash:'Мало денег',recipe:'Нет рецепта',raw:'Еще '+Math.max(0,-b.after)+' л'}[b.reason]
+  const title=plural(q)+', '+b.litres+' л, '+(cause||rub(b.fee))
+  return '<button type="button" data-act="'+action+'" class="coop-size" aria-label="'+title+'" aria-pressed="'+on+'" '+(b.why?'disabled':'')+'>'+
+    '<b>'+plural(q)+'</b><span>'+b.litres+' л</span><small>'+(cause||rub(b.fee))+'</small></button>'
+ }).join('')
+ return '<div class="coop-sizes" role="group" aria-label="Сколько ящиков выпустить">'+choices+'</div>'
+}
 function factory({p=0,n=1,select=false}){
  const t=pr(p),a=D.plan(s,p,n,select),raw=D.raw(s),need=a.litres>raw
  const stock=D.stock(s,p),pending=a.queue>0
@@ -15315,9 +15328,12 @@ function factory({p=0,n=1,select=false}){
  const why=a.blocked.map(x=>whyNote(x.text)).join('')+(need&&milkReady()?jobLink():'')
  const fitting=a.max>0&&n>a.max
  const badge=a.max?'Можно сделать '+plural(a.max):a.reason==='limit'?'На сегодня розлив закончен':'Что нужно для розлива'
+ const quick=!s.buildings.works&&a.total<=3&&n<=3&&a.line>0&&(!isFirst()||n>1||raw>=2*t.raw)
  const allowance='<div class="production-limit"><b>'+badge+'</b>'+flag('Сегодня '+a.commit+' из '+a.total,'subtle')+'</div>'+
   track(100*a.commit/Math.max(1,a.total))+
-  small('Из '+raw+' л получится '+plural(Math.floor(raw/t.raw))+'. На линии осталось мест — '+a.line+', на складе — '+Math.max(0,a.room)+'.')+
+  (quick?small('В танке '+raw+' л. Нажмите на нужное количество.')+coopSizes(p,n,select,a)+
+   small('Свободных мест на линии — '+a.line+', на складе — '+Math.max(0,a.room)+'.'):
+   small('Из '+raw+' л получится '+plural(Math.floor(raw/t.raw))+'. На линии осталось мест — '+a.line+', на складе — '+Math.max(0,a.room)+'.'))+
   (a.commit&&a.line?small('Лимит общий для всех продуктов. Уже запущенные партии тоже занимают места.'):'')
  const info=details('Состав и стоимость',count('Молоко',t.raw+' л на ящик'),count('Фасовка',t.pack),
   ...a.ingredients.map(x=>count(D.materials[x.kind].name,x.qty?'Со склада · '+x.qty:'В цене розлива')),
@@ -15325,14 +15341,14 @@ function factory({p=0,n=1,select=false}){
   count('К оплате сейчас',rub(a.fee)),!need?count('Вместе с сырьем',rub(a.cost)):'',
   small('Цех сам докупает недостающее. Заранее заказанные материалы снижают плату за розлив.'),
   link('buy:pack','Найти поставщика'))
- return sheet(s.buildings.works?'Молокозавод':'Соседний цех','plant',
+ return sheet(s.buildings.works?'Молокозавод':'Кооператив','plant',
   lineWindow(p)+recipeList(p,'makeChoice')+
   (s.orders.some(o=>o.trial&&o.p===p)?line('truck','Один ящик на пробу','Добрая лавка заберет новинку бесплатно. Отзывы помогут продажам.','order:'+s.orders.find(o=>o.trial&&o.p===p).id,flag('Сегодня','yellow')):'')+
   (isFirst()&&s.guide&&!a.why?tip('Для магазина «У дома» нужен один ящик. Соседи разольют 20 л по бутылкам и довезут до склада.'):'')+
   line('p'+p,article(p),t.pack+' в ящике',s.buildings.lab?'lab:'+p:'',flag('Есть · '+stock))+
-  card(allowance)+
+  (quick?'<div class="card coop-chooser">'+allowance+'</div>':card(allowance))+
   (pending?line('case','Уже в работе · '+plural(a.queue),'На складе к '+eta(a.readyAt)+'. Повторять заказ не нужно.','watch',flag('Следить')):'')+
-  (a.max>1||n>1?picker(n,Math.max(1,a.max)):'')+
+  (!quick&&(a.max>1||n>1)?picker(n,Math.max(1,a.max)):'')+
   (!isFirst()?tabs([['ordinary','Обычный'],['premium','Отборный +125 ₽']],select?'premium':'ordinary'):'')+
   (a.why?why:card(count(n+' × '+t.raw+' л',a.litres+' л'),count('В танке останется',a.after+' л'),
    row(flag('Качество '+a.quality),small('Годен '+days(a.life)+' · на складе к '+eta(a.finish))),
@@ -15781,7 +15797,7 @@ function guideStep(){
 }
 const lessons=[
  [1,'Первые шаги','Нажимайте на карточку Ани на карте. Она подскажет следующее действие. В окнах время останавливается. Вживую можно наблюдать за розливом и поездками.','farm','cow'],
- [2,'Новые соседи','Для двух ящиков соберите 40 л. Если молока мало, поможет вторая корова. В кооперативе выберите «2» перед розливом. Два близких заказа можно отправить вместе.','shop','cow'],
+ [2,'Новые соседи','Для двух ящиков соберите 40 л. Если молока мало, поможет вторая корова. В кооперативе нажмите «2 ящика» перед розливом. Два близких заказа можно отправить вместе.','shop','cow'],
  [3,'Пора строить','После трех поставок открывается завод. Сначала оставьте деньги на корм и перевозку. Одновременно можно строить одно здание.','upgrades','tools'],
  [4,'Цены завтрашнего дня','На оптовом рынке двигайте ползунок. Более низкая цена может принести больше, если вырастет объем продажи.','market','market'],
  [5,'Не только молоко','В лаборатории отложите немного молока на опыты. Попробуйте сделать кефир, затем йогурт или напиток.','lab','lab'],

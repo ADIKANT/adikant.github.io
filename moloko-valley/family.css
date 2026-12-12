@@ -194,3 +194,23 @@ body.reduce .speaking svg,body.reduce .pick-waste{animation:none}
 .menu-buttons{position:relative}
 .retry-boot{position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);width:max-content;max-width:100%;border-radius:16px;min-height:42px;display:flex;align-items:center;padding:5px 12px;font-size:14px;color:#104934;background:#fffcef;animation:retry-boot 8s steps(1,end)}
 @keyframes retry-boot{from{visibility:hidden}to{visibility:visible}}
+
+.coop-sizes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:7px 0 10px}
+.coop-size{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:9px 1px;border:2px solid #dbe5c8;border-radius:15px;color:#1b513b;background:#f5f9e8;font-size:.96rem;line-height:1.2;min-height:76px;min-width:0;box-shadow:0 2px 0 #c6d3ad}
+.coop-size[aria-pressed=true]:enabled{color:white;background:linear-gradient(#36a34c,#157845);border-color:#147447;box-shadow:0 3px 0 #0a5738}
+.coop-size small,.coop-size span{font-size:.9em;color:inherit;margin:0;line-height:1.2;font-weight:800}
+.coop-size:disabled{opacity:1;color:#6d634f;background:#f3efe3;box-shadow:none;border-color:#eae3cf}
+.coop-size:disabled small{color:#96501c}
+@media(max-width:370px){.coop-sizes{gap:4px}.coop-size{font-size:.84rem;border-radius:12px}}
+
+/* Keep the quantity in sight together with the confirmation button on short displays. */
+@media(max-height:825px),(max-width:355px){
+ .content>.coop-chooser{order:-1;gap:6px}
+}
+@media(max-height:455px){
+ .content>.coop-chooser{padding:8px 10px;gap:4px}
+ .coop-chooser .coop-sizes{margin:0 0 3px}
+ .coop-chooser .coop-size{min-height:58px;gap:0;padding:5px}
+ .coop-chooser .production-limit{flex-wrap:nowrap}
+ .coop-chooser .production-limit b{font-size:.97rem}
+}
