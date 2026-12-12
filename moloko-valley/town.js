@@ -146,7 +146,7 @@ function revengeDoor(){
  if(!x)return ''
  if(s.day<=28)return line('trophy','Реванш · до дня 28','Цель — медаль за продажи молока','cup',flag('В лигу','yellow'))
  return card(row('<b>«Реванш» · '+(x.rank&&x.rank<=3?'цель достигнута':'итоги')+'</b>',flag(x.rank?x.rank+' место':'Без продаж','yellow')),
-  small('Продано за неделю · '+plural(x.count)+'. '+(x.seal?'У магазина появился ваш знак.':'Знак магазина можно получить в следующем конкурсе.')))
+  small('Продано за неделю · '+plural(x.count)+'. '+(x.seal?'Вы получили знак магазина.':'Знак магазина можно получить в следующем конкурсе.')))
 }
 
 function podium(y,full=false){

@@ -112,15 +112,20 @@ dialog[data-view=ride]{width:min(920px,calc(100vw - 16px))}
 
 /* One small celebration with the actual top three. The ranking and prize
    are final before any confetti, including when reduced motion is enabled. */
-.festival .strip{position:relative;isolation:isolate;overflow:hidden;aspect-ratio:2.25;min-height:155px;max-height:245px;border-radius:18px}
+.festival .strip{position:relative;isolation:isolate;overflow:hidden;width:100%;max-width:100%;aspect-ratio:auto;height:clamp(172px,calc(44vw - 20px),240px);border-radius:18px}
 .podium,.ribbon-shower{position:absolute;inset:0;pointer-events:none}
 .podium{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:end;padding-inline:5%;background:linear-gradient(#23372900 15%,#25461da6)}
 .podium .place{position:relative;display:flex;min-width:0;flex-direction:column;align-items:center;gap:2px;color:#173728}
-.podium .place>div{position:relative;display:grid;text-align:center;background:linear-gradient(135deg,#fff6c6,#ffe27a 44%,#ffd04d);box-shadow:inset 0 2px 2px #ffffff9c,0 0 8px #20381866;border-radius:13px 13px 0 0;width:100%;padding:9px 3px 0;align-content:start;height:calc(93px - var(--step)*10px);font-size:clamp(12px,2.8vw,16px);line-height:1.3}
+.podium .place>div{position:relative;display:grid;text-align:center;background:linear-gradient(135deg,#fff6c6,#ffe27a 44%,#ffd04d);box-shadow:inset 0 2px 2px #ffffff9c,0 0 8px #20381866;border-radius:13px 13px 0 0;width:100%;grid-template-columns:minmax(0,1fr);padding:8px 3px 6px;align-content:start;min-height:calc(109px - var(--step)*10px);font-size:clamp(12px,2.8vw,16px);line-height:1.3}
 .podium .step-2>div{background:linear-gradient(135deg,#f9fdfd,#d5e7ec 60%,#c5d5e7)}
 .podium .step-3>div{background:linear-gradient(135deg,#ffe5c3,#f2b574 73%,#d69a60)}
 .podium .place b{font-size:1.3em;line-height:1}
-.podium .place strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.podium .place strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block;line-height:1.32}
+@media(max-width:550px){
+ .podium{padding-inline:2%}
+ .podium .place>div{padding:7px 2px 5px;min-height:calc(105px - var(--step)*9px);font-size:clamp(11px,3.15vw,14px)}
+ .podium .place strong{white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.22}
+}
 .podium .place span{font-size:.93em;font-weight:800}
 .podium .cameo{display:block;position:relative;border:3px solid white;border-radius:50%;width:clamp(43px,12vw,65px);height:clamp(43px,12vw,65px)}
 .podium .cup-star{display:block;width:min(110px,100%);height:clamp(55px,15vw,86px);filter:drop-shadow(0 3px 2px #47381e68)}

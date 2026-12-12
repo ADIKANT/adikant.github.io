@@ -4,7 +4,7 @@ const demo=new URLSearchParams(location.search).get('demo')==='1'
 const mediaMotion=matchMedia('(prefers-reduced-motion: reduce)')
 let s=null,currentSlot=-1,historyStack=[],view={id:''},draft=null,pendingFarm=null,noticeTimer=0,activity=null,storeWarning='',currentResult=null
 const fmt=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2})
-const num=n=>fmt.format(n)
+const num=n=>fmt.format(n===0?0:n)
 const rub=n=>num(n)+' ₽'
 const signed=n=>(n>0?'+':'')+rub(n)
 const safe=str=>String(str??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;")
