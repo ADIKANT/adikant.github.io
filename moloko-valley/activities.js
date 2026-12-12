@@ -16,7 +16,7 @@ function feeding(){
  if(!done){
   const want=D.recipe(s,i)
   body+='<div class="row"><b>Соберите по порядку</b><div class="hand">'+want.map((_,j)=>'<i>'+(hand[j]===undefined?j+1:food(hand[j]))+'</i>').join('')+'</div></div>'
-  body+='<div class="pantry">'+D.snackNames.map((q,j)=>btn('snack:'+j,food(j)+q,'ingredient',hand.length>=want.length)).join('')+'</div>'
+  body+='<div class="pantry">'+D.snackNames.map((q,j)=>btn('snack:'+j,food(j)+q,'ingredient',hand.length>=want.length,q)).join('')+'</div>'
  }
  body+='<div class="mini-result" role="status">'+(feedback||(!done?'Подберите угощение как в облачке над коровой.':'Сегодня кормление завершено.'))+'</div>'
  body+=metrics(['Угадано',hits+' из '+n],['Бонус к удою','+'+bonus+' л'],['Опыт','+'+(i+hits*3)])
@@ -71,8 +71,9 @@ function playBackdrop(g,mill,t){
   oval(256,62,24,20,'#25785d');g.fillStyle='#904332';g.fillRect(247,124,18,28)
   PastureArt.mill(g,256,70,65,t*D.climate(s).wind+1.05)
  }else{
-  const id=Math.min(s.today.snacks?.length||0,D.herd(s)-1)
-  PastureArt.cow(g,id,222,154,1.38,t,1,0,hand.length?.85:0,0,feedback.includes('вкусно'))
+  const answered=s.today.snacks?.length||0
+  const id=Math.min(answered,D.herd(s)-1)
+  PastureArt.cow(g,id,222,154,1.38,t,1,0,hand.length?.85:0,0,answered>=D.herd(s)&&s.today.snacks?.at(-1))
  }
 }
 function startActivity(){
@@ -159,7 +160,7 @@ function exchange(){
    body+='<div class="card">'+count('Выручка по '+rub(fair.unit),rub(fair.value))+count('Себестоимость',rub(fair.cost))+count('Место на ярмарке',rub(fair.fee))+count('Прибыль',priceText(fair.net))+'</div>'
   }
   if(fair.why)body+=note(fair.why,'warn')
-  bar=s.today.fair?mainBtn('spot','Продать оптом'):!max?mainBtn('prepareFair','Изготовить на заводе'):mainBtn('fairSell','Продать за '+rub(fair.value),!!fair.why)
+  bar=s.today.fair?mainBtn('spot','Продать оптом'):!max?mainBtn('prepareFair','Изготовить на заводе'):mainBtn('fairSell','Продать '+fairCount+' ящ. за '+rub(fair.value)+'<small>Прибыль '+signed(fair.net)+'</small>',!!fair.why)
  }else if(marketMode==='deal'){
   const taken=!!s.contract
   body+='<div class="card">'+line('p'+offer.p,buyer.name,D.products[offer.p].brand+' · дни '+offer.start+'–'+offer.end,'',flag(taken?'Подписан':'Оферта',taken?'':'gold'))+
@@ -204,9 +205,16 @@ function climateIcon(c){
 }
 function updateClock(){
  const c=D.climate(s),speed=s.speed??1
- $('#clock').innerHTML=climateIcon(c)+'<span><b>День '+s.day+'</b><small>'+clockText(s.today.minutes)+' · '+c.temp+'°</small></span>'
+ const display=clockText(s.today.minutes)+' · '+c.temp+'°',id=s.day+'-'+c.slot+'-'+c.name+'-'+(c.night>.56)
+ if($('#clock').dataset.view===id)$('#clock').querySelector('small').textContent=display
+ else{
+  $('#clock').innerHTML=climateIcon(c)+'<span><b>День '+s.day+'</b><small>'+display+'</small></span>'
+  $('#clock').dataset.view=id
+ }
  $('#clock').setAttribute('aria-label','День '+s.day+', '+clockText(s.today.minutes)+', '+c.name+', прогноз погоды')
  const halted=s.today.minutes>=D.maxMinutes
+ if($('#speed').dataset.view===String(halted?'end':speed))return
+ $('#speed').dataset.view=String(halted?'end':speed)
  $('#speed').innerHTML=halted?icon('next'):speed?'<svg viewBox="0 0 20 20" fill="currentColor"><path d="M4 2 17 10 4 18Z"/></svg>'+speed+'×':'<svg viewBox="0 0 20 20" fill="currentColor"><path d="M4 2H8V18H4ZM12 2H16V18H12Z"/></svg>'
  $('#speed').setAttribute('aria-label',halted?'К итогам дня':speed?'Скорость времени '+speed+'×. Изменить':'Время на паузе. Продолжить')
 }
@@ -219,7 +227,7 @@ function forecastPage(){
  }).join('')+'</div>'
  body+=small('Выберите время вперед для перехода к другой части дня. На карте минута проходит за четверть секунды. В окнах часы стоят. Действия занимают игровое время даже на паузе.')
  body+=tabs([['pace:0','Пауза'],['pace:1','1×'],['pace:3','3×']],'pace:'+(s.speed??1))
- body+=line('sun',D.event(s).name,D.event(s).info)+line('list','Завтра · '+D.events[s.next].name,D.events[s.next].info)
+ body+=line('sun',s.event===0?'Обычные тарифы':D.event(s).name,D.event(s).info)+line('list','Завтра · '+D.events[s.next].name,D.events[s.next].info)
  body+=note('Ветер меняет скорость мельницы. В дождь на ярмарку приходит меньше покупателей. К 17:00 спрос обычно растет. В 21:59 часы остановятся до подведения итогов.')
  return panelHTML('Прогноз','sun',body,'День '+s.day,btn('trade','Биржа')+mainBtn('close','На карту'))
 }

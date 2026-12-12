@@ -151,6 +151,9 @@ function back(){
 function closeModal(){
  if(locked)return
  if(root.open)root.close()
+ if(screen==='morning'||historyStack.some(entry=>entry.screen==='morning')){
+  for(const q of s.today.received||[])Valley.drive(q.kind,q.qty+(q.kind==='feed'?' кг':' л'))
+ }
  if(activityFrame&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(activityFrame)
  activityFrame=0
  screen='';historyStack=[];focusReturn?.focus?.({preventScroll:true})
@@ -360,6 +363,7 @@ function end(){
  if(a.expire.length)body+=note('Вечером спишутся '+a.expire.map(l=>l.p<0?l.qty+' л молока':D.products[l.p].brand+' ('+l.qty+' ящ.)').join(', ')+'. '+link('warehouse','На склад'),'warn')
  if(!deadline&&s.orders.some(o=>!D.shipInfo(s,o).why))body+=note('На складе есть товар для заявок магазинов. '+link('orders','К заказам'))
  body+=result({...t,...a,fees:a.fines})+count('Деньги к вечеру',rub(s.cash-a.costs))
+ if(s.contract&&s.contract.end>s.day)body+=line('p'+s.contract.p,'Завтра по договору · '+D.shops[s.contract.store].name,plural(s.contract.q)+' по '+rub(s.contract.unit),'deals',flag('Серия'))
  body+=line('sun','Завтра · '+D.events[s.next].name,D.events[s.next].info)
  return panelHTML('Итоги дня '+s.day,'list',body,'Прогноз до закрытия дня',btn('close','Продолжить день')+mainBtn('finish','Начать день '+(s.day+1)))
 }
@@ -367,6 +371,8 @@ function morning(){
  const r=s.history[0]
  let body='<div class="hero">'+(D.event(s).rain?'<div class="showcase rain-hero">'+icon('rain')+'</div>':img('sun','showcase'))+'<div><h2>'+D.event(s).name+'</h2>'+D.event(s).info+'</div></div>'
  body+=r.notes.map(n=>note(n)).join('')
+ const series=s.orders.find(o=>o.series)
+ if(series)body+=line('p'+series.p,'Поставка по договору',D.shops[series.store].name+' · '+plural(series.q)+' сегодня','detail:'+series.id,flag('Заказ','gold'))
  if(s.day===2)body+=note('Сравните заявки магазинов с оптовыми ценами на рынке. Там можно назначить свою цену и продать остатки без затрат на рейс.')
  if(s.day===3)body+=note('У городских сетей есть требования к качеству и отсрочка платежа. Проверяйте, хватит ли денег до оплаты.')
  body+=metrics(['Баланс',rub(s.cash)],['Вчерашняя прибыль',signed(r.profit)],['Заказы',s.orders.length])
@@ -545,9 +551,7 @@ function act(id){
  if(locked)return
  switch(a){
  case 'close':{
-  const fromMorning=screen==='morning'
   closeModal()
-  if(fromMorning)for(const q of s.today.received||[])Valley.drive(q.kind,q.qty+(q.kind==='feed'?' кг':' л'))
   break
  }
  case 'view':$('#screen').classList.toggle('scenic');break

@@ -38,10 +38,11 @@ const patterns=[
 function leg(x,y,stride,walk,rear,far){
  const dx=sin(stride)*walk*8,up=max(0,cos(stride))*walk*6
  g.save();g.translate(x,y);g.rotate(dx/35)
- const milk=far?'#c1aaa1':grad(-5,0,6,0,'#b49480','#fffaf0','#d8bba5')
- paint(rear?'M-8 -6C-8 1 -6 8 -9 15Q-8 21 -3 21L4 15L7 -4Z':'M-6 -6L-4 16Q-1 22 5 16L6 -5Z',milk,'#673f344d',.7)
+ const milk=far?'#c1aaa1':grad(-6,0,5,0,'#bf9b86','#fff9ec','#e4c7ac')
+ paint(rear?'M-7 -9C-11 -2 -5 6 -8 13Q-10 19 -4 19Q2 19 2 13Q3 6 7 2L9 -6Q1 -9 -7 -9Z':'M-6 -6Q-7 6 -4 16Q-1 22 4 16L5 6Q9 -3 4 -7Q-1 -10 -6 -6Z',milk)
+ if(!far)oval(rear?-3:0,14-up*.36,4.6,4.2,milk)
  g.translate(rear?-3:0,15-up*.36);g.rotate(-dx/52-up*.065)
- paint('M-4 -2Q-4 4 -3 13L3.5 13Q3 7 4 -1Z',milk)
+ paint('M-4 -1Q-4 4 -3 13L3.5 13Q3 7 4 -1Q0 -4 -4 -1Z',milk)
  g.translate(0,13-up*.64)
  paint('M-3.8 -2Q1 -4 4 -2L5.8 2Q4 4 -4 3Z',grad(0,-3,0,3,'#615047','#201b28','#140f18'))
  line(3,0,3.5,2.7,'#937667',.8)
@@ -74,14 +75,14 @@ function cow(ctx,i,x,y,k,t,dir=1,walk=0,grazing=0,stride=t*6,affection=0){
  leg(-32,-30,stride,walk,true,false)
  leg(17,-30,stride+1.55,walk,false,false)
  // Pivot the whole neck, keeping the face near vertical while grazing.
- g.translate(12,-43-bob);g.rotate(-.065+grazing*1.28+.065*sin(f*2.1))
+ g.translate(12,-43-bob);g.rotate(-.065+grazing*1.34+.065*sin(f*2.1))
  paint('M-3 -14Q5 -22 19 -26L31 -5Q22 13 9 15Q1 14 -3 5Z',grad(-1,-20,17,12,...coat))
  paint('M7 -18Q7 -1 22 8',null,'#822d18',6)
  paint('M7 -18Q7 -1 22 8',null,['#ef4939','#229681','#2d8abb','#b94684','#df5137'][i%5],4.5)
  g.save();g.translate(18,8);g.rotate(sin(stride+.8)*.2-grazing)
  paint('M-3 0Q0 -3 3 0L5 6Q1 9 -5 6Z',grad(-4,4,4,4,'#c0701b','#fff693','#ef9d1f'),'#864827',.7)
  oval(0,7,1.3,1.6,'#6a3e19');g.restore()
- g.translate(25,-14+grazing*2);g.rotate(-grazing*.82+.05*sin(f*1.4))
+ g.translate(25+grazing*3,-14+grazing*2);g.rotate(-grazing*.82+.05*sin(f*1.4))
  for(const side of [-1,1]){
   g.save();g.scale(side,1)
   paint('M8 -12Q9 -21 15 -23Q13 -17 16 -12Z',grad(10,-22,13,-11,'#87552a','#ffedb0','#d4a16e'),'#84482280',.65)

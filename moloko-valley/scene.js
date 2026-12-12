@@ -5,12 +5,11 @@ const Landscape=(()=>{
 const {sin,cos,PI,hypot,abs,max,min,round}=Math,TAU=PI*2
 const clamp=x=>min(1,max(0,x)),smooth=v=>clamp(v)**2*(3-2*clamp(v))
 const lanes=[
- [360,481,617,1],[201,315,675,1.04],[513,624,666,1.01],[393,526,756,1.18],[235,333,768,1.13],
- [116,174,726,.94],[369,426,697,.93],[538,564,726,.85],[225,290,615,.78],[455,488,680,.85],[298,327,725,.87],[506,540,610,.8]
+ [364,477,602,.96],[187,321,684,1],[487,600,684,1],[450,526,771,1.035],[206,301,773,1.035]
 ]
 const crowded=[
- [341,383,605,.85],[177,213,678,.88],[548,607,671,.87],[400,459,764,1.04],[231,269,760,.94],
- [126,158,726,.82],[352,393,681,.86],[510,555,726,.83],[220,285,626,.76],[451,492,667,.83],[306,339,779,.84],[459,495,608,.79]
+ [338,368,607,.74],[151,180,681,.74],[528,564,689,.75],[404,426,762,.73],[165,193,746,.71],
+ [276,308,681,.74],[401,433,685,.74],[522,544,751,.70],[211,242,617,.70],[463,489,616,.73],[285,307,764,.73],[581,608,628,.69]
 ]
 function pose(i,t,count,night=0){
  const [a,b,y,k]=(count>5?crowded:lanes)[i]
@@ -22,7 +21,7 @@ function pose(i,t,count,night=0){
  const walk=smooth(f/.14)*smooth((1-f)/.14)
  const graze=smooth((phase-walking)/.85)*smooth((period-phase)/.8)
  const turn=smooth((phase-period+.27)/.27)+smooth((.27-phase)/.27)
- return {i,x,y:y+sin(x*.032+i)*5,k,dir:way*(1-turn*.35),walk,
+ return {i,x,y:y+sin(x*.032+i)*2.8,k,dir:way*(1-turn*.35),walk,
   graze:graze*(.96+.035*cos(t*5+i)),stride:offset*.275+i,night}
 }
 // Smooth bends, then resample by arc length for constant road speed.
@@ -67,8 +66,10 @@ let time=0,angle=.7,parked=0,last=0,follow=false
 function dispatch(type,title){
  if(!routes[type])return
  const route=routes[type]
+ const prior=jobs.at(-1)
+ const start=prior?max(time,prior.start+1.35):time
  const job={route,type,title,duration:route.len/155+.7,dir:type==='order'||type==='sale'?-1:1,
- start:time,travel:type==='raw'?'milk':type}
+ start,travel:type==='raw'?'milk':type}
  jobs.push(job)
  if(jobs.length>7)jobs.shift()
  follow=true
@@ -90,7 +91,7 @@ function placement(job){
  if(abs(p.dx)>.39*abs(p.dy))job.dir=p.dx<0?-1:1
  return {...p,f}
 }
-function focus(){return follow&&jobs.length?placement(jobs.at(-1)):null}
+function focus(){const active=follow&&jobs.findLast(j=>j.start<=time);return active?placement(active):null}
 function convoy(g,t,c,still){
  const draw=(job,active)=>{
   const {x,y,f,dx,dy}=placement(job),dir=job.dir
@@ -125,7 +126,7 @@ function convoy(g,t,c,still){
   }
   g.restore()
  }
- if(jobs.length)jobs.forEach(j=>draw(j,true))
+ if(jobs.length)jobs.forEach(j=>{if(j.start<=time)draw(j,true)})
  else{
   // The empty van shuttles to the warehouse and waits at the ramp.
   const m=still?6:(t-parked+1.4)%23,back=m>12
@@ -140,6 +141,38 @@ function river(g,t,c){
  g.save();g.lineCap='round'
  const exposed=(x,y)=>!(x<104&&y>419&&y<447||x<70&&y>544&&y<597)
  for(const [part,knots] of sections.entries()){
+  // Broken ribbons of foam drift around boulders and underneath the bridge.
+  const flow=(p,side)=>{
+   const v=clamp(p)*(knots.length-1),i=min(knots.length-2,Math.floor(v))
+   const [mid,y,w]=knots[i].map((n,j)=>n+(knots[i+1][j]-n)*(v-i))
+   return [mid+w*side+3*sin(y*.16-t*2),y]
+  }
+  for(let j=0;j<26;j++){
+   const f=(j*.576+t*(part?.095:.139)*(1+c.rain*.22))%1
+   const side=sin(j*5.21+t*.36)*.7,fade=sin(PI*f)
+   g.beginPath()
+   let start=true
+   for(let n=0;n<10;n++){
+    const p=f-n*.0065
+    if(p<0)break
+    const [x,y]=flow(p,side+sin(j+n*.48)*.07)
+    if(!exposed(x,y)){start=true;continue}
+    if(start)g.moveTo(x,y)
+    else g.lineTo(x,y)
+    start=false
+   }
+   g.strokeStyle='rgba(38,210,241,'+(.29*fade)+')';g.lineWidth=4.5;g.stroke()
+   g.strokeStyle='rgba(225,255,255,'+(.65*fade)+')';g.lineWidth=.92;g.stroke()
+  }
+  for(let j=0;j<3;j++){
+   const f=(j*.451+t*(part?.075:.113))%1
+   const [x,y]=flow(f,cos(j+t*.43)*.52)
+   if(!exposed(x,y))continue
+   g.save();g.translate(x,y);g.rotate(j+t*1.35);g.globalAlpha=sin(PI*f)
+   g.beginPath();g.ellipse(0,0,5,2.6,0,0,TAU);g.fillStyle=j===0?'#e7ba47':'#a7ce49';g.fill()
+   g.beginPath();g.moveTo(-5,0);g.lineTo(3,0);g.lineWidth=.9;g.strokeStyle='#757c31';g.stroke()
+   g.restore()
+  }
   const count=part?160:115
   for(let j=0;j<count;j++){
    const prog=(j*.61803+t*(.11+.015*(j%6))*(part?.68:1)*(1+.3*c.rain))%1
@@ -147,7 +180,7 @@ function river(g,t,c){
    const [mid,y,w]=knots[l].map((v,i)=>v+(knots[l+1][i]-v)*u)
    const x=mid+sin(j*71.7+sin(t*1.2+j)*.21)*w*.93
    if(!exposed(x,y))continue
-   const a=sin(PI*prog)*(.5+.5*sin(j+t*3.1)),r=(j%6)*1.4+2
+   const a=sin(PI*prog)*(.55+.45*sin(j+t*3.1)),r=(j%6)*1.4+2
    g.beginPath();g.moveTo(x-r,y-1);g.quadraticCurveTo(x-2,y+1.8,x+r,y-.6)
    g.lineWidth=j%5===0?2:1.05;g.strokeStyle='rgba(213,255,255,'+(.75*a)+')';g.stroke()
    if(a>.81&&j%4===1){
@@ -195,10 +228,14 @@ function weather(g,t,c){
   g.save();g.globalAlpha=lights;g.globalCompositeOperation='lighter'
   for(const [x,y,r] of [[477,420,57],[664,397,66],[582,440,70],[1052,438,58],[1176,426,56],[1244,577,65],[1296,245,64],[1472,251,66],[1390,272,75],[984,431,67],[1081,53,19],[718,129,23],[389,460,28],[350,452,26],[482,220,27],[1092,634,42],[1364,672,46]]){
    glow(g,x,y,r,'#ff9a3275','#fe701100')
-   glow(g,x,y,r*.34,'#ffcc5177','#ffb22900')
+   glow(g,x,y,r*.24,'#ffcc5167','#ffb22900')
   }
   for(const [x,y,w,h] of [[945,405,79,53],[1312,245,49,35],[1419,245,44,35],[343,433,19,35],[380,446,19,32],[1349,641,42,57],[1070,602,70,42]]){
-   g.fillStyle='#ffbd493d';g.fillRect(x,y,w,h)
+   const columns=w>50?4:w>24?3:2
+   g.fillStyle='#ffa62d8a'
+   for(let i=0;i<columns;i++)for(let j=0;j<3;j++){
+    g.fillRect(x+i*w/columns+2,y+j*h/3+2,w/columns-4,h/3-4)
+   }
   }
   for(const [x,y,r] of [[583,517,99],[1112,491,97],[1236,717,110],[1380,317,76]])glow(g,x,y,r,'#ffb34144','#ffb34100')
   g.restore()
@@ -241,7 +278,8 @@ function draw(g,s,nodes,ms,still=false) {
  const c=Dairy.climate(s)
  tick(ms,c,still)
  const t=time
- river(g,t,c)
+ if(g.canvas?.width>0&&g.getTransform){const m=g.getTransform();if(m.e<g.canvas.width&&m.e+m.a*265>0)river(g,t,c)}
+ else river(g,t,c)
  PastureArt.mill(g,730,79,73,angle)
  for(let i=0;i<2;i++)for(let j=0;j<10;j++){
   const f=(t*.26+j*.1+.29*i)%1

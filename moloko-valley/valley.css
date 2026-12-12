@@ -117,3 +117,6 @@
  nav button{min-width:56px;padding-inline:4px;font-size:12px}
  #task .mission strong{font-size:14px}
 }
+[data-act=fairSell]{flex-direction:column;gap:2px}
+[data-act=fairSell] small{color:#e1ffe6;font-size:.81rem}
+.exchange-item{flex-direction:column}
