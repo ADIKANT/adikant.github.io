@@ -1,0 +1,187 @@
+// A v1 save remains intact. Migration takes place on a copy, including imports.
+const ValleySaves=(D=>{
+'use strict'
+const ensure=ok=>{if(!ok)throw Error('Файл повреждён или относится к другой версии игры.')}
+const num=(n,min=0,max=1e12)=>Number.isSafeInteger(n)&&n>=min&&n<=max
+const range=(n,min=0,max=1e9)=>Number.isFinite(n)&&n>=min&&n<=max
+const arr=(a,n=2000)=>Array.isArray(a)&&a.length<=n
+const unique=a=>new Set(a).size===a.length
+const str=(x,n=160)=>typeof x==='string'&&x.length<=n
+function walk(o,d=0){
+ ensure(d<15)
+ if(o&&typeof o==='object'){
+  for(const [k,v] of Object.entries(o)){
+   ensure(!['__proto__','constructor','prototype'].includes(k)&&!/[^a-zA-Z0-9_-]/.test(k));walk(v,d+1)
+  }
+ }else if(typeof o==='number')ensure(range(o,-Number.MAX_SAFE_INTEGER,Number.MAX_SAFE_INTEGER))
+ else if(typeof o==='string')ensure(str(o,400)&&!/[<>"&\u0000-\u001f]/.test(o))
+ else ensure(typeof o==='boolean'||o===null)
+}
+function migrate(v){
+ ensure(v?.v===1&&num(v.day,1,1e7)&&str(v.name,28)&&num(v.up?.herd,0,7)&&arr(v.orders,16)&&arr(v.lots)&&arr(v.history,30)&&arr(v.due)&&arr(v.inbound)&&arr(v.log,400))
+ ensure(v.today&&v.total&&v.indices?.length===6&&num(v.event,0,11))
+ for(const [k,n] of Object.entries({works:4,lab:2,barn:3,cold:3,auto:3}))ensure(num(v.up[k],0,n))
+ ensure(num(v.seed,0,4294967295)&&num(v.cash,-1e12)&&num(v.feed,0,2400)&&num(v.rep,0,100)&&num(v.today.minutes)&&arr(v.today.done,50)&&arr(v.total.brands,6))
+ const s=D.create(v.seed)
+ for(const k of ['day','loan','cash','name','feed','feedValue','feedIdx','rawIdx','xp','rep','sound','reduce','animationChoice','guide','speed','streak','bestStreak','contract','badges'])if(v[k]!==undefined)s[k]=v[k]
+ s.name=D.clean(v.name)||'Моя ферма'
+ s.contract=v.contract??null
+ const a=v.up
+ s.legacy={tank:300+120*a.cold,capacity:8+4*a.works,space:18+12*a.cold,seats:6+a.auto*3,trips:2+a.auto,life:a.cold,up:a}
+ s.buildings={barn:a.herd||a.barn>=2?3:2,field:2,mill:1,works:Math.min(3,a.works+1),lab:a.lab,cold:Math.min(3,1+a.cold),garage:Math.min(3,a.auto+1)}
+ s.cows=[];s.nextCow=1
+ for(let i=0;i<5+a.herd;i++){
+  const c=D.makeCow(s,[0,3,0,2,4][i%5],D.names[i],i%4)
+  if(v.today.milked){c.lastMilk=c.lastFeed=s.day;c.lastYield=Math.round(v.today.litres/(5+a.herd))}
+  if(v.today.cared?.includes(i)){c.lastCare=s.day;c.trust+=4}
+  if(v.today.snacks?.[i]){c.treat=100;c.trust+=4}
+  c.litres=Math.round(v.total.milk/(5+a.herd));c.record=c.lastYield
+  s.cows.push(c)
+ }
+ const oldLevels=[1,2,3,4,5,2]
+ s.recipes=oldLevels.map((_,i)=>i).filter(p=>oldLevels[p]<=D.level(s)||v.total.brands.includes(p)||v.lots.some(l=>l.p===p)||v.orders.some(o=>o.p===p))
+ s.total={...s.total,...v.total,fairs:v.fairDays||0,series:v.seriesSent||0}
+ s.today={...s.today,...v.today,minutes:Math.min(839,v.today.minutes),fed:v.today.milked?s.cows.length:0}
+ if(v.today.volume)for(const [p,n] of Object.entries(v.today.volume))s.today.openVolume[p]=n
+ if(v.today.fair)s.today.openVolume[v.today.fair.p]+=v.today.fair.n
+ s.seq=Math.max(200,...v.orders.map(o=>o.id),...v.today.done.map(o=>o.id))+1
+ s.lots=v.lots.map(l=>({...l,id:s.seq++,day:Math.min(s.day,l.end),fat:4,sources:['Архив хозяйства']}))
+ s.orders=v.orders;s.log=v.log.slice(0,240)
+ s.inbound=v.inbound.map(l=>({...l,id:s.seq++}));s.due=v.due.map(l=>({...l,id:s.seq++}))
+ s.history=v.history.map(r=>({...r,extra:0,bonus:0,fines:r.fees||0,quotes:r.quotes||[],event:-1}))
+ s.indices=[...v.indices,...s.indices.slice(6)]
+ s.story=v.event?{id:[0,0,18,4,3,1,24,33,3,13,19,4][v.event],chosen:0,day:s.day,ends:s.day}:null
+ s.nextStory=D.schedule(s,s.day+4)
+ s.base=D.assetValue(s)-s.total.profit-s.today.rev+s.today.cogs+s.today.freight+s.today.waste
+ s.migrated=true
+ D.note(s,'Хозяйство перенесено. Стадо, заказы и открытые продукты сохранены.','journal')
+ return s
+}
+function validate(s){
+ ensure(s?.v===2&&num(s.day,1,1e7)&&str(s.name,28)&&s.name.trim()&&num(s.seq,1)&&num(s.nextCow,1)&&num(s.seed,0,4294967295))
+ walk(s)
+ const size=D.products.length,pid=p=>num(p,0,size-1)
+ const exact=(a,n)=>arr(a,n)&&a.length===n
+ ensure(num(s.cash,-1e12)&&num(s.feed,0,2400)&&num(s.feedValue)&&num(s.loan)&&num(s.invested)&&num(s.xp)&&num(s.rep,0,100))
+ ensure(num(s.today.minutes,0,839)&&[0,1,3].includes(s.speed)&&range(s.feedIdx,.3,2)&&range(s.rawIdx,.3,2))
+ ensure(num(s.budget,0,20000)&&num(s.seasonGoal,1)&&num(s.base,-1e12)&&num(s.streak)&&num(s.bestStreak))
+ ensure(typeof s.guide==='boolean'&&typeof s.sound==='boolean'&&typeof s.ambient==='boolean')
+ ensure(Object.values(s.streams).every(n=>num(n)))
+ if(s.minis!==undefined)ensure(s.minis&&typeof s.minis==='object'&&!Array.isArray(s.minis)&&Object.entries(s.minis).every(([key,v])=>['milk','feed','mill','lab','trade','load','drive'].includes(key)&&num(v,0,100)))
+ if(s.legacy)for(const [key,max] of Object.entries({tank:720,capacity:28,seats:15,trips:6,space:60,life:3}))ensure(num(s.legacy[key],0,max))
+ if(s.feedGrade!==undefined)ensure(range(s.feedGrade,60,100))
+ if(s.village){
+  ensure(exact(s.village.levels,4)&&s.village.levels.every(x=>num(x,0,3)))
+  const a=s.village.active
+  if(a)ensure(num(a.id,0,3)&&s.village.levels[a.id]<3&&num(a.done,0,D.projectInfo(s,a.id).target)&&num(a.last,0,s.day)&&num(a.day,1,s.day))
+ }
+ if(s.calf)ensure(num(s.calf.due,1,s.day+3))
+ const required=(o,template)=>{
+  if(Array.isArray(template))ensure(arr(o))
+  else if(template&&typeof template==='object'){
+   ensure(o&&typeof o==='object'&&!Array.isArray(o))
+   for(const k of Object.keys(template))required(o[k],template[k])
+  }else if(template!==null)ensure(typeof o===typeof template)
+ }
+ required(s,D.create(1))
+ ensure(Object.keys(s.supplies).sort().join(',')==='fruit,pack,starter')
+ ensure(s.tips.every(k=>str(k))&&s.lessons.every(k=>str(k)||num(k)))
+ for(const [k,n] of Object.entries(s.total))if(k!=='brands')ensure(num(n,k==='profit'?-1e12:0))
+ for(const [id,v] of Object.entries(s.today.load))ensure(num(Number(id),1,s.seq-1)&&num(v,0,100))
+ for(const [id,v] of Object.entries(s.today.drive))ensure(num(Number(id),1,s.seq-1)&&num(v.score,0,100)&&Object.hasOwn(D.paths,v.route))
+ if(s.today.fair)ensure(pid(s.today.fair.p)&&num(s.today.fair.n,1,200))
+ if(s.today.bid){const b=s.today.bid;ensure(pid(b.p)&&num(b.qty,0,100)&&num(b.unit)&&num(b.store,0,D.shops.length-1)&&num(b.rival,0,D.rivals.length-1)&&typeof b.won==='boolean'&&num(b.score,0,100))}
+ for(const k of ['minutes','used','made','fed','litres','in','out','rev','cogs','freight','extra','waste','bonus','sent'])ensure(num(s.today[k]))
+ ensure(exact(s.staff,4)&&s.staff.every(x=>typeof x==='boolean')&&exact(s.loyalty,D.sellers.length)&&s.loyalty.every(x=>num(x)))
+ for(const id of Object.keys(D.buildings))ensure(num(s.buildings[id],0,3))
+ if(s.building)ensure(Object.hasOwn(D.buildings,s.building.id)&&s.building.from===s.buildings[s.building.id]&&s.building.to===s.building.from+1&&s.building.to<=3&&num(s.building.start)&&num(s.building.end,D.now(s)+1,D.now(s)+240))
+ ensure(s.buildings.barn>0||s.building?.id==='barn')
+ ensure(s.cows.length>0&&s.cows.length<=(D.beds(s)||1)&&unique(s.cows.map(c=>c.id)))
+ for(const c of s.cows){
+  ensure(num(c.id,1,s.nextCow-1)&&num(c.breed,0,5)&&num(c.coat,0,3)&&str(c.name,18)&&c.name.trim()&&num(c.temper,0,3)&&num(c.favorite,0,2))
+  ensure(c.forage===undefined||range(c.forage,60,100))
+  ensure(c.treat===undefined||num(c.treat,0,100))
+  ensure(exact(c.skills,3)&&c.skills.every(v=>num(v,0,4))&&D.points(c)>=0)
+  for(const k of ['trust','mood','health'])ensure(num(c[k],0,100))
+  for(const k of ['lastFeed','lastMilk','lastCare','lastRest'])ensure(num(c[k],0,s.day))
+  for(const k of ['xp','litres','meals','unfed','record','lastYield','quality'])ensure(num(c[k]))
+ }
+ ensure(s.recipes.includes(0)&&s.recipes.every(pid)&&unique(s.recipes)&&s.total.brands.every(pid)&&s.today.spot.every(pid))
+ for(const list of [s.indices,s.taste,s.tech,s.market,s.today.openVolume])ensure(exact(list,size))
+ ensure(s.today.openVolume.every(x=>num(x,0,2400)))
+ ensure(s.indices.every(x=>range(x,.3,2))&&s.taste.every(x=>range(x,.3,2))&&s.tech.every(t=>exact(t,3)&&t.every(x=>num(x,0,3))))
+ for(const m of s.market)ensure(num(m.buyers,1,1e5)&&num(m.shelf,0,100)&&num(m.filled,0,10000)&&num(m.rivalSales)&&num(m.lastSold)&&range(m.loyal,.4,2))
+ if(s.honors!==undefined){
+  ensure(s.honors&&typeof s.honors==='object'&&!Array.isArray(s.honors))
+  for(const [i,day] of Object.entries(s.honors))ensure(num(Number(i),0,D.achievements.length-1)&&num(day,1,s.day))
+ }
+ if(s.league){
+  const l=s.league
+  ensure(pid(l.p)&&s.recipes.includes(l.p)&&num(l.start,15,s.day)&&l.until===l.start+6&&s.day<=l.until)
+  ensure(exact(l.cups,3)&&l.cups.every(n=>num(n))&&arr(l.recent,8))
+  for(const [i,r] of l.recent.entries()){
+   ensure(pid(r.p)&&r.until===l.start-1-i*7&&num(r.rank,0,5)&&exact(r.sold,5)&&r.sold.every(q=>num(q,0,70000)))
+   ensure(r.rank===(r.sold[0]?1+r.sold.filter(x=>x>r.sold[0]).length:0))
+  }
+ }
+ if(s.trading!==undefined){
+  ensure(arr(s.trading,7))
+  for(const [i,r] of s.trading.entries()){
+   ensure(r.day===s.day-i-1&&exact(r.sales,size))
+   for(const a of r.sales)ensure(exact(a,5)&&a.every(q=>num(q,0,10000)))
+  }
+ }
+ ensure(exact(s.rivals,4))
+ for(const [i,a] of s.rivals.entries()){
+  ensure(i===a.id&&num(a.size,1,100)&&num(a.quality,0,100)&&num(a.reliability,0,100)&&num(a.wallet,-1e12))
+  ensure(num(a.won)&&exact(a.rates,size)&&a.rates.every(v=>range(v,.2,3)))
+  for(const x of [a.stock,a.sold])ensure(exact(x,size)&&x.every(v=>num(v,0,10000)))
+ }
+ const lot=l=>ensure(num(l.p,-1,size-1)&&num(l.qty,1,2400)&&num(l.cost)&&num(l.quality,0,100)&&range(l.fat,0,12)&&arr(l.sources,24)&&l.sources.every(x=>str(x)))
+ const order=o=>ensure(num(o.id,1,s.seq-1)&&pid(o.p)&&num(o.q,1,60)&&num(o.store,0,D.shops.length-1)&&num(o.unit,1,1e6)&&typeof o.accepted==='boolean'&&num(o.until,1))
+ for(const l of s.lots){lot(l);ensure(num(l.day,1,s.day)&&num(l.end,s.day,s.day+48)&&num(l.id,1,s.seq-1))}
+ for(const o of [...s.orders,...s.today.done])order(o)
+ ensure(arr(s.orders,48)&&arr(s.jobs,480)&&arr(s.inbound,400)&&unique([...s.orders,...s.jobs,...s.lots,...s.inbound].map(a=>a.id)))
+ for(const b of s.inbound)ensure(num(b.i,0,D.sellers.length-1)&&D.sellers[b.i].kinds.includes(b.kind)&&num(b.qty,1,2400)&&num(b.cost)&&num(b.day,s.day)&&num(b.quality,0,100))
+ for(const x of s.due)ensure(num(x.value)&&num(x.day,s.day)&&str(x.name))
+ if(s.contract){const a=s.contract;ensure(pid(a.p)&&num(a.store,0,D.shops.length-1)&&num(a.q,1,30)&&num(a.unit,1)&&num(a.start)&&a.end===a.start+2)}
+ if(s.research)ensure(pid(s.research.p)&&num(s.research.track,-1,2)&&num(s.research.ready,1)&&num(s.research.score,0,100))
+ for(const e of [s.nextStory,...s.storyLog,...(s.story?[s.story]:[])])ensure(num(e.id,0,D.events.length-1)&&num(e.day,1))
+ ensure(s.nextStory.day>s.day&&s.nextStory.day<=s.day+6)
+ if(s.story)ensure([0,1,null].includes(s.story.chosen)&&num(s.story.ends,s.day,s.day+4)&&s.story.day<=s.day)
+ for(const [key,a] of Object.entries(s.supplies))ensure(num(a.qty,0,240)&&num(a.cost)&&a.qty+D.reserved(s,key)<=240)
+ for(const j of s.jobs){
+  ensure(num(j.id,1,s.seq-1)&&str(j.title)&&num(j.start)&&num(j.end,D.now(s)+1,D.now(s)+2000)&&j.end>j.start&&Object.hasOwn(D.paths,j.route)&&num(j.qty,1,2400))
+  if(['make','boxes'].includes(j.type)){
+   lot(j.lot);ensure(j.lot.qty===j.qty&&j.kind==='boxes'&&num(j.lot.life,1,40))
+  }else if(['order','sale'].includes(j.type)){
+   if(j.type==='order'){order(j.order);ensure(j.order.q===j.qty&&j.p===j.order.p&&j.value===j.order.q*j.order.unit)}
+   ensure(['own','hire','pool','stall','pickup'].includes(j.mode)&&num(j.batch.quality,0,100)&&j.batch.missing===0)
+   ensure(str(j.name)&&pid(j.p)&&num(j.value)&&num(j.freight)&&num(j.lag,0,5)&&num(j.batch.cost))
+  }else{
+   ensure(['feed','raw','milk'].includes(j.type)&&Object.hasOwn(D.materials,j.kind)&&num(j.cost)&&num(j.quality,0,100))
+   if(j.type==='milk')ensure(j.kind==='raw'&&arr(j.lots,12)&&j.lots.length&&D.sum(j.lots,r=>r.liters)===j.qty&&j.lots.every(r=>D.cow(s,r.id)&&num(r.liters,1,75)))
+   else ensure(str(j.origin)&&(j.kind!=='raw')===(j.type==='feed'))
+  }
+ }
+ ensure(s.jobs.every((j,i)=>!i||j.end>=s.jobs[i-1].end))
+ ensure(D.raw(s)+D.reserved(s,'raw')<=D.tank(s)&&D.boxes(s)+D.reserved(s,'boxes')<=D.space(s)&&s.feed+D.reserved(s,'feed')<=2400)
+ ensure(arr(s.log,240)&&arr(s.history,30)&&arr(s.journal,70))
+ for(const a of s.log)ensure(num(a.amount,-1e12)&&str(a.name)&&num(a.day,1))
+ for(const r of s.history)ensure(num(r.day,1)&&num(r.profit,-1e12)&&arr(r.quotes,size)&&r.quotes.every(x=>num(x)))
+ for(const a of s.journal)ensure(str(a.text,300)&&str(a.pic)&&/^[\w-]+$/.test(a.pic)&&num(a.day,1))
+ const t=s.today
+ ensure(Number.isSafeInteger(D.forecast(s,false).profit))
+ ensure(D.assetValue(s)-s.base===s.total.profit+t.rev+t.bonus-t.cogs-t.freight-t.waste-t.extra)
+ return s
+}
+function pack(state){return JSON.stringify({game:'moloko-valley',version:2,state})}
+function read(text){
+ ensure(str(text,2000000))
+ const file=JSON.parse(text)
+ ensure(file?.game==='moloko-valley'&&[1,2].includes(file.version)&&file.version===file.state?.v)
+ return validate(file.version===1?migrate(file.state):file.state)
+}
+return {validate,migrate,pack,read}
+})(typeof module==='undefined'?Dairy:require('./sim.js'))
+if(typeof module!=='undefined')module.exports=ValleySaves

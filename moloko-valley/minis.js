@@ -1,0 +1,1080 @@
+// A scene owns a temporary round. Only the final callback crosses over to the farm.
+const MiniScenes=(()=>{
+'use strict'
+const {min,max,abs,round,PI,sin,cos,pow,floor}=Math
+const clamp=(x,a=0,b=1)=>max(a,min(b,x))
+const int=(x,otherwise=0)=>Number.isFinite(x)?round(x):otherwise
+const percent=x=>clamp(round(x),0,100)
+const formatter=new Intl.NumberFormat('ru-RU')
+const num=n=>formatter.format(n)
+const rub=n=>num(n)+' ₽'
+const text=x=>String(x??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))
+const names=['Сено','Морковь','Яблоко']
+const paths=['short','safe','fast'],routeNames=['Напрямик','Шоссе','Экспресс']
+const routes={
+ short:'Грунтовка мимо озера',
+ safe:'Плавные повороты и ровный асфальт',
+ fast:'Платная трасса до города'
+}
+const titles={feed:'Кормление',milk:'Дойка',mill:'Помол',drive:'В пути',load:'Погрузка',lab:'Дегустация',trade:'Переговоры'}
+const sets={feed:'pasture',milk:'barn',mill:'field',drive:'road',load:'warehouse',trade:'shop',lab:'lab'}
+const strips=['pasture','barn','field','road','warehouse','shop','lab','fair']
+
+// Each frame has a small overdraw so no neighbouring illustration bleeds in.
+function backdrop(id){
+ const index=max(0,strips.indexOf(id))
+ const file=index>3?'mini-town':'mini-meadows'
+ const src=typeof asset==='function'?asset(file):'assets/'+file+'.webp'
+ return "background-image:url('"+src+"');background-repeat:no-repeat;background-size:100% 406%;background-position:50% "+((index%4*101.5+.75)/306*100).toFixed(4)+'%;'
+}
+function randomFor(kind,c){
+ let n=0x811c9dc5
+ const salt=[kind,c.seed,c.day,c.cow?.id,c.buyer,c.product,c.quantity].join('|')
+ for(const letter of salt)n=Math.imul(n^letter.charCodeAt(0),16777619)
+ return count=>{
+  n=(Math.imul(n,1664525)+1013904223)>>>0
+  return floor((n/4294967296)*count)
+ }
+}
+function shuffle(items,rng){
+ const result=items.slice()
+ for(let i=result.length-1;i>0;i--){
+  const j=rng(i+1)
+  ;[result[i],result[j]]=[result[j],result[i]]
+ }
+ return result
+}
+const average=list=>percent(list.reduce((a,b)=>a+b,0)/max(1,list.length))
+const answer=(score,summary,extra={})=>({score:percent(score),summary,...extra})
+const milkSteps=6
+function milkPosition(m,t){
+ if(m.manual)return m.hand
+ // Position is stationary at the ends of each stroke and fastest near its centre.
+ return 50-48*cos(t*1.04)
+}
+// Adjacent beats never overlap, even with a fully trusting cow. The hand
+// slider retains its position on each beat for an equivalent untimed path.
+function milkGoal(m){return [30,70,31,68,24,66][m.scores.length%milkSteps]}
+function milkWidth(m){return 13+round(m.trust/25)}
+function millSpeed(wind,sail,grain){return round(42+(wind+5)*(sail+1)*2.1-grain*13)}
+const rpm=m=>millSpeed(m.winds[m.scores.length],m.sail,m.grain)
+const ideal=m=>m.goals[m.scores.length]
+const speedNames=['Медленно','Ровно','Бодро']
+// A puzzle about handling a fragile delivery, with no time pressure or countdown.
+function track(m){
+ const rng=randomFor('road-'+m.route,m.c)
+ const rain=m.weather.rain>0,snow=m.weather.snow>0,fog=m.weather.fog>0
+ const choose=xs=>xs[rng(xs.length)]
+ const common=[
+  ['Разгрузочная зона','На площадку нужно въехать очень плавно.',0],
+  ['Поворот у пекарни','Узкий проезд между домами.',0],
+  ['Аллея у школы','Впереди пешеходный переход.',0],
+  ['У ворот рынка','Овощная лавка разгружает фрукты. Слева мало места.',0],
+  ['Въезд на склад','Односторонний проезд. Держите ровный темп до ворот.',1]
+ ]
+ const poor=[
+  [rain?'Лужи у мельницы':'Кочки у мельницы','В кузове позвякивают бутылки.',0],
+  ['Деревянный мост','Под колёсами старые доски.',0],
+  ['Озёрная тропа','Дорога вьётся вдоль камышей.',1],
+  ['Переезд у леса','На стыках рельсов кузов может подскочить.',0]
+ ]
+ const good=[
+  ['Медовая поляна','Впереди свободная прямая.',2],
+  ['Новый виадук','Сухой асфальт, отличная видимость.',2],
+  ['Подъём у сосен','Держите тягу без рывков.',1],
+  ['Южный обход','Длинный пустой участок после развязки. Можно наверстать время.',2]
+ ]
+ const start=choose(m.route==='short'?poor:good)
+ const sky=snow?['Снежный занос','Снег замёл колею. Берегите груз.',0]:
+   fog?['Туман в низине','Свет фар едва пробивается сквозь дымку.',0]:
+   rain?['Дождь у реки','На мокрой дороге держите умеренный темп.',1]:
+   m.weather.night>.5?['Вечерний лес','Повороты видны только в свете фар.',1]:
+   m.weather.temp>=28?['Жаркое солнце','Холодильник гудит. На свободной прямой лучше не терять время.',2]:
+   choose(good.filter(entry=>entry!==start))
+ const ramp=choose(m.route==='fast'?[
+   ['Развязка','Впереди плавный съезд с трассы.',1],
+   ['Пункт оплаты','Подъезжайте к шлагбауму без рывков, почти шагом.',0]
+  ]:m.route==='safe'?[
+   ['Старый сад','Ровная дорога с плавными изгибами.',1],
+   ['У заправки','Впереди сужение. Выпустите автобус на шоссе.',0]
+  ]:[
+   ['Грунтовая колея','Под колёсами рыхлый гравий.',0],
+   ['Долина клевера','На дороге гуси. Дайте им перейти дорогу.',0]
+  ])
+ if(start[2]===2&&(snow||rain||fog||m.weather.night>.5)){
+  start[1]='Прямой участок, но видимость хуже обычной. Держите ровный темп.'
+  start[2]=1
+ }
+ return [start,sky,ramp,choose(common)]
+}
+function crateInfo(rng){
+ const temps=shuffle([2,2,5,5],rng)
+ const boxes=shuffle(temps.map((temp,i)=>({id:i,stop:i+1,temp})),rng)
+ if(boxes.every((box,i)=>box.stop===4-i))boxes.reverse()
+ return boxes
+}
+const flavor=['Мягкость','Аромат','Густота']
+const qualities=xs=>[0,1,2].map(i=>xs.reduce((v,x)=>v+(x===i?2:x===(i+2)%3?1:0),0))
+const marks=['мягкость','аромат','густота']
+// Price is an integer in roubles. A buyer can pay a premium for either a full
+// shelf or a small trial batch. The last firm offer remains available.
+function limit(m,qty){
+ const size=m.maxQ===1?1:(qty-1)/(m.maxQ-1)
+ const premium=m.premium+round((m.prefersBulk?size:1-size)*4)
+ return clamp(round(m.base*(100+premium-m.impatience)/100),m.low,m.high)
+}
+const askUnit=m=>clamp(round(m.base*m.ask/100),m.low,m.high)
+function tradeAnswer(m){
+ const {unit,qty}=m.offer
+ const net=(unit-m.cost)*qty
+ const best=max(1,m.best)
+ const willingness=limit({...m,impatience:0},qty)
+ const score=clamp(net/best,0,1)*65+clamp((unit-m.low)/max(1,willingness-m.low))*35
+ return answer(score,'Заявка подана. '+qty+' ящ. по '+rub(unit)+'.',{unit,qty})
+}
+function create(kind,c={}){
+ const rng=randomFor(kind,c)
+ const m={kind,c,cow:c.cow||{},weather:c.weather||{},scores:[],picks:[],feedback:'',success:false,fx:-5,flash:'',t:0}
+ switch(kind){
+ case 'feed':{
+  const fav=m.fav=clamp(int(m.cow.favorite),0,2)
+  m.recipes=[[0,fav],[0,1+rng(2),fav],[0,...shuffle([1,2],rng),fav]]
+  break
+ }
+ case 'milk':
+  m.manual=Boolean(c.reduced)
+  m.trust=clamp(int(m.cow.trust,50),0,100)
+  m.hand=50
+  break
+ case 'mill':{
+  const wind=clamp(int(m.weather.wind*3.1,3),2,6)
+  m.winds=shuffle([max(1,wind-1),wind,wind+1],rng)
+  m.sail=1;m.grain=1
+  let prior=rpm(m)
+  m.goals=m.winds.map((w,i)=>{
+   const targets=[]
+   for(let s=0;s<3;s++)for(let g=0;g<3;g++){
+    const value=millSpeed(w,s,g)
+    if(value>=36&&value<=100&&abs(value-(i?prior:rpm(m)))>=9)targets.push(value)
+   }
+   prior=targets[rng(targets.length)]
+   return prior
+  })
+  break
+ }
+ case 'drive':
+  m.route=paths.includes(c.route)?c.route:'short'
+  m.started=!!c.routeLocked
+  m.road=track(m)
+  m.motion={from:132,to:132,at:0,duration:1}
+  break
+ case 'load':
+  m.crates=crateInfo(rng);m.selected=-1
+  break
+ case 'lab':
+  m.target=qualities([rng(3),rng(3),rng(3),rng(3)])
+  break
+ case 'trade':{
+  m.base=clamp(int(c.price,1500),1,1e7)
+  m.cost=clamp(int(c.cost),0,1e8)
+  m.high=floor(m.base*1.10)
+  m.low=clamp(int(c.minUnit),Math.ceil(m.base*.95),m.high)
+  m.maxQ=clamp(int(c.quantity,1),1,1e4)
+  m.qty=m.maxQ
+  m.ask=clamp(Math.ceil(m.low/m.base*100),100,110)
+  m.prefersBulk=m.maxQ===1||/маркет|Север|у дома/i.test(c.buyer||'')||rng(2)===1
+  m.premium=1+rng(5);m.round=0;m.impatience=0
+  m.offer={qty:m.maxQ,unit:max(m.low,m.base)}
+  m.best=1
+  for(let q=1;q<=m.maxQ;q++)m.best=max(m.best,(limit(m,q)-m.cost)*q)
+  break
+ }
+ default:throw new RangeError('Неизвестная мини-игра')
+ }
+ return m
+}
+function flash(m,message,ok){
+ m.feedback=message;m.success=ok
+}
+function input(m,key,value){
+ if(!Number.isFinite(value))return
+ if(m.kind==='milk'&&m.manual&&key==='hand')m.hand=percent(value)
+ if(m.kind==='trade'&&!m.leaving&&m.round<3&&key==='ask')m.ask=clamp(round(value),max(95,floor(m.low*100/m.base)),110)
+}
+// No world state, timeouts or economic RNG calls are used by the reducer.
+function press(m,action){
+ const i=/^pick[0-8]$/.test(action)?Number(action.slice(4)):-1
+ const pick=i>=0&&i<3
+ const confirm=action==='next',undo=action==='undo'
+ const {scores,picks}=m,step=scores.length
+ m.flash=action;m.fx=m.t
+ switch(m.kind){
+ case 'feed':{
+  const want=m.recipes[step]
+  if(pick||undo)m.feedback=''
+  if(pick&&picks.length<want.length)picks.push(i)
+  if(undo&&picks.length)picks.pop()
+  const mistake=picks.findIndex((n,j)=>n!==want[j])
+  if(mistake>=0)flash(m,'На месте № '+(mistake+1)+' нужно выбрать «'+names[want[mistake]]+'». Можно отменить шаг.',false)
+  if(confirm&&picks.length===want.length){
+   const count=want.filter((v,k)=>picks[k]===v).length
+   scores.push(100*count/want.length)
+   if(scores.length===3)return answer(average(scores),average(scores)===100?'Все три угощения пришлись по вкусу!':'Три порции собраны. Корова сыта и довольна.')
+   flash(m,count===want.length?'Вкусно! Соберите следующую порцию.':'Угадано '+count+' из '+want.length+'. Проверьте порядок.',count===want.length)
+   picks.length=0
+  }
+  break
+ }
+ case 'milk':{
+  if(action==='mode'&&!m.c.reduced){
+   m.manual=!m.manual
+   m.hand=50
+   return
+  }
+  if(!confirm)return
+  const diff=abs(milkPosition(m,m.t)-milkGoal(m))
+  const score=percent(100-3*max(0,diff-milkWidth(m)))
+  scores.push(score)
+  const count=scores.filter(v=>v===100).length
+  if(scores.length===milkSteps)return answer(average(scores),'Бидон наполнен. Точных нажатий '+count+' из '+milkSteps+'.')
+  flash(m,score===100?'Точно в ритм!':score>=70?'Почти в центре.':'Попробуйте ближе к зелёной полосе.',score===100)
+  break
+ }
+ case 'mill':{
+  if(i>=0&&i<6)m.feedback=''
+  if(pick)m.sail=i
+  if(i>=3&&i<6)m.grain=i-3
+  if(!confirm)return
+  const gap=abs(ideal(m)-rpm(m))
+  const score=percent(100-max(0,gap-5)*5)
+  scores.push(score)
+  if(scores.length===3)return answer(average(scores),'Смололи три мешка зерна. '+(average(scores)>90?'Отличный помол!':'Ещё немного практики и помол будет ровнее.'))
+  flash(m,score===100?'Ровный помол! Ветер изменился.':'Помол грубоват. Попробуйте ещё раз.',score===100)
+  break
+ }
+ case 'drive':{
+  if(!m.started){
+   if(pick&&!m.c.routeLocked){m.route=paths[i];m.road=track(m)}
+   if(confirm)m.started=true
+   return
+  }
+  if(!pick)return
+  const goal=m.road[step][2]
+  const score=[100,68,36][goal-i]??max(0,100-50*(i-goal))
+  m.motion={from:truckPosition(m).x,to:132+80*(step+1),at:m.t,duration:[1.52,1.23,.92][i],rough:i>goal}
+  scores.push(score)
+  flash(m,goal===i?'Отлично, груз в порядке.':goal>i?'Бережно, но теряем время.':'Ящики встряхнуло. Плавнее на поворотах!',goal===i)
+  if(scores.length===4)return answer(average(scores),average(scores)>=90?'На всём пути груз в надёжных руках!':'Вы выбрали темп на каждом участке.',{route:m.route})
+  break
+ }
+ case 'load':{
+  if(i>=0&&i<4&&!picks.some(a=>a.i===i))m.selected=i
+  if((i===4||i===5)&&m.selected!==-1){
+   const temp=i===4?2:5
+   if(picks.filter(x=>x.temp===temp).length>=2)return
+   picks.push({i:m.selected,temp})
+   m.selected=-1
+  }
+  if(undo){
+   if(m.selected!==-1)m.selected=-1
+   else if(picks.length)picks.pop()
+  }
+  if(confirm&&picks.length===4){
+   const grades=picks.map((entry,index)=>{
+    const crate=m.crates[entry.i]
+    return (crate.temp===entry.temp?50:0)+(crate.stop===4-index?50:0)
+   })
+   const result=average(grades)
+   return answer(result,result===100?'Ящики в нужном порядке. Можно ехать!':'Кладовщик помог расставить ящики перед выездом.')
+  }
+  break
+ }
+ case 'lab':{
+  if(pick&&picks.length<4)picks.push(i)
+  if(undo)picks.pop()
+  if(confirm&&picks.length===4){
+   const found=qualities(picks)
+   const diff=found.reduce((d,v,i)=>d+abs(v-m.target[i]),0)
+   return answer(100-diff*6,diff===0?'Именно такой вкус искали дегустаторы!':'Дегустаторы попробовали образец и оставили отзыв.')
+  }
+  break
+ }
+ case 'trade':{
+  if(m.leaving){
+   if(action==='decline')return answer(0,'Переговоры закончились без сделки.',{unit:0,qty:0})
+   if(action==='stay')m.leaving=false
+   return
+  }
+  if(action==='exit'){m.leaving=true;return}
+  if(action==='agree')return tradeAnswer(m)
+  if(m.round>=3)return
+  if(action==='less'||action==='more')m.qty=clamp(m.qty+(action==='less'?-1:1),1,m.maxQ)
+  if(!confirm)return
+  const unit=askUnit(m),qty=m.qty,cap=limit(m,qty)
+  m.round++
+  if(unit<=cap){
+   m.offer={unit,qty}
+   flash(m,'Цена подходит. Сравним с другими заявками.',true)
+  }else{
+   const jump=(unit-cap)/m.base
+   if(jump>.035)m.impatience=min(3,m.impatience+1)
+   const alt=max(m.low,min(cap,limit(m,qty)-round(m.base*.01*(3-m.round))))
+   if(alt>m.offer.unit||m.offer.qty!==qty)m.offer={unit:alt,qty}
+   flash(m,m.round===3?'Это моя последняя цена.':m.prefersBulk&&qty<m.maxQ?'За полную партию доплачу.':'Дороговато. Вот сколько могу дать.',false)
+  }
+  break
+ }
+ }
+}
+
+// All sentence fragments and controls are owned by the scene. External labels
+// are text, including the name the player gave the cow.
+const shapes={
+ hay:'<path fill="#a8652e" d="M2 16 17 9l29 4v21L32 42 2 37Z"/><path fill="#efa632" d="M2 16 32 20v20L2 35Z"/><path fill="#ffe399" d="M2 16 17 8l29 4-14 8Z"/><path stroke="#ffe788" stroke-width="2" d="M4 20l26 3M4 25l26 3M4 30l26 3"/><path stroke="#905126" stroke-width="3" stroke-linejoin="round" fill="none" d="M9 37V17l13-8M24 40V19l13-8"/>',
+ carrot:'<path fill="#38933d" d="M28 21C15-3 29-2 30 13 35-6 47 2 37 12 53 5 48 20 32 19Z"/><path fill="#e96722" d="M3 44C7 30 15 7 26 11 52 18 19 41 3 44Z"/><path fill="#ff9e27" d="M3 44C8 21 20 6 28 13 41 20 15 41 3 44Z"/><path stroke="#ca5119" stroke-linecap="round" stroke-width="3" d="M16 19l6 4M10 31l4 3M27 30l4 3"/>',
+ apple:'<path stroke="#884129" fill="none" stroke-width="4" d="M24 18Q20 8 27 2"/><path fill="#6dac38" d="M25 14Q28 2 44 7Q38 18 25 14Z"/><path fill="#cc3820" d="M24 15C-7 1 3 52 21 44Q24 42 28 44C44 50 56 1 24 15Z"/><path fill="#fb512c" d="M24 15C-1 3 1 36 18 37Q39 41 39 19Q39 11 24 15Z"/><ellipse cx="14" cy="21" rx="4" ry="6" transform="rotate(32 14 21)" fill="#ffeace"/>',
+ heart:'<path d="M24 42C-19 14 14-6 24 13 34-6 67 14 24 42Z" fill="#e14b65"/><path d="M9 19Q9 11 16 12" stroke="#ffc6bc" stroke-width="4" stroke-linecap="round" fill="none"/>',
+ drop:'<path d="M24 2C24 2 7 21 7 30a17 16 0 0 0 34 0C41 20 24 2 24 2Z" fill="#5db2e4" stroke="#28639a" stroke-width="2"/><path d="M25 9C10 28 8 38 23 41Q6 32 25 9Z" fill="#fff"/>',
+ undo:'<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="4"><path d="M8 8V21H21M8 21a17 17 0 1 1 3 14"/></g>',
+ tick:'<path d="m7 25 11 11L41 12" stroke="currentColor" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
+ bloom:'<g fill="#ea6684"><circle cx="23" cy="13" r="10"/><circle cx="13" cy="23" r="10"/><circle cx="16" cy="35" r="10"/><circle cx="32" cy="35" r="10"/><circle cx="35" cy="20" r="10"/></g><circle cx="24" cy="24" r="9" fill="#fed277"/><circle cx="22" cy="22" r="4" fill="#fff6aa"/>',
+ cream:'<path d="M2 36Q2 29 11 27Q4 19 17 16Q30 11 27 3Q42 10 36 20Q44 24 39 30Q52 40 33 43Q5 46 2 36Z" fill="#fff2ba" stroke="#cc9c53" stroke-width="2"/><path d="M10 28Q30 27 36 20M11 38Q32 36 39 30" fill="none" stroke="#e3b56f" stroke-width="3"/>',
+ box:'<path fill="#edb75a" d="M3 12L23 5 45 12V36L23 44 3 36Z"/><path d="M23 20 45 12V36L23 44Z" fill="#b4703b"/><path d="M3 12L23 5 45 12 23 20Z" fill="#ffdc83"/><path d="M13 9 34 16V26" stroke="#fff0b8" fill="none" stroke-width="5"/>'
+}
+const foodIcons=['hay','carrot','apple']
+const icon=k=>'<svg aria-hidden="true" class="mini-icon" viewBox="0 0 48 48">'+shapes[k]+'</svg>'
+function button(key,body,cls='',disabled=false,aria='',picked){
+ return '<button type="button" data-mini="'+key+'" class="mini-btn '+cls+'"'+
+  (disabled?' disabled':'')+(aria?' aria-label="'+text(aria)+'"':'')+(picked==null?'':' aria-pressed="'+picked+'"')+'>'+body+'</button>'
+}
+const primary=(label,disabled=false)=>button('next',label,'mini-main',disabled)
+const pair=(a,b)=>'<div class="mini-pair">'+a+b+'</div>'
+const undo=disabled=>button('undo',icon('undo'),'mini-undo',disabled,'Отменить последний шаг')
+const prompt=html=>'<p class="mini-help">'+html+'</p>'
+const line=html=>'<div class="mini-line">'+html+'</div>'
+const row=(items,cls='')=>'<div class="mini-row '+cls+'">'+items.join('')+'</div>'
+const label=s=>'<strong class="mini-heading">'+s+'</strong>'
+const tag=s=>'<span class="mini-tag">'+s+'</span>'
+function bubbles(m){
+ switch(m.kind){
+ case 'feed':return text(m.cow.name||'Бурёнка')
+ case 'milk':return text(m.cow.name||'Бурёнка')
+ case 'mill':return 'Ветер '+m.winds[m.scores.length]+' м/с'
+ case 'drive':return m.started?routeNames[paths.indexOf(m.route)]:text(m.c.buyer||'Доставка')
+ case 'load':return 'Сборный рейс'
+ case 'lab':return text(m.c.product||'Пробная партия')
+ case 'trade':return text(m.c.buyer||'Магазин')
+ }
+}
+function progress(m,title,count){
+ const done=m.scores.length
+ if(!count)return line(label(title))
+ return line('<span>'+label(title)+'<span class="mini-count"> '+(done+1)+' из '+count+'</span></span>'+
+ '<span class="mini-dots" aria-hidden="true">'+Array.from({length:count},(_,i)=>{
+  const state=i<done?m.scores[i]>=85?'great':'tried':i===done?'current':''
+  return '<i class="mini-dot '+(state?'mini-'+state:'')+'"></i>'
+ }).join('')+'</span>')
+}
+function note(m,base){
+ return '<p class="mini-note'+(m.feedback?' '+(m.success?'mini-nice':'mini-caution'):'')+'">'+(m.feedback||base)+'</p>'
+}
+function feedPanel(m){
+ const want=m.recipes[m.scores.length],favorite=names[m.fav].toLowerCase()
+ const sequence=want.map((v,j)=>j===want.length-1&&m.scores.length?'heart':foodIcons[v])
+ const aria=want.map(v=>names[v]).join(', ')
+ const shelf='<div class="mini-order" role="img" aria-label="'+text('Порядок угощений. '+aria)+'">'+sequence.map((pic,j)=>{
+  const ready=j<m.picks.length
+  const ok=ready&&want[j]===m.picks[j]
+  const state=ready?ok?'right':'wrong':j===m.picks.length?'step':''
+  return '<span class="mini-place '+(state?'mini-'+state:'')+'">'+icon(ready?foodIcons[m.picks[j]]:pic)+(ready?'<i>'+(ok?icon('tick'):'×')+'</i>':'')+'</span>'
+ }).join('')+'</div>'
+ const food=row(names.map((name,i)=>button('pick'+i,icon(foodIcons[i])+name,'mini-food',m.picks.length===want.length)),'mini-ingredients')
+ return progress(m,'Порция',3)+prompt('Соберите слева направо. '+icon('heart')+' означает любимое угощение — '+favorite+'.')+
+ shelf+food+note(m,m.picks.length===want.length?'Порция готова, пора угощать!':m.picks.length?'Всё верно! Теперь добавьте следующий кусочек.':'Начните с сена. Последний кусочек самый вкусный!')+
+ pair(undo(!m.picks.length),primary('Угостить',m.picks.length!==want.length))
+}
+function gauge(start,width,pos,manual=false){
+ return '<div class="mini-scale">'+
+ '<div class="mini-groove"><i class="mini-window" style="left:'+start+'%;width:'+width+'%"></i>'+
+ '<i class="mini-pointer" style="left:'+pos+'%"></i></div>'+
+ (manual?'<input type="range" min="0" max="100" step="1" data-slide="hand" aria-label="Положение капли" value="'+pos+'">':'')+
+ '</div>'
+}
+function milkPanel(m){
+ const center=milkGoal(m),d=milkWidth(m),from=center-d,to=center+d
+ return progress(m,'Такт',milkSteps)+prompt(m.manual?'Передвиньте каплю в зелёную зону и нажмите «Доить».':'Нажмите «Доить», когда капля проходит через зелёную зону.')+
+ '<div class="mini-sync">'+gauge(from,d*2,milkPosition(m,m.t),m.manual)+
+ (m.manual?line('<span>Цель '+from+'–'+to+'</span><output data-read="hand">'+m.hand+'</output>'):'')+
+ '</div>'+note(m,m.manual?'Подстраивайте положение перед каждым нажатием.':'Можно нажимать пробел. У каждого такта свой ритм.')+
+ primary('Доить')+
+ (m.c.reduced?'':button('mode',m.manual?'Вернуть ритм':'Без таймера','mini-text'))
+}
+function millPanel(m){
+ const speed=rpm(m),target=ideal(m)
+ const group=(title,values,start,current)=>'<div class="mini-tuner"><b>'+title+'</b>'+row(values.map((v,i)=>button('pick'+(start+i),v,'mini-preset',false,title+' — '+v,i===current)))+'</div>'
+ return progress(m,'Мешок',3)+prompt('Крылья ускоряют жернова, зерно замедляет. Настройте помол под ветер.')+
+ '<div class="mini-sync">'+line('<span>Цель '+(target-5)+'–'+(target+5)+'</span>'+tag(speed+' об/мин'))+
+ gauge((target-5)/1.3,10/1.3,speed/1.3)+'</div>'+
+ group('Крылья',['⅓','⅔','Целиком'],0,m.sail)+group('Зерно',['Мало','Средне','Много'],3,m.grain)+
+ note(m,abs(speed-target)<=5?'Скорость в норме. Зерно готово к помолу.':speed<target?'Раскройте крылья или убавьте зерно.':'Сложите крылья или прибавьте зерно.')+
+ primary('Смолоть зерно')
+}
+function drivePanel(m){
+ if(!m.started){
+  const options=paths.map((id,i)=>{
+   const rate=m.c.rates?.[id]
+   const info=rate?'<b>'+rub(int(rate.freight))+'</b><small>'+int(rate.minutes)+' мин</small>':''
+   return button('pick'+i,'<span><b>'+routeNames[i]+'</b><small>'+routes[id]+'</small></span><span>'+info+'</span>','mini-route',false,'',m.route===id)
+  }).join('')
+  const weather=m.weather.snow||m.weather.rain||m.weather.fog?'Погода портится. На грунтовке будет непросто.':'Сухая дорога. Можно сократить путь вдоль озера.'
+  return label('Как поедем?')+prompt(weather)+options+primary('Выбрать маршрут')
+ }
+ const [name,hint]=m.road[m.scores.length]
+ return progress(m,'Участок',4)+line(label(name))+prompt(hint)+
+ row(speedNames.map((speed,i)=>button('pick'+i,'<span class="mini-bars" aria-hidden="true">'+[0,1,2].map(n=>'<i class="'+(i>=n?'mini-lit':'')+'"></i>').join('')+'</span>'+speed,'mini-pace')))+
+ note(m,'Подберите темп, чтобы сберечь груз и время.')
+}
+function loadPanel(m){
+ const filled=m.picks.length
+ const order=row(m.crates.map((crate,i)=>{
+  const used=m.picks.findIndex(q=>q.i===i)
+  return button('pick'+i,(used!==-1?icon('tick'):icon('box'))+'<b>№ '+crate.stop+'</b><small>+'+crate.temp+' °C</small>',
+   'mini-crate',used!==-1,'Ящик для остановки '+crate.stop+', плюс '+crate.temp+' градусов',m.selected===i)
+ }))
+ const chambers=row([2,5].map((temp,i)=>{
+  const content=m.picks.filter(x=>x.temp===temp)
+  return button('pick'+(i+4),'<b>+'+temp+' °C</b><span>'+[0,1].map(k=>content[k]?'№ '+m.crates[content[k].i].stop:'·').join(' / ')+'</span>','mini-zone mini-zone'+i,m.selected<0||content.length===2,'Отсек плюс '+temp+' градусов, занято '+content.length+' из 2')
+ }))
+ const info=filled===4?'Сверьте номера перед отправкой.':m.selected>=0?'Выберите отсек с температурой ящика.':'Выберите ящик для остановки № '+(4-filled)+'.'
+ return line(label('Порядок погрузки')+tag(filled+' из 4'))+
+ prompt('Первый заказ ставим у двери. Грузите от № 4 к № 1, сверяясь с температурой.')+
+ order+chambers+note(m,info)+pair(undo(!filled&&m.selected<0),primary('Закрыть кузов',filled!==4))
+}
+function labPanel(m){
+ const amounts=qualities(m.picks)
+ const profile=flavor.map((name,i)=>{
+  const n=amounts[i],target=m.target[i],state=n===target?'mini-perfect':n>target?'mini-excess':''
+  return '<div class="mini-sample '+state+'"><span>'+name+'</span><div class="mini-swatch"><i style="width:'+n*12.5+'%"></i><b style="left:'+target*12.5+'%"></b></div><strong>'+n+' / '+target+'</strong></div>'
+ }).join('')
+ const switches=row(['Мягче','Ярче','Гуще'].map((v,i)=>
+  button('pick'+i,icon(['drop','bloom','cream'][i])+'<b>'+v+'</b><small>+1 '+flavor[(i+1)%3].toLowerCase()+'</small>',
+   'mini-tone',m.picks.length===4,v+', плюс 2 к шкале «'+flavor[i]+'», плюс 1 к шкале «'+flavor[(i+1)%3]+'»')
+ ))
+ const summary=m.picks.length?'Добавили '+marks[m.picks.at(-1)]+'. Сверьте полоски с метками.':'У каждой нотки свой оттенок во флаконе.'
+ return line(label('Профиль вкуса')+tag(m.picks.length+' из 4'))+
+ prompt('Добавьте четыре нотки до меток. Каждая усиливает своё свойство на 2, соседнее на 1.')+
+ '<div class="mini-levels">'+profile+'</div>'+switches+
+ note(m,m.picks.length===4?amounts.every((v,i)=>v===m.target[i])?'Идеальное совпадение!':'Можно изменить образец до дегустации.':summary)+
+ pair(undo(!m.picks.length),primary('Дать попробовать',m.picks.length!==4))
+}
+function quoteLine(m,unit,qty){
+ const gross=unit*qty,net=(unit-m.cost)*qty
+ return '<span>'+qty+' ящ. по '+rub(unit)+'</span><strong>'+rub(gross)+'</strong>'+
+  (m.cost?'<small>До расходов на рейс '+(net>0?'+':'')+rub(net)+'</small>':'')
+}
+function priceDelta(m,unit){
+ const delta=round((unit/m.base-1)*100)
+ return delta?'На '+abs(delta)+'% '+(delta>0?'выше':'ниже'):'Стартовая'
+}
+function offerText(m){
+ if(m.feedback)return m.feedback
+ return m.prefersBulk?(m.maxQ===1?'Для пробы возьму один ящик. Какую цену предложите?':'Мне нужна полная партия. За объём готова доплатить.'):'Хочу взять на пробу. Небольшую партию куплю дороже.'
+}
+function tradePanel(m){
+ const unit=askUnit(m),o=m.offer
+ if(m.leaving)return label('Завершить торги?')+prompt('Сегодня поучаствовать ещё раз не получится. Можно вернуться к переговорам.')+
+  pair(button('decline','Отказаться','mini-cancel'),button('stay','Вернуться','mini-main'))
+ let html=line(label(text(m.c.product||'Заказ магазина'))+tag('Торг '+m.round+' / 3'))
+ if(m.round<3){
+  const q=m.maxQ===1?'':pair(button('less','−','mini-qty',m.qty===1,'На ящик меньше'),'<span>'+m.qty+' ящ.</span>'+button('more','+','mini-qty',m.qty>=m.maxQ,'На ящик больше'))
+  html+='<div class="mini-deal">'+line('<b>Ваша цена<small class="mini-delta">'+priceDelta(m,unit)+'</small></b>'+q)+
+   '<input class="mini-bid" data-slide="ask" type="range" min="'+max(95,floor(m.low*100/m.base))+'" max="110" step="1" value="'+m.ask+'" aria-label="Цена в процентах от исходной" aria-valuetext="'+rub(unit)+' за ящик">'+
+   '<div class="mini-quote" data-read="bid">'+quoteLine(m,unit,m.qty)+'</div>'+
+   button('next','Предложить','mini-counter',o.unit===unit&&o.qty===m.qty)+'</div>'
+ }
+ return html+'<div class="mini-deal mini-accepted"><b>Предложение магазина</b>'+
+  '<div class="mini-quote">'+quoteLine(m,o.unit,o.qty)+'</div></div>'+
+  note({...m,feedback:''},'Магазин сравнит заявки. Если выиграете, заказ станет обязательным.')+
+  pair(button('exit','Отказаться','mini-cancel'),button('agree','Подать заявку','mini-main',false,'Подать заявку. '+o.qty+' ящ. по '+rub(o.unit)))
+}
+const views={feed:feedPanel,milk:milkPanel,mill:millPanel,load:loadPanel,drive:drivePanel,trade:tradePanel,lab:labPanel}
+
+// World space is 540 × 210. Mechanics and hit areas live in the DOM so they
+// remain operable with a keyboard, large text or a static canvas.
+const contours=new Map()
+function path(d){
+ let p=contours.get(d)
+ if(!p){p=new Path2D(d);contours.set(d,p)}
+ return p
+}
+function shape(g,d,color,border,width=1){
+ const p=path(d)
+ if(color){g.fillStyle=color;g.fill(p)}
+ if(border){g.strokeStyle=border;g.lineWidth=width;g.stroke(p)}
+}
+function grad(g,x,y,X,Y,...colors){
+ const p=g.createLinearGradient(x,y,X,Y)
+ colors.forEach((c,k)=>p.addColorStop(k/(colors.length-1),c))
+ return p
+}
+function box(g,x,y,w,h,r,ink,edge,s=1){
+ g.beginPath();g.roundRect(x,y,w,h,r)
+ if(ink){g.fillStyle=ink;g.fill()}
+ if(edge){g.strokeStyle=edge;g.lineWidth=s;g.stroke()}
+}
+function oval(g,x,y,a,b,ink,angle=0){
+ g.fillStyle=ink;g.beginPath();g.ellipse(x,y,a,b,angle,0,PI*2);g.fill()
+}
+function stroke(g,x,y,X,Y,color,w=1){
+ g.beginPath();g.moveTo(x,y);g.lineTo(X,Y);g.strokeStyle=color;g.lineWidth=w;g.stroke()
+}
+function shadow(g,x,y,w,h){
+ g.save();g.translate(x,y);g.scale(w,h)
+ const v=g.createRadialGradient(0,0,0,0,0,1)
+ v.addColorStop(0,'#2e251bbc');v.addColorStop(1,'#35231b00')
+ oval(g,0,0,1,1,v);g.restore()
+}
+function shine(g,x,y,r){
+ if(r<.1)return
+ stroke(g,x-r,y,x+r,y,'#fff9bd',r*.48)
+ stroke(g,x,y-r,x,y+r,'#fffea4',r*.44)
+ oval(g,x,y,r*.32,r*.32,'white')
+}
+function dust(g,t){
+ for(let i=0;i<29;i++){
+  const x=(i*83.31+t*1.72)%540,y=(i*123.13+11*sin(i+t*.51)+t*2+12)%195
+  const d=.5+.49*sin(t*1.6+i)
+  oval(g,x,y,.66+d,1+d,'rgba(255,248,183,'+d*.72+')')
+ }
+}
+function sky(g,m){
+ const {rain=0,snow=0,fog=0,night=0}=m.weather
+ const t=m.t
+ if(night||rain||fog||snow)box(g,0,0,540,210,0,grad(g,0,0,0,210,
+  'rgba(14,37,81,'+clamp(night*.68+rain*.4+snow*.31+fog*.29)+')',
+  'rgba(46,63,119,'+clamp(night*.52+rain*.24+snow*.13)+')'))
+ if(fog)box(g,0,0,540,210,0,'rgba(244,248,255,'+fog*.43+')')
+ for(let i=0;i<rain*125;i++){
+  const x=(i*197.8-(t*47)%551+551)%551,y=(i*7.25+t*264)%243-20
+  stroke(g,x,y,x-3,y+16,'#e4f6ffad',1)
+ }
+ for(let i=0;i<snow*113;i++){
+  const x=(i*89.7+14*sin(t+i)*.8+t*12)%547,y=(i*33+t*(25+i%11))%216-3
+  oval(g,x,y,1+i%3*.5,1+i%3*.5,'#f2fbffeb')
+ }
+}
+function snack(g,i,x,y,k,angle){
+ g.save();g.translate(x,y);g.rotate(angle);g.scale(k,k)
+ if(i===0){
+  box(g,-16,-10,32,21,3,grad(g,0,-10,0,11,'#fff69a','#eaa330','#b87722'),'#945526')
+  for(let j=0;j<11;j++)stroke(g,-15,j*1.8-10,12+(j%5),j*1.8-9,'#ffe165ac')
+  for(const dx of [-9,10])stroke(g,dx,-10,dx,10,'#8c5128',2.6)
+ }else if(i===1){
+  shape(g,'M0 -6Q-11 -14 -6 -18Q-3 -19 0 -11Q0 -24 5 -23Q10 -22 5 -12Q13 -17 14 -12Q15 -9 3 -5Z','#529632','#276332')
+  shape(g,'M-9 -5Q-9 -11 6 -9Q14 -9 1 18Q-3 24 -9 -5Z',grad(g,-6,4,9,4,'#ffb127','#ff7918','#df491e'),'#b45c20')
+  stroke(g,-7,-3,-2,-3,'#be4a19',1.7);stroke(g,3,4,6,4,'#be4a19',1.5)
+ }else{
+  stroke(g,1,-10,4,-19,'#692d1d',2.5)
+  oval(g,7,-13,7,3.4,'#60ac3e',-.51)
+  shape(g,'M0 -10C-19 -21 -18 15 -3 13Q-1 12 3 13C18 17 23 -18 0 -10Z',grad(g,0,-13,7,12,'#ff8762','#fe4022','#a91d2d'),'#a4372c')
+  oval(g,-6,-5,2.2,3.7,'#ffeece',.44)
+ }
+ g.restore()
+}
+function meadow(g,m,age){
+ const t=m.t,waiting=m.picks.length
+ const chewing=m.flash==='next'&&age<1.55
+ const feeding=chewing?min(1,.52+.5*sin(PI*age/1.55)):waiting?.34+.17*sin(t*1.9):.04
+ const happy=m.success&&age<2.2&&m.flash==='next'
+ shadow(g,307,193,80,13)
+ box(g,246,151,120,24,6,'#91451b','#61270e',2)
+ box(g,250,155,112,15,4,'#58361b')
+ const current=chewing?m.recipes[m.scores.length-1]:m.picks
+ for(let j=0;j<current.length;j++){
+  const drop=j===current.length-1&&m.flash.startsWith('pick')?1-clamp(age/.47):0
+  snack(g,current[j],267+j*25+drop*(current[j]*137-174),160-sin(drop*PI)*78+34*drop,
+   chewing?.93*(1-clamp(age/1.55))+.01:.91+.23*drop,-.5+j*.42+3.5*drop)
+ }
+ PastureArt.cow(g,int(m.cow.id),220,184,1.73,t,1,0,feeding,0,happy,m.cow,chewing?'eat':'idle')
+ g.save();g.translate(305,172)
+ for(let i=0;i<2;i++)box(g,i?37:-42,7,10,17,2,'#6e3617')
+ shape(g,'M-59 -9H62L55 16H-52Z',grad(g,0,-9,0,16,'#ad5c22','#ec9b45','#ae571c'),'#743f20',1.5)
+ stroke(g,-54,4,58,4,'#7c371f',1.5)
+ stroke(g,-54,6,56,6,'#ffe99475')
+ box(g,-63,-13,129,7,2,'#f7b85c','#8d4921',1.3)
+ stroke(g,-59,-12,63,-12,'#ffedb1',1.7)
+ for(const side of [-1,1]){
+  stroke(g,side*48,-10,side*44,16,'#59452e',6)
+  stroke(g,side*47,-10,side*43,13,'#806952',2)
+  oval(g,side*48,-8,1,1,'#fff2bc')
+ }
+ g.restore()
+ if(!m.weather.rain&&!m.weather.snow){
+  const x=386+50*cos(.8*t)+sin(t*1.53)*15,y=89+27*sin(t)+cos(t*1.6)*12
+  const r=2+4*abs(sin(t*9.5))
+  g.save();g.translate(x,y);g.rotate(sin(t*1.22)*.6)
+  for(const d of [-1,1]){
+   oval(g,r*d,-2,r,8,'#eb8524',d*.57)
+   oval(g,r*d,1,r*.7,5,'#ffcf4a',d*.24)
+  }
+  oval(g,0,0,1.3,5,'#693114');g.restore()
+ }
+ dust(g,t);sky(g,m)
+}
+function glass(g,x,y,scale,level,fill,t,kind){
+ g.save();g.translate(x,y);g.scale(scale,scale)
+ const bottle=kind==='milk'
+ const contour=bottle?
+ 'M-14 -83L-14 -67C-14 -59 -30 -58 -30 -43V-7Q-30 0 -23 0H23Q30 0 30 -7V-43C30 -58 14 -59 14 -67V-83Z':
+ 'M-10 -90V-60L-36 -14Q-43 0 -28 0H28Q43 0 36 -14L10 -60V-90Z'
+ const glass=grad(g,-35,0,35,0,'#91babae6','#ffffffc2','#7ca1be64','#dff1ff9f','#5479a2dc')
+ shadow(g,0,1,44,7)
+ shape(g,contour,glass,'#587376',2.4)
+ g.save();g.clip(path(contour))
+ const y0=-(bottle?68:58)*level
+ if(level>.002){
+  g.beginPath();g.moveTo(-45,3)
+  for(let x=-45;x<=45;x+=2)g.lineTo(x,y0+sin(x*.19+t*4)*1.35)
+  g.lineTo(45,3);g.closePath()
+  g.fillStyle=Array.isArray(fill)?grad(g,-33,-50,32,-5,...fill):fill;g.fill()
+  oval(g,0,y0,36,2.5,'#ffffffa1')
+  for(let i=0;i<9;i++){
+   const f=(i*.12+t*(.44+i*.005))%1
+   oval(g,cos(i*18.3+t*.77)*(21-i*.31),y0*f,1+.86*f,1+.88*f,'#fffc')
+  }
+ }
+ box(g,-25,-58,8,54,4,'#ffffff86')
+ box(g,-21,-50,2,33,1,'#fff')
+ if(bottle)for(let i=1;i<7;i++)stroke(g,10,-11*i,19-(i%2)*4,-11*i,'#27546ca8',1.5)
+ g.restore()
+ shape(g,contour,null,'#f1ffffd4',1.4)
+ const rad=bottle?17:13,top=bottle?-86:-91
+ box(g,-rad,top,rad*2,6,2,grad(g,-rad,0,rad,0,'#6996b5','#fff','#6aa5af','#fefff6','#81abb8'),'#4f798e')
+ oval(g,0,top,rad-.5,2.5,'#9cb6c8')
+ oval(g,0,top,rad-2,1.5,'#505962')
+ if(bottle){
+  shape(g,'M-7 -41Q-20 -24 -7 -23Q6 -24 -7 -41Z','#3679ac','#fffad7',1.6)
+ }
+ g.restore()
+}
+function milk(g,m,age){
+ const t=m.t,n=m.scores.length
+ const pouring=m.flash==='next'&&n>0&&age<.8
+ const level=(n-(pouring?1-clamp(age/.6):0))/milkSteps
+ PastureArt.cow(g,int(m.cow.id),220,183,1.73,t,1,0,0,0,pouring&&m.success,m.cow,'milk')
+ const metal=grad(g,0,22,0,40,'#2a3937','#fff','#8d9ead','#f2f7ef','#455367')
+ box(g,366,22,182,18,5,metal,'#556362',1.6)
+ box(g,401,19,10,23,2,'#5b737b','#c3daea')
+ box(g,369,32,24,20,3,grad(g,369,0,393,0,'#516273','#ecfffe','#7b8a96','#cbd8ec','#47596d'),'#536057')
+ box(g,365,47,31,6,3,'#bed1df','#4d6b7a')
+ const a=t*1.1%1
+ if(pouring)stroke(g,380,54,380,86,'#fffdf2',5+sin(t*11))
+ else if(!m.c.reduced)oval(g,380,55+24*a*a,2.7,2+2*a,'#fefff1')
+ glass(g,380,187,1.27,.05+.95*level,['#cbe9fd','#fffef4','#fff','#b6d6ec'],t,'milk')
+ if(pouring){
+  for(const d of [-1,1])for(let i=0;i<4;i++){
+   const u=(age*2.3+i*.23)%1
+   oval(g,380+(i*6+12)*u*d,78-12*sin(PI*u)+10*u,2.2*(1-u),2.2*(1-u),'#fffdf1')
+  }
+ }
+ shine(g,406,138,3.6*pow(max(0,cos(3*t)),4))
+ dust(g,t)
+}
+function mill(g,m,age){
+ const t=m.t
+ shadow(g,228,160,79,11)
+ g.save();g.translate(218,83)
+ shape(g,'M-30 -21L-45 80Q-7 90 45 80L30 -21Z',grad(g,-42,0,42,0,'#d0ae72','#fff3c0','#ffeed3','#cb9456','#a9744c'),'#916131',1.6)
+ for(let n=0;n<8;n++){
+  const y=n*11-5,d=29+n*1.8
+  stroke(g,-d,y,d,y+2,'#af704536',.9)
+  for(let i=0;i<3;i++)stroke(g,n%2*7-21+i*18,y+2,n%2*7-21+i*18,y+11,'#9c5d3338')
+ }
+ shape(g,'M-38 -19Q-36 -35 -15 -45L0 -57L15 -45Q36 -35 38 -19Q0 -13 -38 -19Z',
+  grad(g,-36,-40,36,-28,'#be4728','#ec7346','#c84424','#853523','#69311d'),'#853421',1.4)
+ for(let j=0;j<5;j++){
+  const y=-22-j*5.3,k=34-j*4.5
+  stroke(g,-k,y,k,y,'#7d301e60',1.4)
+ }
+ stroke(g,0,-55,0,-66,'#572c24',3)
+ oval(g,0,-68,3.6,4,'#ffd365')
+ box(g,-39,-20,78,6,2,'#713827','#5a2819')
+ for(const x of [-17,17]){
+  box(g,x-5,8,10,17,4,'#4e6164','#914621',2.3)
+  stroke(g,x,9,x,24,'#fff7dc',1.6);stroke(g,x-4,16,x+4,16,'#fff7dc',1.6)
+ }
+ box(g,-13,49,26,34,[12,12,0,0],grad(g,-13,0,13,0,'#69321c','#aa5027','#69321c'),'#5b3122',2)
+ for(let j=0;j<4;j++)stroke(g,-8+j*5,53,-8+j*5,81,'#412820c7')
+ box(g,-39,41,78,4,1,'#713222')
+ stroke(g,-39,31,39,31,'#fff6dc',2)
+ for(let i=-37;i<=37;i+=7.4)stroke(g,i,31,i,41,'#fff6dc',2)
+ g.restore()
+ PastureArt.mill(g,218,83,72,m.angle??.71)
+ for(let j=0;j<64;j++){
+  const x=152+j*2.02,y=164+sin(j*.39)*3,height=5+7*abs(sin(j*42.2))
+  const tilt=sin(j*7.5)*3+sin(j*.13+t*2)*1.8
+  stroke(g,x,y+5,x+tilt,y-height,'#bd7922',1.25)
+  oval(g,x+tilt,y-height,1.45,3.7,j%2?'#ffe197':'#e5a52a',tilt*.14)
+ }
+ // Windsock reacts to the current gust. The sack pile grows as grain is milled.
+ stroke(g,347,72,347,166,'#60381b',4)
+ stroke(g,346,72,346,166,'#ffe4a4',1.7)
+ const v=m.winds[m.scores.length]
+ for(let j=0;j<9;j++){
+  const y=81+sin(t*6-j*.64)*j*.5+j*(7.9-v)*.38
+  const x=348+j*(4.9+v*.45)
+  stroke(g,x,y,x+7,y+sin(t*5-j*.61)*3,j%2?'#fff8da':'#dc5737',17-j*1.5)
+ }
+ for(let j=0;j<3;j++){
+  g.save();g.translate([307,355,398][j],j===1?194:187);g.rotate(.09*(j-1));g.scale(.89,.89)
+  shadow(g,0,0,43,7)
+  const done=j<m.scores.length
+  const sack=done?['#aa6726','#ffe1a0','#d2954e']:['#8e7838','#fff5b9','#b58539']
+  shape(g,'M-13 -53Q-4 -42 -18 -34Q-28 -25 -26 -5Q-18 3 20 0Q31 -3 25 -20Q21 -30 13 -37Q6 -43 16 -53Q0 -48 -13 -53Z',grad(g,-25,0,26,0,...sack),'#995f25',1.2)
+  stroke(g,-11,-42,12,-42,'#653a1e',3)
+  box(g,-17,-27,34,14,3,done?'#327d46':'#b46436')
+  if(done)shape(g,'M-6 -20L-1 -15L7 -24',null,'#fff8ca',3)
+  else for(let k=-1;k<2;k++)oval(g,k*6,-20,2,4,'#ffeac0',.35)
+  g.restore()
+ }
+ if(age<1.2&&m.flash==='next')for(let i=0;i<14;i++){
+  const x=307+(m.scores.length-1)*45
+  oval(g,x+sin(i*4.3+age)*24*age,148-sin(PI*age)*26,4+age*6,3+age*4,'rgba(255,244,186,'+clamp(.29-.31*age)+')')
+ }
+ sky(g,m)
+}
+
+// Start the next stretch where the previous one actually ended, even if
+// the player chose the new pace before the truck had come to a stop.
+function truckPosition(m){
+ const {from,to,at,duration}=m.motion
+ const u=m.c.reduced?1:clamp((m.t-at)/duration)
+ const x=from+(to-from)*u*u*(3-2*u)
+ const speed=clamp((to-from)*6*u*(1-u)/duration/120)
+ return {x,speed}
+}
+function drive(g,m){
+ const t=m.t,step=m.scores.length
+ const {x,speed}=truckPosition(m)
+ if(m.started){
+  const cx=437,cy=94
+  stroke(g,cx,cy,cx,155,'#495b66',5);stroke(g,cx-1,cy,cx-1,155,'#dae8ec',2)
+  g.save();g.translate(cx,cy)
+  box(g,-33,-28,66,56,10,'#fffef7','#48616b',2)
+  box(g,-30,-25,60,50,8,'#1c6f78')
+  const pace=m.road[step][2]
+  if(pace===0){
+   shape(g,'M0 -18L-20 17H20Z','#fffdde','#ed5d34',3.5)
+   stroke(g,0,-5,0,4,'#42484d',4);oval(g,0,10,2,2,'#42484d')
+  }else{
+   const path=pace===1?'M-4 -21C-32 5 32 -6 4 21':'M0 -21V21'
+   shape(g,path,null,'#e8dcb6',25);shape(g,path,null,'#394759',22)
+   g.setLineDash([3,4]);shape(g,path,null,'#fff',2);g.setLineDash([])
+  }
+  g.restore()
+ }else{
+  shadow(g,399,163,54,7)
+  box(g,390,39,11,125,3,'#b37333','#6f4017',1.6)
+  stroke(g,392,43,392,159,'#ffe093',2)
+  for(let i=0;i<3;i++){
+   const active=m.route===paths[i]
+   g.save();g.translate(active?402:393,55+34*i)
+   shape(g,'M-72 -14H58L75 0L58 14H-72Z',active?'#14684c':'#ffdf92','#623a1c',2)
+   oval(g,-65,0,2.5,2.5,'#a9783e')
+   g.fillStyle=active?'white':'#593715';g.font='bold 17px system-ui, sans-serif';g.textAlign='center'
+   g.fillText(routeNames[i],-4,6)
+   g.restore()
+  }
+ }
+ if(speed>.01){
+  const wet=m.weather.rain||m.weather.snow
+  for(let i=0;i<(wet?21:11);i++){
+   const j=(t*(wet?3.5:1.8)+i*.63)%1
+   if(wet){
+    const ink=m.weather.snow?'255,255,255':'158,210,246'
+    const arc=sin(PI*j)*(13+17*sin(i*71)**2)
+    oval(g,x-47-j*52,174-arc,2.4-j,4-j,'rgba('+ink+','+speed*(1-j)+')',-.42)
+   }else oval(g,x-59-j*56,172-j*19+sin(i*96)*4,5+j*11,6+j*6,'rgba(255,241,187,'+(1-j)*speed*.72+')')
+  }
+ }
+ if(m.weather.night>.5){
+  g.save();g.translate(x,170)
+  shape(g,'M60 -44L234 -16V8L69 -27Z',grad(g,64,-30,235,-15,'#ffebacdd','#ffedaf00'));g.restore()
+ }
+ const bounce=m.motion.rough?speed*abs(sin((t-m.motion.at)*17))*5:0
+ PastureArt.truck(g,x,174-bounce,1.25,1,'order',(x-132)/13,speed)
+ sky(g,m)
+}
+function crate(g,x,y,number,temp){
+ g.save();g.translate(x,y)
+ shadow(g,0,3,46,9)
+ const accent=temp===2?'#367aab':'#19786b'
+ for(let i=-1;i<2;i++){
+  box(g,i*17-7,-42,14,30,4,'#fffdfa','#a5bea2')
+  box(g,i*17-4,-53,8,15,2,'#fffff9','#a5bea2')
+  box(g,i*17-5,-52,10,5,1,accent)
+ }
+ shape(g,'M-31 -34H31L29 0H-29Z',grad(g,0,-34,0,1,'#ffc45b','#d99347','#b36031'),'#894a1c',1.6)
+ for(let i=0;i<3;i++){
+  stroke(g,-29,-29+i*10,30,-29+i*10,'#ffe8a4',1)
+  stroke(g,-29,-26+i*10,30,-26+i*10,'#a65a24',1.4)
+ }
+ for(const side of [-1,1]){
+  box(g,side*25-3,-35,6,35,1,'#f7bc62','#a9612f')
+  for(const y of [-30,-5])oval(g,side*25,y,1.4,1.4,'#78563b')
+ }
+ box(g,-13,-31,26,26,5,accent,'#ffffd5',1.8)
+ g.fillStyle='#fff';g.font='bold 20px system-ui, sans-serif';g.textAlign='center'
+ g.fillText(String(number),0,-11)
+ g.restore()
+}
+function warehouse(g,m,age){
+ const steel=grad(g,0,64,0,187,'#fffdf4','#90b9c9','#dceff7','#638797')
+ shadow(g,270,186,226,19)
+ for(let i=0;i<2;i++){
+  const temp=i===0?2:5,x=102+i*172
+  const ink=i===0?'#387fba':'#167a6b',shine=i===0?'#88ddff':'#8fe9d0'
+  const boxes=m.picks.filter(p=>p.temp===temp)
+  box(g,x,55,164,125,8,steel,'#354858',1.8)
+  box(g,x+6,64,152,109,5,grad(g,x,65,x,172,'#1a3043','#366574',ink,'#bfc9bc'),'#2f5666',2)
+  for(let j=0;j<13;j++)stroke(g,x+11+j*11,71,x+11+j*11,153,'#b9cfe126',1.4)
+  stroke(g,x+11,70,x+153,70,shine,5)
+  stroke(g,x+15,69,x+149,69,'#faffff',2.3)
+  box(g,x+50,76,64,25,5,ink,'#fffdf7',1.6)
+  g.font='bold 18px system-ui, sans-serif';g.fillStyle='#fff';g.textAlign='center'
+  g.fillText('+'+temp+'°',x+82,95)
+  for(let j=0;j<2;j++){
+   const p=boxes[j],cx=x+46+72*j,cy=165
+   box(g,cx-32,cy-3,64,7,2,'#fff9e26b')
+   if(!p)continue
+   const active=p===m.picks.at(-1)&&('pick'+(i+4))===m.flash
+   const drop=active?1-clamp(age/.49):0
+   const crateData=m.crates[p.i]
+   crate(g,cx+(i?-69:69)*drop,cy+40*drop-19*sin(drop*PI),crateData.stop,crateData.temp)
+  }
+  if(m.selected>=0&&boxes.length<2){
+   g.save();g.setLineDash([6,6]);g.lineDashOffset=-m.t*16
+   box(g,x+10,103,144,66,5,null,'#e8f7d7',1.7);g.restore()
+  }
+ }
+ box(g,90,179,360,8,3,steel,'#395564')
+ for(let i=0;i<23;i++){
+  oval(g,101+i*15.4,184,4,4,'#475661');oval(g,100+i*15.4,183,2,2,'#effbff')
+ }
+ dust(g,m.t)
+}
+function lab(g,m,age){
+ const t=m.t
+ const fills=[
+  ['#f4feff','#7bb9e8','#4492b6'],
+  ['#ffbecd','#f26886','#bf365e'],
+  ['#fff6bd','#ffc758','#f09a39']
+ ]
+ const values=qualities(m.picks),recent=Number(m.flash.slice(4))
+ for(let i=0;i<3;i++){
+  const x=154+i*116,drop=Number.isInteger(recent)&&m.flash.startsWith('pick')&&age<.6
+  const amt=drop?(i===recent?2:i===(recent+1)%3?1:0):0
+  const current=values[i]-amt*(1-clamp(age/.56))
+  glass(g,x,181,1.14,.10+.89*current/8,fills[i],t+i,'lab')
+  if(amt){
+   const u=clamp(age/.54)
+   oval(g,x,48+u*31,4,5+u*2,fills[i][1])
+  }
+  if(values[i]===m.target[i])shine(g,x+25,128,3+sin(4*t+i)*1.9)
+ }
+ dust(g,t)
+}
+function stall(g,m,age){
+ const t=m.t
+ const count=min(m.offer.qty,4),offset=(4-count)*12
+ for(let i=0;i<count;i++){
+  const x=228+offset+i*24
+  const k=age<.45&&m.flash==='next'?9*sin(PI*clamp(age/.45)):0
+  glass(g,x,174-k,.38,1,'#fffbea',t,'milk')
+  box(g,x-7,140-k,14,3,1.4,'#118558','#fdf2d6',.5)
+ }
+ const n=clamp(round((m.offer.unit/max(1,m.base)-.95)*45),1,6)
+ shadow(g,379,175,49,8)
+ for(let j=0;j<2;j++){
+  const x=358+j*31
+  for(let i=0;i<(j?n:min(n+2,7));i++){
+   const y=173-i*3
+   oval(g,x,y,14,5,'#a3601e')
+   oval(g,x,y-1,14,4,'#ffbe33')
+   oval(g,x,y-3,13.7,3.7,'#ffed79')
+   oval(g,x,y-3,10,2.7,'#f6b52a')
+  }
+  shine(g,x+8,170-n*3,4*pow(max(0,cos(t*3+j)),5))
+ }
+ dust(g,t)
+}
+const paintings={feed:meadow,milk,mill,load:warehouse,drive,lab,trade:stall}
+function paint(g,m){
+ g.save()
+ g.lineJoin='round';g.lineCap='round'
+ const age=m.c.reduced?10:m.t-m.fx
+ paintings[m.kind](g,m,age)
+ g.restore()
+}
+
+// One frame request per visible scene. The game can unmount a round at any
+// point, including during a callback that opens the next scene synchronously.
+let active=null
+function destroy(){if(active)active.stop()}
+function mount(host,kind,context={},finish){
+ destroy()
+ const doc=host.ownerDocument||document
+ const win=doc.defaultView||window
+ const animate=!context.reduced&&typeof win.requestAnimationFrame==='function'
+ const m=create(kind,animate?context:{...context,reduced:true})
+ const root=doc.createElement('section')
+ root.className='mini-play mini-'+kind+(m.c.reduced?' mini-still':'')
+ root.setAttribute('aria-label',titles[kind])
+ root.tabIndex=-1
+ root.innerHTML='<div class="mini-stage">'+
+  '<div class="mini-photo" aria-hidden="true"></div><canvas aria-hidden="true" width="1080" height="420"></canvas>'+
+  '<span class="mini-badge"></span>'+(kind==='trade'?'<div class="mini-speech"></div>':'')+
+  '</div><div class="mini-playbody"></div><span class="mini-reader" role="status" aria-live="polite" aria-atomic="true"></span>'
+ host.replaceChildren(root)
+ const get=sel=>root.querySelector(sel),form=get('.mini-playbody')
+ const canvas=get('canvas'),g=canvas.getContext?.('2d')
+ get('.mini-photo').style.cssText=backdrop(sets[kind])
+ let stopped=false,frameId=0,last=0,lastDraw=-1,pointer=null
+ function schedule(){
+  if(animate&&!stopped&&!doc.hidden&&!frameId)frameId=win.requestAnimationFrame(frame)
+ }
+ function shift(){
+  if(pointer)pointer.style.left=milkPosition(m,m.t)+'%'
+ }
+ function draw(){
+  if(!g?.setTransform||typeof Path2D==='undefined')return
+  const scale=clamp((canvas.clientWidth||540)*(win.devicePixelRatio||1)/540,1.35,3)
+  const width=round(540*scale),height=round(210*scale)
+  if(canvas.width!==width||canvas.height!==height){
+   canvas.width=width;canvas.height=height
+  }
+  g.setTransform(width/540,0,0,height/210,0,0)
+  g.clearRect(0,0,540,210)
+  paint(g,m)
+ }
+ function frame(ms){
+  frameId=0
+  if(stopped||doc.hidden)return
+  if(root.isConnected===false){stop();return}
+  const dt=last?clamp((ms-last)/1000,0,.09):0
+  last=ms;m.t+=dt
+  if(kind==='mill')m.angle=((m.angle??.71)+dt*rpm(m)*.024)%(PI*2)
+  if(ms-lastDraw>=32){draw();lastDraw=ms}
+  shift()
+  schedule()
+ }
+ function visibility(){
+  if(doc.hidden&&frameId){win.cancelAnimationFrame(frameId);frameId=0}
+  last=0;schedule()
+ }
+ function render(){
+  if(stopped)return
+  const key=doc.activeElement?.dataset?.mini
+  const slide=doc.activeElement?.dataset?.slide
+  const hadFocus=root.contains(doc.activeElement)
+  get('.mini-badge').innerHTML=bubbles(m)
+  if(kind==='trade'){
+   const speech=get('.mini-speech')
+   if(animate&&speech.textContent&&speech.textContent!==offerText(m)){
+    speech.animate?.([{transform:'scale(.92)',opacity:.68},{transform:'scale(1)',opacity:1}],{duration:230,easing:'ease-out'})
+   }
+   speech.textContent=offerText(m)
+  }
+  form.innerHTML=views[kind](m)
+  const noteEl=get('.mini-note')
+  const detail=kind==='feed'?m.picks.map(i=>names[i]).join(', '):
+   kind==='lab'?qualities(m.picks).map((n,i)=>flavor[i]+' '+n+' из '+m.target[i]).join('. '):
+   kind==='mill'?'Цель '+ideal(m)+', сейчас '+rpm(m)+' оборотов в минуту':
+   kind==='milk'&&m.manual?'Цель от '+(milkGoal(m)-milkWidth(m))+' до '+(milkGoal(m)+milkWidth(m)):
+   kind==='load'&&m.selected>=0?'Ящик № '+m.crates[m.selected].stop+', плюс '+m.crates[m.selected].temp+' градусов':''
+  get('.mini-reader').textContent=kind==='trade'?offerText(m)+' '+m.offer.qty+' ящ. по '+rub(m.offer.unit):
+   [get('.mini-line')?.textContent,noteEl?.textContent,detail].filter(Boolean).join('. ')
+  if(hadFocus&&slide&&get('[data-slide="'+slide+'"]')){
+   get('[data-slide="'+slide+'"]').focus({preventScroll:true})
+  }else if(hadFocus&&key){
+   const same=get('[data-mini="'+key+'"]')
+   const next=same&&!same.disabled?same:get('button[data-mini="next"]:not(:disabled)')||get('button[data-mini]:not(:disabled)')||root
+   next.focus({preventScroll:true})
+  }
+  pointer=kind==='milk'?get('.mini-pointer'):null
+  shift();draw()
+ }
+ function move(e){
+  const key=e.target?.dataset?.slide
+  if(stopped||!key)return
+  input(m,key,Number(e.target.value))
+  if(key==='hand'){
+   shift()
+   get('[data-read="hand"]').textContent=String(m.hand)
+  }else if(key==='ask'){
+   const unit=askUnit(m)
+   get('.mini-delta').textContent=priceDelta(m,unit)
+   get('[data-read="bid"]').innerHTML=quoteLine(m,unit,m.qty)
+   e.target.setAttribute('aria-valuetext',rub(unit)+' за ящик')
+   get('[data-mini="next"]').disabled=unit===m.offer.unit&&m.qty===m.offer.qty
+  }
+ }
+ function take(key){
+  if(stopped)return
+  if(kind==='milk'&&key==='next'&&!m.manual&&m.flash==='next'&&m.t-m.fx<.4)return
+  const result=press(m,key)
+  if(result){
+   stop()
+   finish(result)
+   return
+  }
+  context.sound?.(key==='next'?kind==='milk'?'milk':m.success?'success':'tick':'tick')
+  render()
+ }
+ function click(e){
+  const choice=e.target.closest?.('button[data-mini]')
+  if(choice&&!choice.disabled&&root.contains(choice))take(choice.dataset.mini)
+ }
+ function keyboard(e){
+  if(stopped||e.altKey||e.metaKey||e.ctrlKey||e.isComposing||e.defaultPrevented)return
+  const target=e.target
+  const submit=target.dataset?.slide==='hand'&&(e.code==='Space'||e.key==='Enter')||
+   target.dataset?.slide==='ask'&&e.key==='Enter'
+  if(!submit&&target.matches?.('input,textarea,[contenteditable="true"]'))return
+  const hotkey=['Digit1','Digit2','Digit3','Digit4','Digit5','Digit6'].indexOf(e.code)
+  const key=submit?'next':hotkey>=0?'pick'+hotkey:e.key==='Backspace'?'undo':
+   e.code==='Space'&&kind==='milk'&&target.dataset?.mini!=='mode'?'next':
+   e.key==='Enter'&&target===root?'next':''
+  if(!key){
+   if(e.repeat&&(e.key==='Enter'||e.code==='Space'))e.preventDefault()
+   return
+  }
+  const b=get('[data-mini="'+key+'"]')
+  if(!b)return
+  e.preventDefault()
+  if(!b.disabled&&!e.repeat)take(key)
+ }
+ function stop(){
+  if(stopped)return
+  stopped=true
+  if(frameId)win.cancelAnimationFrame(frameId)
+  root.removeEventListener('keydown',keyboard)
+  root.removeEventListener('click',click)
+  root.removeEventListener('input',move)
+  doc.removeEventListener('visibilitychange',visibility)
+  root.remove()
+  if(active?.stop===stop)active=null
+ }
+ active={stop}
+ root.addEventListener('keydown',keyboard)
+ root.addEventListener('input',move)
+ root.addEventListener('click',click)
+ doc.addEventListener('visibilitychange',visibility)
+ render()
+ root.focus({preventScroll:true})
+ schedule()
+}
+if(typeof module!=='undefined'&&module.exports)module.exports={create,press,input,views,paint,backdrop,mount,destroy,
+ qualities,limit,milkGoal,milkWidth,milkPosition,rpm,ideal,askUnit,sets}
+return {mount,destroy,backdrop}
+})()

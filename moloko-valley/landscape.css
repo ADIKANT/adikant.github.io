@@ -1,0 +1,45 @@
+/* Two viewport-size canvases sit over the bundled first-paint illustration. */
+#additions.landscape{display:block;opacity:1;overflow:hidden;transition:none}
+#additions.landscape canvas{position:absolute;pointer-events:none;inset:auto}
+#life{display:block}
+#world #valley,#world canvas{user-select:none;-webkit-user-drag:none}
+#targets .site .tag{
+ transition:scale .22s cubic-bezier(.24,.8,.25,1.35),filter .22s,opacity .2s,translate .2s;
+ transform-origin:left top
+}
+#targets .site.building .tag{
+ background:linear-gradient(#fff7d2,#ffd472);color:#64411c;border-color:#fffbec;text-shadow:none;
+ box-shadow:0 3px 0 #d3963c,0 6px 10px #4934084d
+}
+#targets .site.building .tag::after{border-top-color:#d3963c}
+#targets .site.building .tag::before{display:none}
+#targets .site.rural:not(.on,:focus-visible,:hover) .tag{opacity:0;translate:0 5px;pointer-events:none}
+#targets .site.rural .tag{font-size:clamp(13px,1.15vw,17px);padding-inline:14px;height:clamp(30px,2.75vw,40px)}
+#targets .site.vacant .tag{
+ width:42px;height:42px;padding:0!important;background:#fffef0;color:#157847;border:2px solid white;
+ text-shadow:none;box-shadow:inset 0 0 0 2px #8ac97a,0 3px 0 #629552,0 5px 12px #34512666
+}
+#targets .site.vacant b{font-size:30px;line-height:1;translate:0 -1px}
+#targets .site.vacant .tag>span{position:absolute;bottom:115%;background:#153f32de;color:#fffef4;font-size:14px;padding:7px 12px;border-radius:16px;opacity:0;translate:0 6px;transition:opacity .18s,translate .18s}
+#targets .site.vacant:is(:hover,:focus-visible) .tag>span{opacity:1;translate:0}
+#targets .site.vacant .tag:before,#targets .site.vacant .tag:after{display:none}
+.site .levels{position:absolute;top:-8px;display:flex;gap:1px;filter:drop-shadow(0 1px 1px #622e15a9)}
+.site .levels b{width:14px;height:14px;background:linear-gradient(#fff38b,#ff9822);clip-path:polygon(50% 0,65% 34%,100% 38%,74% 63%,82% 100%,50% 82%,18% 100%,26% 63%,0 38%,35% 34%)}
+#targets .animal span{white-space:nowrap;pointer-events:none}
+#targets .animal.following span{opacity:1;transform:none;background:#174b38;color:#fffdf4;box-shadow:0 3px 0 #113d32,0 7px 13px #253c1742}
+#targets .animal.following span::after{content:"";position:absolute;top:100%;left:50%;translate:-50% 0;border:7px solid transparent;border-top-color:#113d32}
+#camera.dragging #targets .tag,#camera.dragging #targets .animal span{opacity:.6}
+@media (prefers-reduced-motion:no-preference){
+ #screen:not(.reduce) #targets .site.on:not(.rural) .tag{animation:land-tag .38s cubic-bezier(.25,.9,.39,1.25) backwards}
+ #screen:not(.reduce) #targets .animal.following span{animation:land-tag .24s ease-out}
+ @keyframes land-tag{from{opacity:0;translate:0 8px;scale:.9}to{opacity:1;translate:0 0;scale:1}}
+}
+#screen.reduce #targets .site .tag,#screen.reduce #targets .animal span{transition:none}
+@media (max-width:700px),(max-height:590px){
+ #targets .site.rural .tag{font-size:13px;height:30px}
+ #targets .site.vacant .tag{height:36px;width:36px}
+ #targets .site .levels b{width:12px;height:12px}
+}
+@media (hover:none){
+ #targets .animal:not(.following):not(:focus-visible) span{opacity:0}
+}

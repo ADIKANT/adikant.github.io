@@ -1,25 +1,104 @@
+// The camera and both canvases share one transform. DOM targets remain native
+// buttons, with labels and animal names that stay legible at every zoom.
 const Valley=(()=>{
 'use strict'
-const $=q=>document.querySelector(q)
-const world=$('#world'),camera=$('#camera'),cv=$('#life'),ctx=cv.getContext('2d')
-const places=[
+const $=q=>document.querySelector(q),world=$('#world'),camera=$('#camera')
+const cv=$('#life'),ctx=cv.getContext('2d'),targets=$('#targets'),modal=$('#modal')
+const graphics=!!ctx&&typeof ctx.setTransform==='function'
+const media=matchMedia('(prefers-reduced-motion: reduce)')
+const reduce=()=>!!(state?.reduce||(!state?.animationChoice&&media.matches))
+const narrow=()=>innerWidth/innerHeight<1.15
+const limit=(v,a,b)=>Math.max(a,Math.min(b,v))
+const MW=1585,MH=992
+const pct=(x,d)=>Math.round(100000*x/d)/1000
+const esc=s=>String(s).replace(/[<>&"']/g,k=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[k]))
+const legacy=[
  ['farm','Ферма',30.5,35,29,37,21.8],
  ['factory','Молокозавод',65,37.4,30,27,27.7],
  ['orders','Магазин',88.4,24.5,19,23,16.3],
  ['warehouse','Склад',80.2,65.5,34,24,55.5]
 ]
-let w,h,x=0,y=0,z=1,cx=.5,cy=.5,drag,ignore=false,state,active='farm',raf=0,previous=0,animals=[],motion=null
-const graphics=typeof ctx.setTransform==='function'
-const reduce=()=>state?.reduce||(!state?.animationChoice&&matchMedia('(prefers-reduced-motion: reduce)').matches)
-const narrow=()=>innerWidth/innerHeight<1.15
-const limit=(v,a,b)=>Math.max(a,Math.min(b,v))
+function sites(s){
+ if(!s.buildings||typeof Terrain==='undefined')return legacy
+ const b=s.buildings
+ const stage=id=>Terrain.stage(s,id)
+ function lot(id,name){
+  const u=stage(id),q=s.building
+  const building=q?.id===id
+  const p=building?Terrain.stage({...s,buildings:{...b,[id]:q.to}},id):u
+  const x=p.x,y=p.y-p.h/2,w=p.w,h=p.h
+  const trigger=!building&&!p.key?'build':p.a
+  return [p.a,building?'Стройка':name,pct(x,MW),pct(y,MH),pct(w,MW),pct(h,MH),pct(p.y-h-15,MH),trigger,id,u.level]
+ }
+ const p=[
+  lot('barn','Ферма'),lot('works',b.works?'Молокозавод':'Кооператив'),
+  ['orders','Магазин',88.4,23.1,18,21,12.4],lot('cold',b.cold?'Холодильник':'Склад'),
+  ['mill','Мельница',45.3,10.2,10.3,17.4,18.2,'mill','mill',b.mill],
+  ['field','Поле',61.3,12.2,21.2,10.3,16.8,'field','field',b.field]
+ ]
+ for(const id of ['garage','lab']){
+  const open=s.total?.ship>=(Dairy.buildings?.[id]?.unlock?.[0]??(id==='garage'?3:5))
+  if(b[id]||s.building?.id===id||shownPlot===id||(open&&(id!=='lab'||b.works)))p.push(lot(id,id==='garage'?'Автопарк':'Лаборатория'))
+ }
+ return p
+}
+let w=0,h=0,x=0,y=0,z=1,cx=.5,cy=.5,drag,ignore=false,state,active='farm',raf=0,previous=0
+let animals=[],sitesOnScreen=[],places=legacy,motion=null,markup='',view=null,terrainFrame=0
+let quality=1,slow=0,busy=false,following=null,knownJobs=new Set(),shownPlot=null
+const lookup=id=>places.find(p=>p[0]===id||p[8]===id)
+function siteMarkup([id,name,X,Y,W,H,L,action=id,lot='',level=0]){
+ const muted=id==='mill'||id==='field',empty=action==='build'&&id!=='farm'
+ const on=active===id||!!lot&&active===lot
+ const css=['site',on?'on':'',muted?'rural':'',empty?'vacant':'',lot&&state.building?.id===lot?'building':''].join(' ')
+ const tagY=empty?50:((L-Y)*100/H+50)
+ const title=empty?'Построить · '+name:name
+ const text=empty?'<b>+</b><span>'+name+'</span>':name
+ const rank=level>1&&!empty?'<span aria-hidden="true" class="levels">'+'<b></b>'.repeat(level)+'</span>':''
+ const point=on&&!empty?'<i aria-hidden="true">!</i>':''
+ return '<button aria-label="'+esc(title)+'" data-act="'+action+'" data-landmark="'+id+'" data-building="'+lot+'" class="'+css+'" style="left:'+X+'%;top:'+Y+'%;width:'+W+'%;height:'+H+'%;--tag-y:'+tagY+'%"><span class="tag">'+text+rank+point+'</span></button>'
+}
+function controls(s){
+ const cows=s.cows||Dairy.names.slice(0,Dairy.herd(s)).map((name,id)=>({name,id}))
+ let html=places.map(siteMarkup).join('')+
+  '<button class="pasture" data-act="farm" aria-label="Коровы" style="left:8%;top:54%;width:37%;height:27%"></button>'
+ if(!s.buildings)html+='<button class="pasture" data-act="mill" aria-label="Мельница" style="left:41%;top:1%;width:10%;height:18%"></button>'+
+  '<button class="pasture" data-act="field" aria-label="Пшеничное поле" style="left:51%;top:8%;width:24%;height:10%"></button>'
+ html+=cows.map(({id,name})=>'<button class="animal" aria-label="'+esc(name)+'" data-act="cow:'+id+'"><span>'+esc(name)+'</span></button>').join('')
+ if(markup===html)return
+ markup=html;targets.innerHTML=html
+ animals=document.querySelectorAll('#targets .animal')
+ sitesOnScreen=Array.from(document.querySelectorAll('#targets .site'),el=>({
+  data:lookup(el.dataset.landmark),el,tag:el.querySelector('.tag')
+ }))
+ for(const el of animals)el.classList.toggle('following',el.dataset.act==='cow:'+following)
+}
+function layoutTags(){
+ const safe=limit(innerWidth*.089,98,151)+(innerHeight<600?-20:0)
+ for(const {tag,data} of sitesOnScreen){
+  if(!data||!tag)continue
+  const [id,,X,Y,a,b,L,act]=data
+  // Move the northern labels below the HUD at overview zoom. A finger can
+  // still reach the shop or mill when the window is very wide.
+  const target=L*h/100+y
+  const northern=id==='field'||id==='mill'
+  const dy=z<1.29&&act!=='build'&&target<safe?limit(safe-target,0,Math.max(northern?72:0,b*.88*h/100)):0
+  // A second row leaves room for the field and mill labels and their stars,
+  // even with the level-three laboratory and creamery on a short screen.
+  const tight=w<1270&&z<1.29, lower=tight&&(id==='lab'||id==='factory')&&act!=='build'
+  const gap=Math.max(0,134-.19*w)/2
+  const dx=lower?(id==='lab'?-gap:gap):id==='field'&&!tight?Math.max(-w*.021,Math.min(0,.075*w-125)):0
+  const offset=lower&&target>-20?Math.max(dy,safe+51-target):dy
+  tag.style.marginLeft=Math.round(dx)+'px'
+  tag.style.marginTop=Math.round(offset)+'px'
+ }
+}
 function frame(soft=false){
  const W=innerWidth,H=innerHeight
- const bw=Math.max(W,H*1.585),bh=Math.max(H,Math.min(W/1.598,H*1.105))
+ const bw=Math.max(W,H*MW/MH),bh=bw*MH/MW
  const width=Math.round(bw*z),height=Math.round(bh*z)
  const left=limit(W/2-width*cx,W-width,0),top=limit(H/2-height*cy,H-height,0)
  cx=(W/2-left)/width;cy=(H/2-top)/height
- if(soft&&w&&graphics&&!reduce()){
+ if(soft&&w&&graphics&&!reduce()&&Math.abs(w-width)+Math.abs(h-height)+Math.abs(x-left)+Math.abs(y-top)>.3){
   motion={from:[w,h,x,y],to:[width,height,left,top],start:performance.now()}
   return
  }
@@ -28,40 +107,85 @@ function frame(soft=false){
  if(graphics&&reduce())paint(performance.now())
 }
 function place(width,height,left,top){
- const W=innerWidth
  w=width;h=height;x=left;y=top
  Object.assign(world.style,{width:w+'px',height:h+'px',transform:'translate3d('+x+'px,'+y+'px,0)'})
  cv.style.left=(-x)+'px';cv.style.top=(-y)+'px'
- for(const el of document.querySelectorAll('.site')){
-  let [id,_,X,Y,a,b,L]=places.find(p=>p[0]===el.dataset.act)
-  let offset=0
-  if(id==='orders'&&z===1)offset=Math.min(.247*h,Math.max(L*h/100,Math.min(86,Math.max(58,W*.05))+Math.min(34,Math.max(16,W*.0185))+24-y))-L*h/100
-  el.style.setProperty('--tag-y',((L-Y)/b*100+50)+'%')
-  el.querySelector('.tag').style.marginTop=offset+'px'
- }
+ layoutTags()
+}
+function detach(){
+ Landscape.release()
+ if(following===null)return
+ following=null
+ for(const el of animals)el.classList.remove('following')
 }
 function center(id,force=false){
- Landscape.release()
- const dest=places.find(p=>p[0]===id)
- if(!force&&z===1&&!narrow())return
- cx=dest?dest[2]/100:.45;cy=z>1&&dest?dest[3]/100:.49
- if(id==='farm'&&z>1)cy=.47
+ detach()
+ if(state?.buildings&&force&&['lab','garage'].includes(id)&&!lookup(id)){
+  shownPlot=id;places=sites(state);controls(state)
+ }
+ const dest=lookup(id)
+ if(!force&&z===1&&!narrow()&&h<=innerHeight*1.13)return
+ cx=dest?dest[2]/100:.45
+ cy=z>1||h>innerHeight*1.13?dest?.[3]/100||.49:.49
+ if(id==='farm'){cx=.273;cy=z>1?.55:.5}
+ frame(true)
+}
+function focusCow(id){
+ if(!state?.cows?.some(c=>c.id===id))return
+ detach();following=id;Landscape.watch(id)
+ for(const el of animals)el.classList.toggle('following',el.dataset.act==='cow:'+id)
+ const p=Landscape.animal(id)||{x:395,y:641}
+ cx=p.x/MW;cy=p.y/MH
+ z=Math.max(z,narrow()?1.68:2.08)
+ frame(true)
+}
+function watchJob(id){
+ if(!state)return
+ const at=Dairy.now(state)
+ const activeJobs=state.jobs.filter(j=>j.start<=at&&at<j.end)
+ const requested=activeJobs.find(j=>j.id===id)
+ const job=requested||activeJobs.find(j=>Landscape.routes[j.type])||activeJobs[0]
+ const build=state.building
+ if(build&&(id===build.id||id==null&&(!job||build.end<=job.end))){
+  z=Math.max(z,narrow()?1.23:1.66)
+  center(build.id,true);return
+ }
+ if(!job){reset();return}
+ if(job.type==='make'){
+  z=Math.max(z,narrow()?1.26:1.72)
+  center('factory',true);return
+ }
+ detach()
+ if(!Landscape.track(job,at))return
+ const p=Landscape.focus()
+ if(!p)return
+ cx=p.x/MW;cy=(p.y-31)/MH
+ z=narrow()?1.14:1.25
  frame(true)
 }
 function adjust(factor,atX=innerWidth/2,atY=innerHeight/2,soft=true){
- Landscape.release()
- const zoom=limit(z*factor,1,2.6)
- if(z===zoom)return
+ detach()
+ const zoom=limit(z*factor,1,3.25)
+ if(z===zoom||!w)return
  cx+=(atX-innerWidth/2)*(1-z/zoom)/w
  cy+=(atY-innerHeight/2)*(1-z/zoom)/h
  z=zoom;frame(soft)
 }
-function reset(){Landscape.release();z=1;cx=narrow()?(places.find(p=>p[0]===active)?.[2]||29)/100:.5;cy=.4;frame(true)}
+function reset(){
+ if(shownPlot&&state){shownPlot=null;places=sites(state);controls(state)}
+ detach();z=1;cx=narrow()?(active==='farm'?.268:(lookup(active)?.[2]||27)/100):.5
+ cy=.476;frame(true)
+}
+
 const pointers=new Map()
 let pinch=0
 camera.addEventListener('pointerdown',e=>{
- Landscape.release()
- if(e.button!==0)return
+ detach()
+ if(e.button!==0||!state)return
+ if(motion){
+  motion=null;cx=(innerWidth/2-x)/w;cy=(innerHeight/2-y)/h
+  z=w/Math.max(innerWidth,innerHeight*MW/MH)
+ }
  pointers.set(e.pointerId,[e.clientX,e.clientY])
  if(pointers.size===2){
   const [p,q]=Array.from(pointers.values())
@@ -83,7 +207,7 @@ camera.addEventListener('pointermove',e=>{
  const a=e.clientX-drag.a,b=e.clientY-drag.b
  if(!ignore&&Math.hypot(a,b)<6)return
  camera.classList.add('dragging');ignore=true
- camera.setPointerCapture(e.pointerId)
+ if(!camera.hasPointerCapture?.(e.pointerId))camera.setPointerCapture(e.pointerId)
  cx=drag.cx-a/w;cy=drag.cy-b/h;frame()
 })
 function release(e){
@@ -94,82 +218,118 @@ function release(e){
 window.addEventListener('pointerup',release);window.addEventListener('pointercancel',release)
 camera.addEventListener('click',e=>{if(ignore&&e.detail){e.preventDefault();e.stopPropagation();ignore=false}},true)
 camera.addEventListener('wheel',e=>{
- Landscape.release()
+ detach()
  e.preventDefault()
  if(narrow()&&Math.abs(e.deltaX)>Math.abs(e.deltaY)&&!e.ctrlKey){cx+=e.deltaX/w;frame();return}
  adjust(Math.exp(-limit(e.deltaY,-70,70)*.0028),e.clientX,e.clientY,false)
 },{passive:false})
-window.addEventListener('resize',()=>{frame();if(z===1&&narrow())center(active,true)})
+window.addEventListener('resize',()=>{if(state){quality=1;frame();if(z===1&&narrow())center(active,true)}})
 function burst(id,label,pic){
- const p=places.find(l=>l[0]===id)||places[0]
+ const p=lookup(id)||places[0]
  const el=document.createElement('div');el.className='burst'
  el.style.left=p[2]+'%';el.style.top=(p[3]+12)+'%'
  const img=new Image();img.src=asset(pic)
  el.append(img,document.createTextNode(label));$('#freight').append(el)
  setTimeout(()=>el.remove(),1850)
 }
+
 function drive(type,label){
+ detach()
  if(!reduce()){motion=null;Landscape.dispatch(type,label)}
+ else paint(performance.now())
 }
-function paint(ms){
+function refreshTerrain(){
+ if(terrainFrame||!state||!view)return
+ terrainFrame=requestAnimationFrame(()=>{
+  terrainFrame=0
+  if(!state||!view||document.hidden)return
+  Terrain.paint(state,view)
+ })
+}
+function paint(ms=performance.now()){
  if(!state||!graphics)return
  const W=innerWidth,H=innerHeight
- const ratio=Math.min(window.devicePixelRatio||1,2.5,Math.sqrt(6200000/W/H))
+ if(!W||!H)return
+ const ratio=Math.min(Math.max(1,quality*(window.devicePixelRatio||1)),2.75,Math.sqrt(5500000/W/H))
  const pw=Math.round(W*ratio),ph=Math.round(H*ratio)
- if(cv.width!==pw||cv.height!==ph){
-  cv.width=pw;cv.height=ph;cv.style.width=W+'px';cv.style.height=H+'px'
- }
+ if(cv.width!==pw||cv.height!==ph){cv.width=pw;cv.height=ph}
+ cv.style.width=W+'px';cv.style.height=H+'px'
  if(motion){
-  const k=1-(1-limit((ms-motion.start)/360,0,1))**3
+  const f=limit((ms-motion.start)/430,0,1)
+  const k=f*f*(3-2*f)
   place(...motion.from.map((v,i)=>v+k*(motion.to[i]-v)))
   if(k===1)motion=null
  }else{
   const point=Landscape.focus()
-  if(point&&!drag&&!reduce()&&(w>W*1.05||h>H*1.15)){
-   const dx=limit(W*.5-w*point.x/1585,W-w,0)
-   const dy=limit(H*.55-h*point.y/992,H-h,0)
-   const u=x+(dx-x)*.13,v=y+(dy-y)*.13
-   cx=(W/2-u)/w;cy=(H/2-v)/h;place(w,h,u,v)
+  if(point&&!drag&&!reduce()&&(w>W*1.05||h>H*1.12)){
+   const dx=limit(W*.5-w*point.x/MW,W-w,0),dy=limit(H*.55-h*point.y/MH,H-h,0)
+   const u=x+(dx-x)*.16,v=y+(dy-y)*.16
+   if(Math.abs(u-x)+Math.abs(v-y)>.15){
+    cx=(W/2-u)/w;cy=(H/2-v)/h;place(w,h,u,v)
+   }
   }
  }
+ view={x,y,zoom:z,moving:!reduce()&&(!!drag||!!motion||pointers.size>=2),w:W,h:H,pw,ph,pixelWidth:w*pw/W,pixelHeight:h*ph/H,offsetX:x*pw/W,offsetY:y*ph/H,
+  left:-x/w*MW,right:(W-x)/w*MW,top:-y/h*MH,bottom:(H-y)/h*MH}
+ if(state.buildings&&typeof Terrain!=='undefined')Terrain.paint(state,view)
  ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,pw,ph)
- ctx.setTransform(pw/W*w/1585,0,0,ph/H*h/992,pw/W*x,ph/H*y)
- Landscape.draw(ctx,state,animals,ms,reduce())
+ ctx.setTransform(view.pixelWidth/MW,0,0,view.pixelHeight/MH,view.offsetX,view.offsetY)
+ Landscape.draw(ctx,state,animals,ms,reduce(),view)
 }
 function draw(ms){
  raf=0
- if(document.hidden||reduce())return
+ if(!state||document.hidden||reduce())return
  raf=requestAnimationFrame(draw)
- if(ms-previous<(document.querySelector('#modal').open?85:21))return
- previous=ms;paint(ms)
+ const spare=modal?.open&&!motion
+ if(ms-previous<(spare?65:busy?31:15))return
+ previous=ms
+ const start=performance.now();paint(ms)
+ if(spare||motion||drag)return
+ // Adapt after sustained expensive frames, never on the first image decode.
+ // The world and hit testing stay in logical coordinates at any resolution.
+ const elapsed=performance.now()-start
+ slow=limit(slow+(elapsed>22?2:-1),0,45)
+ if(slow>38){
+  if(quality*(window.devicePixelRatio||1)>1.12)quality=Math.max(.45,quality*.82)
+  busy=true;slow=8
+ }
+ if(!slow&&elapsed<11)busy=false
 }
-function installTextures(){
- const host=$('#additions')
- if(host.childElementCount||!graphics)return
- const layers=Array.from({length:6},(_,i)=>{
-  const node=new Image()
-  node.alt='';node.draggable=false;node.decoding='async';node.src=asset('hd'+i)
-  return node
- })
- Promise.all(layers.map(img=>img.decode())).then(()=>{
-  host.replaceChildren(...layers)
-  host.classList.add('ready')
- }).catch(()=>host.classList.remove('ready'))
+function animate(){
+ if(!graphics||!state||document.hidden)return
+ if(reduce())paint(performance.now())
+ else if(!raf)raf=requestAnimationFrame(draw)
 }
 function render(s,next){
- if(state!==s||s.day!==shownDay||s.reduce)Landscape.reset()
- state=s;active=next;shownDay=s.day
- installTextures()
- $('#targets').innerHTML=places.map(([id,name,X,Y,W,H])=>'<button aria-label="'+name+'" data-act="'+id+'" class="site '+(active===id?'on':'')+'" style="left:'+X+'%;top:'+Y+'%;width:'+W+'%;height:'+H+'%"><span class="tag">'+name+(active===id?'<i>!</i>':'')+'</span></button>').join('')+
- '<button class="pasture" data-act="farm" aria-label="Коровы" style="left:8%;top:54%;width:37%;height:27%"></button>'+
- '<button class="pasture" data-act="mill" aria-label="Мельница" style="left:41%;top:1%;width:10%;height:18%"></button>'+
- '<button class="pasture" data-act="field" aria-label="Пшеничное поле" style="left:51%;top:8%;width:24%;height:10%"></button>'+
- Dairy.names.slice(0,Dairy.herd(s)).map((name,i)=>'<button class="animal" aria-label="'+name+'" data-act="cow:'+i+'"><span>'+name+'</span></button>').join('')
- animals=document.querySelectorAll('#targets .animal')
- frame()
- if(graphics&&!raf&&!reduce())raf=requestAnimationFrame(draw)
+ const changed=state!==s
+ if(changed){
+  Landscape.reset();shownPlot=null;quality=1;busy=false;slow=previous=0;following=null
+  motion=null;z=1;cx=narrow()?.268:.5;cy=.476
+ }
+ state=s;active=next??'farm';places=sites(s)
+ if(graphics&&s.buildings&&typeof Terrain!=='undefined')Terrain.attach($('#additions'),refreshTerrain)
+ controls(s)
+ if(!motion||reduce())frame()
+ else layoutTags()
+ const fresh=s.jobs?.find(j=>!knownJobs.has(j.id)&&Landscape.routes[j.type]&&j.start<=Dairy.now(s))
+ knownJobs=new Set(s.jobs?.map(j=>j.id))
+ if(!reduce()){
+  if(!changed&&fresh&&!drag&&narrow())watchJob(fresh.id)
+  if(changed)paint(performance.now())
+  animate()
+ }
 }
-let shownDay=0
-document.addEventListener('visibilitychange',()=>{if(graphics&&!raf&&state&&!document.hidden&&!reduce())raf=requestAnimationFrame(draw)})
-return {render,center,reset,adjust,burst,drive,reduce,paint}
+function suspend(){
+ state=null;view=null;motion=null
+ if(graphics)cv.height=cv.width=0
+ if(raf)cancelAnimationFrame(raf)
+ if(terrainFrame)cancelAnimationFrame(terrainFrame)
+ raf=terrainFrame=0
+ pointers.clear();drag=null;knownJobs.clear()
+ detach();Landscape.reset()
+ if(typeof Terrain!=='undefined')Terrain.suspend?.()
+}
+document.addEventListener('visibilitychange',animate)
+media.addEventListener?.('change',()=>{if(state&&reduce())frame();else animate()})
+return {render,center,reset,adjust,burst,drive,reduce,paint,focusCow,watchJob,suspend}
 })()
