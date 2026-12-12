@@ -8,38 +8,38 @@
 <title>Молочная долина · Логика молока</title>
 <link rel="icon" href="assets/cow.webp">
 <link rel="preload" href="assets/nunito-cyr.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css?v=3.0.1">
-<link rel="stylesheet" href="valley.css?v=3.0.1">
-<link rel="stylesheet" href="fresh.css?v=3.0.1">
-<link rel="stylesheet" href="routes.css?v=3.0.1">
-<link rel="stylesheet" href="minis.css?v=3.0.1">
-<link rel="stylesheet" href="landscape.css?v=3.0.1">
-<script defer src="content.js?v=3.0.1"></script>
-<script defer src="calendar.js?v=3.0.1"></script>
-<script defer src="herd.js?v=3.0.1"></script>
-<script defer src="works.js?v=3.0.1"></script>
-<script defer src="market.js?v=3.0.1"></script>
-<script defer src="dispatch.js?v=3.0.1"></script>
-<script defer src="village.js?v=3.0.1"></script>
-<script defer src="awards.js?v=3.0.1"></script>
-<script defer src="sim.js?v=3.0.1"></script>
-<script defer src="routes.js?v=3.0.1"></script>
-<script defer src="saves.js?v=3.0.1"></script>
-<script defer src="storage.js?v=3.0.1"></script>
-<script defer src="sprites.js?v=3.0.1"></script>
-<script defer src="terrain.js?v=3.0.1"></script>
-<script defer src="scene.js?v=3.0.1"></script>
-<script defer src="map.js?v=3.0.1"></script>
-<script defer src="minis.js?v=3.0.1"></script>
-<script defer src="sound.js?v=3.0.1"></script>
-<script defer src="ui.js?v=3.0.1"></script>
-<script defer src="river.js?v=3.0.1"></script>
-<script defer src="home.js?v=3.0.1"></script>
-<script defer src="views.js?v=3.0.1"></script>
-<script defer src="commerce.js?v=3.0.1"></script>
-<script defer src="journal.js?v=3.0.1"></script>
-<script defer src="activities.js?v=3.0.1"></script>
-<script defer src="game.js?v=3.0.1"></script>
+<link rel="stylesheet" href="style.css?v=3.0.2">
+<link rel="stylesheet" href="valley.css?v=3.0.2">
+<link rel="stylesheet" href="fresh.css?v=3.0.2">
+<link rel="stylesheet" href="routes.css?v=3.0.2">
+<link rel="stylesheet" href="minis.css?v=3.0.2">
+<link rel="stylesheet" href="landscape.css?v=3.0.2">
+<script defer src="content.js?v=3.0.2"></script>
+<script defer src="calendar.js?v=3.0.2"></script>
+<script defer src="herd.js?v=3.0.2"></script>
+<script defer src="works.js?v=3.0.2"></script>
+<script defer src="market.js?v=3.0.2"></script>
+<script defer src="dispatch.js?v=3.0.2"></script>
+<script defer src="village.js?v=3.0.2"></script>
+<script defer src="awards.js?v=3.0.2"></script>
+<script defer src="sim.js?v=3.0.2"></script>
+<script defer src="routes.js?v=3.0.2"></script>
+<script defer src="saves.js?v=3.0.2"></script>
+<script defer src="storage.js?v=3.0.2"></script>
+<script defer src="sprites.js?v=3.0.2"></script>
+<script defer src="terrain.js?v=3.0.2"></script>
+<script defer src="scene.js?v=3.0.2"></script>
+<script defer src="map.js?v=3.0.2"></script>
+<script defer src="minis.js?v=3.0.2"></script>
+<script defer src="sound.js?v=3.0.2"></script>
+<script defer src="ui.js?v=3.0.2"></script>
+<script defer src="river.js?v=3.0.2"></script>
+<script defer src="home.js?v=3.0.2"></script>
+<script defer src="views.js?v=3.0.2"></script>
+<script defer src="commerce.js?v=3.0.2"></script>
+<script defer src="journal.js?v=3.0.2"></script>
+<script defer src="activities.js?v=3.0.2"></script>
+<script defer src="game.js?v=3.0.2"></script>
 </head>
 <body>
 <section id="welcome" aria-label="Главное меню">
@@ -55,11 +55,24 @@
 <main id="screen" hidden aria-label="Молочная долина">
  <div id="camera">
   <div id="world">
-   <img id="valley" loading="lazy" src="assets/land-meadow.webp" alt="Долина с рекой, пастбищем, полями и деревенским магазином" draggable="false" >
+   <img id="valley" src="assets/valley-preview.webp" alt="Долина с рекой, пастбищем, полями и деревенским магазином" draggable="false" >
    <div id="additions"></div>
    <canvas id="life" aria-hidden="true"></canvas>
    <div id="targets"></div>
    <div id="freight"></div>
+  </div>
+  <div id="journey" role="status">
+    <img id="journeyArt" alt="">
+    <div class="road-card">
+     <svg aria-hidden="true" viewBox="0 0 92 52"><g class="little-van">
+      <rect x="6" y="4" width="49" height="32" rx="8" fill="#fff9df" stroke="#21593a" stroke-width="3"/>
+      <path d="M30 10Q12 29 30 30Q47 29 30 10" fill="#319765"/>
+      <path d="M57 14H69L80 26V38H57Z" fill="#f9b942" stroke="#21593a" stroke-width="3" stroke-linejoin="round"/>
+      <path d="M60 17H67L74 25H60Z" fill="#e6f7f2"/>
+      <path d="M6 38H82" fill="none" stroke="#21593a" stroke-width="4" stroke-linecap="round"/>
+     </g><g fill="#fbf3d7" stroke="#21593a" stroke-width="5"><circle cx="20" cy="40" r="7"/><circle cx="67" cy="40" r="7"/></g></svg>
+     <div>Едем на ферму…<div class="journey-line"><i id="journeyBar"></i></div></div>
+    </div>
   </div>
  </div>
  <div id="sunset"></div>

@@ -5,7 +5,7 @@ const Terrain=(()=>{
 const W=1585,H=992,TAU=Math.PI*2
 const {min,max,round,sin,cos,floor,ceil,abs}=Math
 const seasons=['land-spring','land-meadow','land-autumn','land-winter']
-const tiles=new Map(), images=new Map()
+const tiles=new Map(), images=new Map(), downloads=new Map()
 let canvas,context,refresh,revision=0,last='',waiting=false,needed=[],tileLimit=32,visible
 const art={
  // frame coordinates in the original atlases. Hitting a transparent margin in
@@ -49,19 +49,52 @@ function attach(element,onChange) {
  element.classList.add('landscape')
  refresh=onChange
 }
-function getImage(id){
+function getImage(id,priority='auto'){
  if(images.has(id))return images.get(id)
  const img=new Image()
- images.set(id,null)
- img.alt='';img.draggable=false;img.decoding='async'
- img.onload=()=>{
-  if(images.get(id)!==null)return
-  images.set(id,img)
+ images.set(id,null);downloads.set(id,img)
+ img.alt='';img.draggable=false;img.decoding='async';img.fetchPriority=priority
+ const done=value=>{
+  if(downloads.get(id)!==img)return
+  downloads.delete(id)
+  if(!images.has(id))return
+  images.set(id,value)
   revision++
   refresh?.()
  }
+ img.onload=()=>done(img)
+ img.onerror=()=>done(false)
  img.src=asset(id)
  return images.get(id)
+}
+// A failed illustration counts as settled. Reconnect or reopening a farm
+// starts a fresh attempt. HD tiles never keep the player waiting.
+function warm(s,full=false){
+ const season=seasons[s?Dairy.climate(s).season:0]
+ const next=new Set([season])
+ if(full){
+  if(!s){next.add('land-starter');next.add('land-shelter')}
+  else{
+   for(const id of ['barn','works','cold','lab','garage']){
+    const sheet=art[stage(s,id).key]?.[0]
+    if(sheet)next.add(sheet)
+   }
+   if(s.building){
+    const {id,to}=s.building
+    const work=art[stage({...s,buildings:{...s.buildings,[id]:to}},id).key]?.[0]
+    if(work)next.add(work)
+   }
+   if(!s.buildings.barn||s.buildings.mill||s.buildings.field)next.add('land-starter')
+  }
+ }
+ for(const id of next)getImage(id,full?'high':'low')
+ return [...next]
+}
+function progress(ids){
+ return ids.filter(id=>images.get(id)!==null).length/ids.length
+}
+function reconnect(){
+ for(const [id,img] of images)if(img===false){images.delete(id);getImage(id)}
 }
 function intersects(v,x,y,w,h){
  return v.left<x+w&&v.top<y+h&&v.right>x&&v.bottom>y
@@ -765,7 +798,7 @@ function ambient(g,s,t,now,c){
 function suspend(){
  needed=[];last='';visible=null
  for(const tile of tiles.values())tile.width=tile.height=0
- tiles.clear();images.clear()
+ tiles.clear();images.clear();downloads.clear()
  if(canvas)canvas.width=canvas.height=0
 }
 // HD paintings have their own proportions. Keep the light mask on the same
@@ -775,5 +808,5 @@ function lightKey(key){
  if(sheet==='land-dairy'&&images.get('land-'+key))return key+'HD'
  return images.get(sheet)?key:null
 }
-return {paint,attach,ambient,plots,stage,grid,sprite,suspend,lightKey}
+return {paint,attach,ambient,plots,stage,grid,sprite,suspend,lightKey,warm,progress,reconnect}
 })()

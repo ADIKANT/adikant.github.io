@@ -43,3 +43,18 @@
 @media (hover:none){
  #targets .animal:not(.following):not(:focus-visible) span{opacity:0}
 }
+
+/* The cover stays in view while the first landscape layers are in transit. */
+#journey{position:absolute;inset:0;display:grid;place-items:center;background:linear-gradient(#9fdbfb,#f6efd4 54%,#79aa4f);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .36s ease-out,visibility 0s .36s}
+#journeyArt{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:62% 49%;filter:saturate(.9) brightness(.83)}
+#camera.arriving #journey{opacity:1;visibility:visible;transition:none}
+#camera.arriving #world{visibility:hidden}
+#camera.arriving{cursor:progress}
+.road-card{position:relative;display:flex;align-items:center;gap:11px;padding:14px 24px 14px 16px;border:2px solid #fff;background:#fffeee;color:#21593a;box-shadow:var(--shade);border-radius:26px;line-height:1.2;font-weight:900;font-size:1.05rem}
+.road-card svg{width:68px;height:42px}
+.journey-line{width:100%;height:7px;overflow:hidden;margin:8px 0 0;border-radius:8px;background:#d7e6cc}
+.journey-line i{display:block;height:100%;background:linear-gradient(90deg,#87ca54,#1d9856);border-radius:inherit;transition:width .3s}
+@media(prefers-reduced-motion:no-preference){
+ #screen:not(.reduce) .arriving .little-van{animation:bumpy .65s ease-in-out infinite}
+}
+@keyframes bumpy{0%,100%{transform:translateY(0)}45%{transform:translateY(-2px)}70%{transform:translateY(1px)}}

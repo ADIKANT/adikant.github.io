@@ -4,6 +4,7 @@ let audioOn=true,ambienceOn=true,coverOverride=null
 const newest=()=>vault.records.map((v,i)=>[i,v?.at||0]).filter(([i])=>vault.records[i]?.state).sort((a,b)=>b[1]-a[1])[0]?.[0]??-1
 function cover(){
  const last=newest(),farm=vault.records[last]?.state
+ if(!s&&!window.navigator?.connection?.saveData)Terrain.warm(farm)
  $('#coverTools').innerHTML=btn('audio',icon(audioOn?'sound':'muted'),'glass',false,audioOn?'Выключить звук':'Включить звук')+btn('about',icon('info'),'glass',false,'Об игре')
  $('#startButtons').innerHTML=(farm?btn('enter:'+last,icon('play')+'<span>Продолжить'+small(safe(farm.name)+' · День '+farm.day)+'</span>','sun-btn'):'')+
  btn('newgame',icon(farm?'plus':'play')+'Новая ферма',farm?'cream-btn':'sun-btn')+
@@ -54,7 +55,7 @@ function about(){
  return sheet('Молочная долина','cow',
   strip('pasture')+'<h2>От первой коровы до своего завода</h2><p>Ухаживайте за стадом, создавайте новые вкусы и везите свежие продукты в магазины. У каждого покупателя свои привычки, а у каждой коровы свой характер.</p>'+
   tip('Я Аня, ваша соседка. Помогу обустроить ферму и выполнить первый заказ.')+
-  small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.0.1.'),
+  small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.0.2.'),
   btn('river','Испытание «Ливень»')+mainBtn('close','Понятно'))
 }
 function slots({replaceMode}){
@@ -82,6 +83,7 @@ function restore({slot}){
  btn('back','Отмена')+mainBtn('apply:'+slot,'Восстановить'))
 }
 function setup(){
+ if(!s)Terrain.warm(null,true)
  return sheet('Ваш участок','shed',strip('pasture','<div class="plot-preview">'+img('land-shelter','')+'</div>')+
  fieldInput('farmname','Как назовём ферму?',draft.name)+tip('Добро пожаловать! Я привезла доски и корм. Давайте поставим коровник на два места и выберем первую бурёнку.')+
  metrics(['На старте','2 400 ₽'],['Сено','80 кг'],['Стройка','В подарок']),mainBtn('firstBarn','Поставить коровник'),'Новая ферма · 1 из 2')
@@ -114,7 +116,9 @@ $('#importFarm').addEventListener('change',async e=>{
 function enterFarm(i,initial=null,replace=false){
  const v=initial||vault.records[i]?.state
  if(!v)return
- closePanel();Valley.suspend?.();mapScreen.classList.remove('scenic');currentSlot=i;s=JSON.parse(JSON.stringify(v));draft=pendingFarm=null
+ closePanel()
+ if(s)Valley.suspend?.()
+ mapScreen.classList.remove('scenic');currentSlot=i;s=JSON.parse(JSON.stringify(v));draft=pendingFarm=null
  home.hidden=true;mapScreen.hidden=false;cancelAnimationFrame(breeze)
  if(coverOverride!==null){s.sound=coverOverride;s.ambient=coverOverride;coverOverride=null}
  else if(initial?.day===1&&!s.total.ship&&!s.migrated){s.sound=audioOn;s.ambient=ambienceOn}

@@ -45,6 +45,33 @@ function sites(s){
 let w=0,h=0,x=0,y=0,z=1,cx=.5,cy=.5,drag,ignore=false,state,active='farm',raf=0,previous=0
 let animals=[],sitesOnScreen=[],places=legacy,motion=null,markup='',view=null,terrainFrame=0
 let quality=1,slow=0,busy=false,following=null,knownJobs=new Set(),shownPlot=null
+let arrival=null,deadline=null
+function reveal(){
+ if(!arrival)return
+ arrival=null
+ if(deadline!==null){clearTimeout(deadline);deadline=null}
+ camera.classList.remove('arriving')
+}
+function progress(){
+ if(!arrival)return
+ const fraction=Terrain.progress(arrival)
+ if(fraction===1)reveal()
+ else $('#journeyBar').style.width=Math.round(fraction*100)+'%'
+}
+function approach(s){
+ reveal()
+ const first=Terrain.warm(s,true)
+ if(Terrain.progress(first)===1)return
+ const cover=$('#welcome .vista img'),scene=$('#journeyArt')
+ if(cover?.currentSrc&&scene.src!==cover.currentSrc)scene.src=cover.currentSrc
+ arrival=first
+ camera.classList.add('arriving')
+ progress()
+ // A stalled remote image cannot freeze a farm. The fallback meadow and
+ // every menu remain available while missing layers continue downloading.
+ deadline=setTimeout(reveal,4500)
+}
+window.addEventListener('online',()=>{if(state&&graphics&&typeof Terrain!=='undefined')Terrain.reconnect()})
 const lookup=id=>places.find(p=>p[0]===id||p[8]===id)
 function siteMarkup([id,name,X,Y,W,H,L,action=id,lot='',level=0]){
  const muted=id==='mill'||id==='field',empty=action==='build'&&id!=='farm'
@@ -243,7 +270,8 @@ function refreshTerrain(){
  terrainFrame=requestAnimationFrame(()=>{
   terrainFrame=0
   if(!state||!view||document.hidden)return
-  Terrain.paint(state,view)
+  if(reduce()||arrival)paint(performance.now())
+  else Terrain.paint(state,view)
  })
 }
 function paint(ms=performance.now()){
@@ -275,6 +303,7 @@ function paint(ms=performance.now()){
  ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,pw,ph)
  ctx.setTransform(view.pixelWidth/MW,0,0,view.pixelHeight/MH,view.offsetX,view.offsetY)
  Landscape.draw(ctx,state,animals,ms,reduce(),view)
+ progress()
 }
 function draw(ms){
  raf=0
@@ -307,7 +336,10 @@ function render(s,next){
   motion=null;z=1;cx=narrow()?.268:.5;cy=.476
  }
  state=s;active=next??'farm';places=sites(s)
- if(graphics&&s.buildings&&typeof Terrain!=='undefined')Terrain.attach($('#additions'),refreshTerrain)
+ if(graphics&&s.buildings&&typeof Terrain!=='undefined'){
+  Terrain.attach($('#additions'),refreshTerrain)
+  if(changed)approach(s)
+ }
  controls(s)
  if(!motion||reduce())frame()
  else layoutTags()
@@ -320,6 +352,7 @@ function render(s,next){
  }
 }
 function suspend(){
+ reveal()
  state=null;view=null;motion=null
  if(graphics)cv.height=cv.width=0
  if(raf)cancelAnimationFrame(raf)
@@ -331,5 +364,5 @@ function suspend(){
 }
 document.addEventListener('visibilitychange',animate)
 media.addEventListener?.('change',()=>{if(state&&reduce())frame();else animate()})
-return {render,center,reset,adjust,burst,drive,reduce,paint,focusCow,watchJob,suspend}
+return {render,center,reset,adjust,burst,drive,reduce,paint,focusCow,watchJob,suspend,arriving:()=>!!arrival}
 })()

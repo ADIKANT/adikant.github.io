@@ -76,7 +76,7 @@ function advanceNext(){
  followTime(Math.max(1,next-D.now(s)),true)
 }
 function tick(){
- if(!s||root.open||document.hidden||!s.speed||s.today.minutes>=839)return
+ if(!s||root.open||document.hidden||!s.speed||s.today.minutes>=839||Valley.arriving())return
  if(s.day===1&&!s.jobs.length&&!s.building)return
  followTime(s.speed)
 }
