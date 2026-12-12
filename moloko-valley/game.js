@@ -1,6 +1,8 @@
 'use strict'
 const D=Dairy,$=q=>document.querySelector(q),root=$('#modal'),panel=$('#panel')
-const key='valley.mobile.3'
+const demo=window.location?.search==='?demo=1'
+const key=demo?'valley.demo.1':'valley.mobile.3'
+function storage(){return demo?window.sessionStorage:localStorage}
 const num=n=>new Intl.NumberFormat('ru-RU').format(n).replace(/\s/g,'\u00a0').replace(/^(\d)(\d{3})(?!\d)/,'$1\u00a0$2')
 const rub=n=>num(n)+' ₽'
 const signed=n=>(n>0?'+':'')+rub(n)
@@ -39,10 +41,10 @@ function line(pic,name,other,action='',right='',extra=''){
 function tabs(options,selected){return '<div class="tabs">'+options.map(([a,l])=>btn(a,l,'tab '+(a===selected?'selected':''))).join('')+'</div>'}
 const priceText=n=>'<b class="'+(n<0?'neg':'pos')+'">'+signed(n)+'</b>'
 let s,screen='',submenu='',historyStack=[],amount=1,product=0,material='feed',vendor=0,orderId=0,hired=false,margin=0,farmTab='today',locked=false,storing=true,ctxAudio,toastTimer,focusReturn
-try{s=JSON.parse(localStorage.getItem(key));if(s?.v!==1||!s.today||!s.lots||!s.orders)s=null}catch{storing=false}
+try{s=JSON.parse(storage().getItem(key));if(s?.v!==1||!s.today||!s.lots||!s.orders)s=null}catch{storing=false}
 if(!s)s=D.create()
 function persist(){
- try{localStorage.setItem(key,JSON.stringify(s));storing=true}catch{storing=false}
+ try{storage().setItem(key,JSON.stringify(s));storing=true}catch{storing=false}
 }
 function sound(name='tick'){
  if(!s.sound||!(window.AudioContext||window.webkitAudioContext))return
@@ -70,7 +72,7 @@ function levelInfo(){
 }
 function guide(){
  const steps=[
- ['Подоите коров','farm','Подоите стадо. Молоко попадет в охлаждаемый танк. Чтобы повысить качество, перед дойкой погладьте коров.'],
+ ['Подоите коров','farm','Соберите угощения для большего удоя. Погладьте коров, чтобы повысить качество. Оба шага можно пропустить.'],
  ['Выпустите молоко','factory','Для двух первых заказов выпустите 6 ящиков молока «Простоквашино».'],
  ['Доставьте заказ','orders','Выберите магазин, сравните расходы на рейс и отправьте машину.'],
  ['Пополните корм','market','Сравните сроки и цены поставщиков. Купите корм или заготовьте его на поле.'],
@@ -107,17 +109,21 @@ const missions=[
  ['Надежный партнер',s=>Math.max(s.streak,s.bestStreak||0),5,'Пять дней подряд отгружайте заказы без штрафов.'],
  ['Все бренды',s=>s.total.brands.length,6,'Продайте хотя бы один ящик каждого бренда.'],
  ['Сеть поставок',s=>s.total.qty,180,'Доставьте 180 ящиков магазинам или оптовикам.'],
+ ['Сладкоежки',s=>Math.max(s.bestTreats||0,D.feedHits(s)),5,'Угадайте пять наборов угощений за день.'],
+ ['Мастер помола',s=>Math.max(s.bestGrind||0,(D.grain(s)-100)/10),3,'Попадите в зеленую зону трижды за день.'],
+ ['Фермерская лавка',s=>s.fairDays||0,5,'Поторгуйте на ярмарке пять дней.'],
+ ['Постоянный поставщик',s=>s.seriesSent||0,3,'Выполните три поставки по длительным договорам.'],
  ['Успешный сезон',s=>s.total.profit,100000,'Заработайте 100 000 ₽ прибыли по итогам закрытых дней.']
 ]
 const awards=()=>missions.filter(([,fn,target])=>fn(s)>=target).length
 function hud(){
  $('#screen').classList.toggle('reduce',s.reduce)
  document.body?.classList.toggle('reduce',s.reduce)
- const {l,val}=levelInfo(),t=s.today,m=Math.min(21*60+59,480+t.minutes)
+ const {l,val}=levelInfo()
  const stat=(a,pic,label,title)=>btn(a,img(pic,'')+'<span>'+label+'</span>','stat',false,title)
  $('#stats').innerHTML=stat('finance','coin',rub(s.cash),'Финансы, '+rub(s.cash))+stat('warehouse','milk',num(D.raw(s))+' л','Запас молока, '+D.raw(s)+' л')+stat('market','hay',num(s.feed)+' кг','Корм, '+s.feed+' кг')+stat('profile','star','<span class="level" data-num="'+l+'">Уровень '+l+track(val)+'</span>','Уровень '+l+' и достижения')
- $('#clock').innerHTML=(D.event(s).rain?icon('rain'):img('sun',''))+'<span><b>День '+s.day+'</b><small>'+String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')+'</small></span>'
- $('#dock').innerHTML=[['map','map','Карта'],['warehouse','case','Склад'],['orders','truck','Заказы'],['market','market','Рынок'],['upgrade','tools','Улучшения']].map(([a,pic,label])=>btn(a,img(pic,'')+label+(a==='orders'&&s.orders.length?'<i class="badge">'+s.orders.length+'</i>':''),'dock-btn '+(a==='map'?'active':''))).join('')
+ updateClock()
+ $('#dock').innerHTML=[['map','map','Карта'],['farm','cow','Ферма'],['warehouse','case','Склад'],['orders','truck','Заказы'],['market','market','Рынок'],['upgrade','tools','Улучшения']].map(([a,pic,label])=>btn(a,img(pic,'')+label+(a==='orders'&&s.orders.length?'<i class="badge">'+s.orders.length+'</i>':''),'dock-btn '+(a==='map'?'active':''))).join('')
  const g=guide()
  $('#task').innerHTML='<span class="portrait">'+img('guide','')+'</span><span class="mission"><small>'+(g.training?'Обучение · '+(g.index+1)+' из 5':'Задание дня')+'</small><strong>'+g.title+'</strong>'+(g.training?'<span class="steps">'+g.steps.map((_,i)=>'<i class="'+(i<g.index?'done':i===g.index?'current':'')+'"></i>').join('')+'</span>':'')+'</span>'
  $('#task').setAttribute('aria-label',g.title+'. '+g.hint)
@@ -129,7 +135,7 @@ function panelHTML(title,pic,body,caption='',action=''){
 let beforeAction=null
 function show(id,replace=false){
  if(!root.open){historyStack=[];focusReturn=document.activeElement}
- else if(id!==screen&&!replace)historyStack.push(beforeAction?.screen===screen ? beforeAction : {screen,product,material,amount,vendor,orderId,hired,margin,submenu,farmTab})
+ else if(id!==screen&&!replace)historyStack.push(beforeAction?.screen===screen ? beforeAction : {screen,product,material,amount,vendor,orderId,hired,margin,submenu,farmTab,selectedGrade,marketMode,fairCount})
  screen=id
  render()
  if(!root.open){$('#notice').replaceChildren();root.showModal()}
@@ -139,18 +145,21 @@ function show(id,replace=false){
 function back(){
  const prev=historyStack.pop()
  if(!prev)return closeModal()
- ;({screen,product,material,amount,vendor,orderId,hired,margin,submenu,farmTab}=prev)
+ ;({screen,product,material,amount,vendor,orderId,hired,margin,submenu,farmTab,selectedGrade,marketMode,fairCount}=prev)
  render()
 }
 function closeModal(){
  if(locked)return
  if(root.open)root.close()
+ if(activityFrame&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(activityFrame)
+ activityFrame=0
  screen='';historyStack=[];focusReturn?.focus?.({preventScroll:true})
 }
 function render(keep=false){
  const el=panel.querySelector('.content'),y=keep&&el?el.scrollTop:0
  panel.innerHTML=pages[screen]()
  panel.querySelector('.content').scrollTop=y
+ startActivity()
 }
 function success(fn,msg,pic,where,fx='success',floating=''){
  const prev=D.level(s),finished=awards()
@@ -161,7 +170,7 @@ function success(fn,msg,pic,where,fx='success',floating=''){
  toast(msg+(extra?'<br>'+extra:''),pic)
  if(where)Valley.burst(where,floating||'+',pic)
  const g=guide()
- if(g.training&&!['market','end'].includes(g.action)&&where!==g.action)setTimeout(()=>{if(!root.open&&guide().action===g.action)Valley.center(g.action)},where==='orders'?2900:950)
+ if(g.training&&where==='warehouse'&&g.action==='farm')setTimeout(()=>{if(!root.open&&guide().action==='farm')Valley.center('farm')},950)
  return true
 }
 function picker(max,unit='ящ.',min=1){
@@ -191,29 +200,39 @@ function farm(){
  const a=D.milkInfo(s)
  const info=metrics(['Коровы',D.herd(s)],['Корм',num(s.feed)+' кг'],['Удой',a.qty+' л'])
  let body='<div class="hero barnhero">'+img('cow1','showcase')+'<div><small>'+safe(s.name)+'</small><h2>'+(s.today.milked?'Коровы отдыхают':a.why?'Подготовка к дойке':'Стадо готово к дойке')+'</h2><span>'+(s.today.milked?'Следующая дойка завтра.':'На дойку уходит 20 кг корма на корову.')+'</span></div></div>'+info
+ if(!s.today.milked){
+  const fed=s.today.snacks?.length||0
+  body+='<div class="chores">'+btn('feedGame',img('hay')+'<div><b>Кормление</b>'+small(fed+' из '+D.herd(s)+' · +'+D.extraYield(s)+' л')+'</div>','chore')+
+   btn('cow:0',img('cow')+'<div><b>Уход</b>'+small('Качество '+D.farmQuality(s))+'</div>','chore')+'</div>'
+ }
  body+=tutorial('farm')
  if(!s.today.milked){
   body+='<div class="card">'+count('Корм на дойку',a.feed+' кг')+count('Стоимость корма',s.feed<a.feed?'Не хватает':rub(a.cost))+count('После дойки в танке',D.raw(s)+a.qty+' / '+D.tank(s)+' л')+'<div id="milkbar">'+track(0)+'</div></div>'
  }else body+=note('Сегодня надоили '+s.today.litres+' л. На заводе можно сразу выбрать продукт и размер партии.')
- body+='<div class="row wrap">'+link('cow:0','Мое стадо')+link('field','Заготовить корм')+link('upgrade','Расширить стадо')+'</div>'
+ body+='<div class="row wrap">'+link('cow:0','Мое стадо')+link('field','Поле')+link('mill','Мельница')+link('upgrade','Улучшения')+'</div>'
  let action=!a.why?mainBtn('milk','Подоить коров · '+a.qty+' л'):a.why.includes('корма')?mainBtn('market','Купить корм'):mainBtn('factory','На молокозавод')
  if(a.why&&!s.today.milked)body+=note(a.why,'warn')
  if(!s.today.milked&&D.milkYield(s)>D.tank(s))action=mainBtn('upgrade','Расширить танк')
  return panelHTML('Ферма','cow',body,'День '+s.day,action)
 }
 function field(){
- return panelHTML('Пшеничное поле','hay','<div class="hero fieldhero">'+img('hay','showcase')+'<div><h2>Заготовка корма</h2>Трактор собирает 100 кг за 45 игровых минут. Топливо и работа стоят 750 ₽.</div></div>'+metrics(['В запасе',s.feed+' кг'],['За 1 кг','7,5 ₽'],['Рынок',num(D.price(s))+' ₽'])+note('Одну партию можно собрать каждый день. Остальное покупайте у поставщиков.')+link('market','Сравнить поставщиков'),'Свое поле',mainBtn('cut',s.today.cut?'Урожай уже собран':s.cash<750?'Не хватает денег':s.feed+D.sum(s.inbound,a=>a.kind==='feed'?a.qty:0)>2300?'Сеновал заполнен':'Заготовить за 750 ₽',s.today.cut||s.cash<750||s.feed+D.sum(s.inbound,a=>a.kind==='feed'?a.qty:0)>2300))
+ const a=D.harvestInfo(s),qty=s.today.harvested||a.qty
+ const info='<div class="hero fieldhero">'+img('hay','showcase')+'<div><h2>Заготовка корма</h2>Машина привезет корм на ферму за 45 игровых минут. Топливо и работа стоят 750 ₽.</div></div>'
+ const extra=line('tools','Мельница',s.today.cut?'Заготовка уже выполнена':'До 30 кг корма за точный помол','mill',flag('Играть'))
+ return panelHTML('Пшеничное поле','hay',info+metrics(['В запасе',s.feed+' кг'],['Урожай',qty+' кг'],['Рынок',num(D.price(s))+' ₽/кг'])+(!s.today.cut?extra:'')+note('Одну партию можно собрать каждый день. Остальное покупайте у поставщиков.')+link('market','Сравнить поставщиков'),'Свое поле',mainBtn('cut',a.why||'Заготовить за 750 ₽',!!a.why))
 }
 function factory(){
- let p=product,t=D.products[p],plan=D.plan(s,p,amount),available=D.unlocked(s),isLocked=t.level>D.level(s)
+ let p=product,t=D.products[p],plan=D.plan(s,p,amount,selectedGrade),available=D.unlocked(s),isLocked=t.level>D.level(s)
  const demand=D.sum(s.orders,o=>o.p===p?o.q:0)
  let body=tutorial('factory')+metrics(['Сырое молоко',D.raw(s)+' л'],['Свободно на линии',D.capacity(s)-s.today.made+' ящ.'],['На складе',D.stock(s,p)+' ящ.'])
  body+='<div class="shelf">'+D.products.map((k,i)=>btn('pick:'+i,img('p'+i,'')+(available.includes(i)?'':'<span>'+icon('lock')+k.level+'</span>'),'product '+(p===i?'selected ':'')+(available.includes(i)?'':'closed'),false,k.brand)).join('')+'</div>'
  body+='<div class="row"><div class="flex"><h2>'+t.brand+'</h2>'+small(t.name+' · '+t.pack)+'</div>'+flag('Заявки · '+demand+' ящ.')+'</div>'
  if(isLocked)body+=note('Откроется на уровне '+t.level+'. Сдавайте заказы, чтобы получить опыт.')+line('star','Ваш уровень '+D.level(s),s.xp+' / '+D.levels[t.level-1]+' очков','profile')
  else{
+  body+=tabs([['grade:0','Обычная'],['grade:1','Отборная']],selectedGrade?'grade:1':'grade:0')
+  body+=small(selectedGrade?'На 8 пунктов выше качество, на день дольше хранение. Доплата 145 ₽ за ящик.':'Отборная партия хранится дольше. Для ярмарки нужно качество от 95.')
   body+='<div class="row"><b>Размер партии</b>'+picker(plan.max)+'</div>'
-  body+='<div class="card">'+count('Нужно молока',plan.litres+' л')+count('Ингредиенты и упаковка',rub(plan.fee))+count('Срок хранения',plural(t.life+s.up.cold,'день','дня','дней'))+(!plan.why?count('Себестоимость за ящик',rub(Math.round(plan.cost/amount)))+count('Качество',plan.quality+' / 100'):'')+'</div>'
+  body+='<div class="card">'+count('Нужно молока',plan.litres+' л')+count('Ингредиенты и упаковка',rub(plan.fee))+count('Срок хранения',plural(t.life+s.up.cold+(selectedGrade?1:0),'день','дня','дней'))+(!plan.why?count('Себестоимость за ящик',rub(Math.round(plan.cost/amount)))+count('Качество',plan.quality+' / 100'):'')+'</div>'
   if(plan.why)body+=note(plan.why,'warn')
   else body+=small('На оптовом рынке сейчас дают около '+rub(D.quote(s,p))+' за ящик.')
  }
@@ -245,11 +264,12 @@ function warehouse(){
 if(typeof setupRoutes==='function')setupRoutes(()=>s)
 function orders(){
  let body=tutorial('orders')+metrics(['Рейсы сегодня',(D.trips(s)-s.today.used)+' из '+D.trips(s)],['В машине',D.seats(s)+' мест'],['Репутация',s.rep+' / 100'])
+ body+='<div class="row wrap">'+link('logistics','Движение грузов')+link('deals','Договор на 3 дня')+'</div>'
  if(s.orders.length && typeof routeCard==='function')body+=routeCard()
  for(const o of s.orders){
   const buyer=D.shops[o.store],a=D.shipInfo(s,o)
   const when=o.until===s.day?'сегодня':'до дня '+o.until
-  body+=btn('detail:'+o.id,'<div class="row">'+img('p'+o.p)+'<div class="flex"><b>'+buyer.name+'</b>'+small(D.products[o.p].brand+' · '+plural(o.q))+'</div><strong>'+rub(o.unit*o.q)+'</strong></div><div class="row">'+flag(o.accepted?'Договор · '+when:when,o.accepted?'gold':'neutral')+flag(a.short?'В наличии '+(o.q-a.short)+' из '+o.q:'Можно отправить',a.short?'gold':'')+'</div>','card action order')
+  body+=btn('detail:'+o.id,'<div class="row">'+img('p'+o.p)+'<div class="flex"><b>'+buyer.name+'</b>'+small(D.products[o.p].brand+' · '+plural(o.q))+'</div><strong>'+rub(o.unit*o.q)+'</strong></div><div class="row">'+flag(o.series?'Серия · '+when:o.accepted?'Договор · '+when:when,o.accepted?'gold':'neutral')+flag(a.short?'В наличии '+(o.q-a.short)+' из '+o.q:'Можно отправить',a.short?'gold':'')+'</div>','card action order')
  }
  if(!s.orders.length)body+=note('Все сегодняшние заявки выполнены. Остатки можно продать оптом или сохранить на завтра.')
  if(s.today.done.length){
@@ -281,17 +301,18 @@ function incoming(){
  return '<h3>В пути</h3>'+s.inbound.map(a=>line(a.kind==='feed'?'hay':'milk',D.sellers[a.i].name,a.qty+(a.kind==='feed'?' кг корма':' л молока')+' · оплачено '+rub(a.cost),'',flag('День '+a.day,a.late?'gold':''))).join('')
 }
 function marketTabs(){
- return tabs([['market','Корма'],['raw','Молоко'],['spot','Продажа']],screen)
+ return tabs([['market','Корма'],['raw','Молоко'],['spot','Опт'],['trade','Биржа']],screen)
 }
 function market(){
  const feed=screen==='market',type=feed?'feed':'raw',u=feed?'кг':'л'
  let body=marketTabs()+tutorial('market')+metrics([feed?'В сеновале':'В танке',(feed?s.feed:D.raw(s))+' '+u],['Партия',(feed?100:40)+' '+u],['Баланс',rub(s.cash)])
+ body+=line('market','Биржа и ярмарка','Прогноз цен и договоры на три дня','trade',flag('Открыть'))
  body+='<h3>Поставщики</h3>'
  body+=D.sellers.map((b,i)=>{
   const a=D.buyInfo(s,i,type,1)
   return btn('supplier:'+i,'<div class="row"><div class="flex"><b>'+b.name+'</b>'+small((b.lead?'День '+(b.lead+s.day):'Сегодня')+' · '+num(a.unit)+' ₽/'+u)+'</div><strong>'+rub(a.cost)+'</strong></div><div class="row">'+small((feed?'Партия 100 кг':'Качество '+b.quality)+' · до '+b.max+' партий')+flag(b.risk?'Риск задержки 20%':'Точно в срок',b.risk?'gold':'')+'</div>','card action order')
  }).join('')
- if(feed)body+=line('hay','Свое поле',s.today.cut?'Партия уже собрана':'100 кг сегодня · 750 ₽','field',flag('Поле'))
+ if(feed)body+=line('hay','Свое поле',s.today.cut?'Партия уже собрана':D.harvestInfo(s).qty+' кг сегодня · 750 ₽','field',flag('Поле'))
  if(s.inbound.length)body+=incoming()
  return panelHTML('Рынок','market',body,'Закупки и продажи')
 }
@@ -308,6 +329,7 @@ function spot(){
   return btn('rate:'+i,img('p'+i,'mini')+'<div class="flex"><b>'+D.products[i].brand+'</b>'+small(D.stock(s,i)+' ящ.')+'</div><div class="right"><b>'+rub(D.quote(s,i))+'</b>'+small(delta?'<span class="'+(delta<0?'neg':'pos')+'">'+(delta>0?'+':'')+delta+'%</span>':'Без изменений')+'</div>','rate '+(i===product?'selected':''))
  }).join('')+'</div>'
  body+='<div class="row"><h3>'+p.brand+'</h3>'+flag('На складе '+n+' ящ.')+'</div>'
+ body+=link('compare','Сравнить с ярмаркой и ценой завтра')
  if(typeof trendView==='function')body+=trendView(s,product)
  if(!n)body+=note('Сначала выпустите партию на заводе. На рынке покупатель сам заберет товар.')
  else if(s.today.spot.includes(product))body+=note('Сегодня вы уже торговали этим продуктом. Завтра можно снова выбрать цену.')
@@ -378,14 +400,12 @@ function profile(){
  body+=missions.map(([name,fn,goal,desc])=>line(fn(s)>=goal?'cup':'star',name,desc,'',flag(fn(s)>=goal?icon('check'):num(fn(s))+' / '+num(goal),fn(s)>=goal?'':'neutral'))).join('')
  return panelHTML('Моя ферма','cow',body,'Молочная долина',mainBtn('rename','Сохранить'))
 }
-function weather(){
- return panelHTML('День '+s.day,'sun',line('sun',D.event(s).name,D.event(s).info)+line('list','Завтра · '+D.events[s.next].name,D.events[s.next].info)+metrics(['Удой',D.milkYield(s)+' л'],['Завод',D.capacity(s)+' ящ.'],['Рейсы',D.trips(s)])+small('Время идет только при выполнении действий. Вы сами решаете, когда закончить день.'),'Прогноз',mainBtn('orders','Смотреть заказы'))
-}
 function manual(){
  const g=guide()
  let body='<div class="tip">'+img('guide')+'<div><b>Я Аня, управляющая фермой.</b> '+g.hint+'</div></div>'
  body+=g.steps.map(([t,a,h],i)=>line(['cow','plant','truck','hay','sun'][i],t,h,a,i<g.index?flag(icon('check')):'')).join('')
- body+='<details><summary>Как выбирать заказы</summary><p>Откройте «План поставок» в заказах. Включите закупки у соседней фермы, чтобы сравнить варианты. Сумма у магазина показывает выручку за вычетом себестоимости и доставки. Для подтвержденной заявки цена сохраняется до указанного дня. Остальные заявки меняются утром.</p></details><details><summary>Спрос и цена</summary><p>На оптовом рынке ползунок меняет цену. Сравнивайте прибыль при разном спросе. На следующий день после продажи оптом базовый индекс цены этого товара снижается на 6%. На него также влияют рыночные колебания и события.</p></details><details><summary>Сети и качество</summary><p>Каждая поставка повышает репутацию. При 60 и 75 пунктах откроются новые сети. Собственное молоко дает от 92 до 100 пунктов качества в зависимости от ухода за стадом. Сырье от разных хозяйств смешивается пропорционально объему. Лаборатория повышает качество при выпуске.</p></details><details><summary>Карта и управление</summary><p>Нажмите на здание или его подпись. Сдвигайте карту мышью или пальцем. Масштаб меняется колесом, двумя пальцами или кнопками на карте. Нажмите на монеты для отчета, на звезду для достижений, на солнце для прогноза. Esc закрывает окно.</p></details>'
+ body+='<details><summary>Кормление и мельница</summary><p>Откройте ферму и до дойки выберите «Кормление». Нажимайте на угощения слева направо как в облачке. За верный набор получите до 3 л молока. Уход за коровами повышает качество. На мельнице поймайте бегунок в зеленой зоне. За три попадания получите 30 кг сверх обычного урожая.</p></details><details><summary>Как выйти на ярмарку</summary><p>Нужно качество от 95. Погладьте коров до дойки или на заводе выберите отборную партию. Откройте «Рынок» и «Биржа». Сравните прибыль на ярмарке с оптом. Закрепить цену на три дня можно в разделе «Договор».</p></details><details><summary>Время и погода</summary><p>Нажмите на часы и выберите время для перехода вперед. В окнах время стоит, каждое действие прибавляет свои минуты. После 21:59 можно спокойно закончить сделки. Новый день начинается по вашей команде.</p></details>'
+ body+='<details><summary>Как выбирать заказы</summary><p>Откройте «План поставок» в заказах. Включите закупки у соседней фермы, чтобы сравнить варианты. Сумма у магазина показывает выручку за вычетом себестоимости и доставки. Для подтвержденной заявки цена сохраняется до указанного дня. Остальные заявки меняются утром.</p></details><details><summary>Спрос и цена</summary><p>На оптовом рынке ползунок меняет цену. Сравнивайте прибыль при разном спросе. Каждый ящик на ярмарке или в опте снижает завтрашний индекс этого бренда на 1,8%, до 19% за день. На него также влияют рыночные колебания и события.</p></details><details><summary>Сети и качество</summary><p>Каждая поставка повышает репутацию. При 60 и 75 пунктах откроются новые сети. Собственное молоко дает от 92 до 100 пунктов качества в зависимости от ухода за стадом. Сырье от разных хозяйств смешивается пропорционально объему. Лаборатория повышает качество при выпуске.</p></details><details><summary>Карта и управление</summary><p>Нажмите на здание или его подпись. Сдвигайте карту мышью или пальцем. Масштаб меняется колесом, двумя пальцами или кнопками на карте. Нажмите на монеты для отчета, на звезду для достижений, на солнце для прогноза. Esc закрывает окно.</p></details>'
  return panelHTML('Как играть','list',body,'От дойки до магазина',mainBtn('guide',g.title))
 }
 // The JSON transfer contains game state only. Preview it before replacing a farm.
@@ -423,7 +443,7 @@ function readFarmText(text){
  const between=(v,low,high)=>Number.isSafeInteger(v)&&v>=low&&v<=high
  const pid=v=>between(v,0,D.products.length-1)
  ensure(between(next.day,1,10000000)&&between(next.rep,0,100)&&between(next.feed,0,2400))
- ensure(next.xp>=0&&next.loan>=0&&next.orders.length<=10&&next.history.length<=30&&next.log.length<=400)
+ ensure(next.xp>=0&&next.loan>=0&&next.orders.length<=12&&next.history.length<=30&&next.log.length<=400)
  ensure(next.indices.length===6&&next.indices.every(v=>typeof v==='number'&&v>0&&v<3))
  ensure(next.prev.length===0||next.prev.length===6&&next.prev.every(Number.isFinite))
  ensure(between(next.event,0,D.events.length-1)&&between(next.next,0,D.events.length-1))
@@ -431,6 +451,17 @@ function readFarmText(text){
  for(const l of next.lots)ensure(between(l.p,-1,5)&&between(l.qty,1,D.tank(next))&&between(l.quality,0,100)&&between(l.cost,0,1e9)&&between(l.end,next.day,next.day+20))
  for(const o of [...next.orders,...next.today.done]){
   ensure(pid(o.p)&&between(o.store,0,D.shops.length-1)&&between(o.q,1,30)&&between(o.unit,1,1e6)&&Number.isSafeInteger(o.id)&&Number.isSafeInteger(o.until)&&typeof o.accepted==='boolean')
+ }
+ for(const [list,limit] of [[next.today.snacks,D.herd(next)],[next.today.mill,3]])if(list!==undefined)ensure(Array.isArray(list)&&list.length<=limit&&list.every(x=>typeof x==='boolean'))
+ if(next.today.fair!==undefined)ensure(pid(next.today.fair.p)&&between(next.today.fair.n,1,100))
+ if(next.today.volume!==undefined)ensure(next.today.volume&&typeof next.today.volume==='object'&&Object.entries(next.today.volume).every(([k,n])=>pid(Number(k))&&between(n,1,100)))
+ if(next.today.received!==undefined)ensure(Array.isArray(next.today.received)&&next.today.received.every(a=>['feed','raw'].includes(a.kind)&&between(a.qty,1,2400)))
+ if(next.today.harvested!==undefined)ensure(between(next.today.harvested,100,130))
+ if(next.speed!==undefined)ensure([0,1,3].includes(next.speed))
+ for(const k of ['bestTreats','bestGrind','seriesSent','fairDays'])if(next[k]!==undefined)ensure(between(next[k],0,10000000))
+ if(next.contract!==undefined){
+  const r=next.contract
+  ensure(pid(r.p)&&between(r.store,1,3)&&between(r.q,2,4)&&between(r.unit,1,1e6)&&between(r.start,next.day-2,next.day+1)&&r.end===r.start+2)
  }
  if(next.today.cared)ensure(Array.isArray(next.today.cared)&&next.today.cared.length<=D.herd(next)&&next.today.cared.every(i=>between(i,0,D.herd(next)-1))&&new Set(next.today.cared).size===next.today.cared.length)
  ensure(next.today.spot.every(pid)&&next.total.brands.every(pid))
@@ -481,9 +512,9 @@ document.addEventListener('change',async event=>{
 })
 function settings(){
  const toggle=(act,title,value)=>btn(act,title+'<i class="switch '+(value?'enabled':'')+'" role="switch" aria-checked="'+value+'" aria-label="'+title+'"></i>','setting')
- let body=line('cow',safe(s.name),'Изменить название и посмотреть награды','profile')+toggle('sound','Звуковые эффекты',s.sound)+toggle('anim','Анимация',!s.reduce)+toggle('help','Обучение',s.guide)
+ let body=line('cow',safe(s.name),'Изменить название и посмотреть награды','profile')+toggle('sound','Звуковые эффекты',s.sound)+toggle('anim','Анимация',!Valley.reduce())+toggle('help','Обучение',s.guide)
  body+=line('list','Как играть','Этапы, правила и управление','manual')+line('coin','Финансы','Выручка, расходы и история операций','finance')
- body+=note(storing?'Игра сохраняется после каждого действия в этом браузере.':'Сохранение недоступно. Прогресс хранится до закрытия страницы.',storing?'':'warn')
+ body+=note(demo?'Пробная ферма сохраняется только в этой вкладке.':storing?'Игра сохраняется после каждого действия в этом браузере.':'Сохранение недоступно. Прогресс хранится до закрытия страницы.',storing?'':'warn')
  body+='<div class="transfer">'+btn('exportFarm','Скачать сохранение')+btn('importFarm','Загрузить из файла')+'<input hidden type="file" id="importFarm" accept=".json,application/json"></div><span id="importError" role="status"></span>'
  body+=small('Молочная долина · неофициальная игра. Бренды взяты из <a href="https://logikamoloka.ru/brands" target="_blank" rel="noopener">каталога компании</a>. Упаковки стилизованы. Цены, объемы, рецептуры и компании-партнеры вымышлены.')
  return panelHTML('Настройки','',body,'Молочная долина',btn('reset','Новая ферма','quiet red')+mainBtn('close','В игру'))
@@ -492,13 +523,14 @@ function resetPage(){
  return panelHTML('Создать ферму','cow',note('Текущий прогресс заменится новой игрой. Вернуть прежнюю ферму после этого не получится.','warn')+'<label class="namebox"><span>Название новой фермы</span><input type="text" id="farmname" maxlength="28" value="Молочная долина"></label>'+metrics(['Старт',rub(25000)],['Коровы','5'],['Корм','300 кг']),'Новая игра',btn('back','Отмена')+mainBtn('restart','Создать ферму'))
 }
 function mapMenu(){
- return panelHTML('Карта долины','map',[['cow','Ферма','Коровы и удой','farm'],['plant','Молокозавод','Выпуск продукции','factory'],['case','Склад','Партии и сроки','warehouse'],['market','Магазин','Заказы и рейсы','orders'],['hay','Поле','Заготовка корма','field']].map(v=>line(...v)).join(''),safe(s.name),mainBtn('returnMap','Показать всю карту'))
+ return panelHTML('Карта долины','map',[['cow','Ферма','Коровы и удой','farm'],['plant','Молокозавод','Выпуск продукции','factory'],['case','Склад','Партии и сроки','warehouse'],['market','Магазин','Заказы и рейсы','orders'],['hay','Поле и мельница','Заготовка и помол корма','field'],['milk','Кормление','Любимые угощения коров','feedGame'],['truck','Движение грузов','Маршруты и ожидаемые поставки','logistics'],['coin','Биржа','Ярмарка, договоры и прогноз цен','trade'],['sun','Время и погода','Переход к вечеру и настройка часов','weather']].map(v=>line(...v)).join(''),safe(s.name),mainBtn('returnMap','Показать всю карту'))
 }
-const pages={cows:herdPage,restore:restorePage,farm,field,factory,warehouse,orders,delivery,market,raw:market,supplier,spot,upgrade:upgrades,improvement,end,morning,finance,loan,profile,weather,manual,settings,reset:resetPage,map:mapMenu}
-function selectProduct(i){
+const pages={mill:millPage,feedGame:feeding,logistics:geography,trade:exchange,cows:herdPage,restore:restorePage,farm,field,factory,warehouse,orders,delivery,market,raw:market,supplier,spot,upgrade:upgrades,improvement,end,morning,finance,loan,profile,weather:forecastPage,manual,settings,reset:resetPage,map:mapMenu}
+function selectProduct(i,grade=false){
+ selectedGrade=grade
  product=i
  const wanted=Math.max(0,D.sum(s.orders,o=>o.p===i?o.q:0)-D.stock(s,i))
- const limit=D.plan(s,i,1).max
+ const limit=D.plan(s,i,1,selectedGrade).max
  amount=Math.max(1,Math.min(limit,wanted||limit||1))
 }
 function refresh(){persist();hud();render(true)}
@@ -508,11 +540,55 @@ function guideAction(){
  act(g.action)
 }
 function act(id){
- beforeAction={screen,product,material,amount,vendor,orderId,hired,margin,submenu,farmTab}
+ beforeAction={screen,product,material,amount,vendor,orderId,hired,margin,submenu,farmTab,selectedGrade,marketMode,fairCount}
  const [a,param]=id.split(':'),i=Number(param)
  if(locked)return
  switch(a){
- case 'close':closeModal();break
+ case 'close':{
+  const fromMorning=screen==='morning'
+  closeModal()
+  if(fromMorning)for(const q of s.today.received||[])Valley.drive(q.kind,q.qty+(q.kind==='feed'?' кг':' л'))
+  break
+ }
+ case 'view':$('#screen').classList.toggle('scenic');break
+ case 'speed':{
+  if(s.today.minutes>=D.maxMinutes){show('end');break}
+  s.speed=({0:1,1:3,3:0})[s.speed??1]
+  updateClock();persist();toast(s.speed?'Скорость времени · '+s.speed+'×':'Время на паузе');break
+ }
+ case 'pace':s.speed=i;updateClock();persist();render(true);break
+ case 'jump':{
+  if(D.advance(s,i-s.today.minutes)){
+   persist();hud();closeModal();toast(D.climate(s).phase+' · '+clockText(s.today.minutes))
+  }break
+ }
+ case 'mill':case 'feedGame':case 'snack':case 'give':case 'clearHand':case 'slowWheel':case 'grind':doActivity(a,i);break
+ case 'grade':{
+  selectedGrade=i===1
+  const limit=D.plan(s,product,1,selectedGrade).max
+  amount=Math.max(1,Math.min(limit,amount));render(true);break
+ }
+ case 'deals':case 'compare':case 'trade':{
+  if(a!=='compare')product=(s.contract&&a==='deals'?s.contract.p:s.lots.find(l=>l.p>=0&&l.quality>=95)?.p)??0
+  marketMode=a==='deals'?'deal':a==='compare'?'forecast':'fair'
+  fairCount=1
+  show('trade',['market','raw','spot','trade'].includes(screen));break
+ }
+ case 'exchangePick':product=i;fairCount=1;render(true);break
+ case 'mode':marketMode=param;fairCount=1;render(true);break
+ case 'fairLess':case 'fairMore':{
+  const info=D.fairInfo(s,product)
+  fairCount=Math.max(1,Math.min(info.max,info.stockQty,fairCount+(a==='fairMore'?1:-1)))
+  render(true);break
+ }
+ case 'prepareFair':selectProduct(product,true);show('factory');break
+ case 'useBid':margin=i;show('spot',true);break
+ case 'fairSell':{
+  const q=D.fairInfo(s,product,fairCount)
+  if(success(()=>D.fair(s,product,fairCount),'Ярмарка · прибыль '+signed(q.net),'coin','warehouse','sell',signed(q.value-q.fee)))Valley.drive('sale',fairCount+' ящ. · ярмарка')
+  break
+ }
+ case 'sign':if(D.sign(s,product)){sound('success');refresh()}break
  case 'back':back();break
  case 'plus':Valley.adjust(1.22);break
  case 'minus':Valley.adjust(1/1.22);break
@@ -545,20 +621,20 @@ function act(id){
   const qty=D.milkYield(s)
   setTimeout(()=>{
    locked=false
-   success(()=>D.milk(s),'Получено '+qty+' л молока','milk','farm','success','+'+qty+' л')
+   if(success(()=>D.milk(s),'Молоковоз · '+qty+' л на завод','milk','farm','success','+'+qty+' л'))Valley.drive('milk',qty+' л молока')
   },Valley.reduce()?60:1250)
   break
  }
  case 'produce':{
   const p=product,n=amount
-  if(D.plan(s,p,n).why)return
+  if(D.plan(s,p,n,selectedGrade).why)return
   locked=true
   const b=panel.querySelector('[data-act=produce]');b.disabled=true;b.innerHTML='<span class="spinner"></span> Розлив…'
-  setTimeout(()=>{locked=false;success(()=>D.produce(s,p,n),D.products[p].brand+' · '+plural(n)+' на складе','p'+p,'factory','success','+'+n+' ящ.')},Valley.reduce()?60:850)
+  setTimeout(()=>{locked=false;if(success(()=>D.produce(s,p,n,selectedGrade),D.products[p].brand+' · '+plural(n)+' на складе','p'+p,'factory','success','+'+n+' ящ.'))Valley.drive('boxes',n+' ящ. · склад')},Valley.reduce()?60:850)
   break
  }
  case 'inc':case 'dec':case 'max':{
-  const max=screen==='supplier'?D.sellers[vendor].max:D.plan(s,product,1).max
+  const max=screen==='supplier'?D.sellers[vendor].max:D.plan(s,product,1,selectedGrade).max
   amount=Math.max(1,Math.min(max,a==='max'?max:amount+(a==='inc'?1:-1)))
   render(true);break
  }
@@ -573,27 +649,31 @@ function act(id){
   const o=s.orders.find(v=>v.id===orderId),q=D.shipInfo(s,o,hired)
   const text=q.lag?'Оплата в день '+(s.day+q.lag)+' · '+rub(q.value):'На счет после оплаты рейса '+signed(q.value-q.freight)
   if(success(()=>D.ship(s,orderId,hired),text,'coin',null,'sell')){
-   Valley.center('orders');Valley.drive(false)
-   setTimeout(()=>{if(!root.open)Valley.burst('orders',q.lag?'Доставлено':signed(q.value-q.freight),'coin')},Valley.reduce()?10:2700)
+   Valley.drive('order',o.q+' ящ. · '+D.shops[o.store].name)
   }break
  }
  case 'market':case 'raw':case 'spot':{
   if(a==='spot'){product=s.lots.find(l=>l.p>=0&&!s.today.spot.includes(l.p))?.p??0;margin=0}
-  show(a,['market','raw','spot'].includes(screen));break
+  show(a,['market','raw','spot','trade'].includes(screen));break
  }
  case 'rate':product=i;margin=0;render(true);break
  case 'makeSpot':selectProduct(product);show('factory');break
  case 'sell':{
   const q=D.spotInfo(s,product,margin)
-  success(()=>D.spot(s,product,margin),'Оптовая продажа · '+signed(q.value),'coin','warehouse','sell',signed(q.value));break
+  if(success(()=>D.spot(s,product,margin),'Оптовая продажа · '+signed(q.value),'coin','warehouse','sell',signed(q.value)))Valley.drive('sale',q.n+' ящ. · опт')
+  break
  }
  case 'supplier':material=screen==='market'?'feed':'raw';vendor=i;amount=1;show('supplier');break
  case 'buy':{
   const q=D.buyInfo(s,vendor,material,amount),pic=material==='feed'?'hay':'milk',suf=material==='feed'?' кг':' л'
-  if(success(()=>D.buy(s,vendor,material,amount),q.qty+suf+(q.day===s.day?' на складе':' · доставка в день '+q.day),pic,null,'cash')&&q.day===s.day)Valley.drive(true)
+  if(success(()=>D.buy(s,vendor,material,amount),q.qty+suf+(q.day===s.day?' на складе':' · доставка в день '+q.day),pic,null,'cash')&&q.day===s.day)Valley.drive(material,q.qty+suf+(material==='feed'?' корма':' молока'))
   break
  }
- case 'cut':success(()=>D.harvest(s),'Заготовлено 100 кг корма','hay','farm','success','+100 кг');break
+ case 'cut':{
+  const qty=D.harvestInfo(s).qty
+  if(success(()=>D.harvest(s),'Заготовлено '+qty+' кг корма','hay','farm','success','+'+qty+' кг'))Valley.drive('feed',qty+' кг корма')
+  break
+ }
  case 'up':product=i;show('improvement');break
  case 'invest':{
   const u=D.upgrades[product],place=['farm','factory','warehouse','warehouse','factory','farm'][product]
@@ -613,18 +693,18 @@ function act(id){
  case 'importFarm':$('#importFarm').click();break
  case 'applyFarm':{
   if(!pendingFarm||screen!=='restore')return
-  s=pendingFarm;pendingFarm=null
+  s=pendingFarm;pendingFarm=null;selectedGrade=false
   $('#freight').replaceChildren();persist();hud();closeModal();Valley.reset();sound('new')
   toast('Ферма «'+safe(s.name)+'» · день '+s.day,'cow');break
  }
  case 'sound':s.sound=!s.sound;refresh();sound('success');break
- case 'anim':s.reduce=!s.reduce;refresh();break
+ case 'anim':s.reduce=!Valley.reduce();s.animationChoice=true;refresh();break
  case 'help':s.guide=!s.guide;refresh();break
  case 'rename':s.name=$('#farmname').value.trim()||s.name;persist();hud();closeModal();toast('Ферма «'+safe(s.name)+'»','cow');break
  case 'restart':{
   const value=$('#farmname').value.trim()
-  const {sound:on,reduce}=s
-  s=D.create();s.name=value||s.name;s.sound=on;s.reduce=reduce
+  const {sound:on,reduce,animationChoice}=s
+  s=D.create();selectedGrade=false;s.name=value||s.name;s.sound=on;s.reduce=reduce;if(animationChoice)s.animationChoice=true
   $('#freight').replaceChildren();persist();hud();closeModal();Valley.reset();sound('new');break
  }
  default:if(pages[a])show(a)
@@ -639,6 +719,7 @@ document.addEventListener('keydown',e=>{
   if(e.key==='Enter'&&e.target.id==='farmname'&&screen==='profile')act('rename')
   return
  }
+ if(e.key==='Escape')$('#screen').classList.remove('scenic')
  if(e.key==='+'||e.key==='=')Valley.adjust(1.22)
  if(e.key==='-')Valley.adjust(1/1.22)
  if(e.key==='0')Valley.reset()
@@ -657,6 +738,6 @@ root.addEventListener('input',e=>{
 $('#gear').innerHTML=icon('settings')
 for(const i of ['plus','minus','center'])$('[data-act='+i+']').innerHTML=icon(i)
 $('.endturn').innerHTML='Завершить день '+icon('next')
-hud();Valley.reset();persist()
+hud();Valley.reset();persist();beginClock()
 if(!storing)toast('Браузер не сохраняет прогресс')
 

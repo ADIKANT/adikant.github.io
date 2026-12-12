@@ -53,7 +53,7 @@ const event=s=>events[s.event]
 const costUp=(s,i)=>round(upgrades[i].cost*upgrades[i].factor**s.up[upgrades[i].id]/100)*100
 const herd=s=>5+s.up.herd
 const feedNeed=s=>herd(s)*20
-const milkYield=s=>round(herd(s)*(24+4*s.up.barn)*(event(s).yield||1))
+const milkYield=s=>baseYield(s)+extraYield(s)
 const tank=s=>300+120*s.up.cold
 const capacity=s=>Math.floor((8+s.up.works*4)*(event(s).capacity||1))
 const space=s=>18+12*s.up.cold
@@ -66,6 +66,120 @@ const overhead=s=>490+herd(s)*42+90*s.up.works+55*s.up.cold+70*s.up.auto
 const price=s=>round(13*s.feedIdx*(event(s).feed||1)*10)/10
 const rawPrice=s=>round(39*s.rawIdx*(event(s).raw||1)*10)/10
 const assetValue=s=>s.cash+s.feedValue+sum(s.lots,l=>l.cost)+sum(s.inbound,l=>l.cost)+sum(s.due,d=>d.value)-s.loan
+// A day advances only while the map is in the foreground or a command takes time.
+// Forecasts and minigames use deterministic values independent of the economy RNG.
+const maxMinutes=839
+function advance(s,mins) {
+ if(!Number.isSafeInteger(mins)||mins<=0||s.today.minutes>=maxMinutes)return false
+ s.today.minutes=Math.min(maxMinutes,s.today.minutes+mins)
+ return true
+}
+function climate(s,mins=s.today.minutes) {
+ const m=clamp(mins,0,maxMinutes),hour=8+m/60
+ const slot=hour<12?0:hour<17?1:hour<20?2:3
+ const e=event(s), phase=['Утро','День','Вечер','Ночь'][slot]
+ const showers=(s.day+slot*3)%7===4
+ const rain=e.rain?(s.event===3?1:.56):!e.hot&&showers?.36:0
+ const clouds=rain?1:!e.hot&&(s.day+slot)%3===0?.72:0
+ const wind=(rain?1.65:.8)+.25*Math.sin(s.day+slot*4)
+ const name=rain===1?'Ливень':rain?'Дождь':e.hot?'Жара':clouds?'Облачно':'Ясно'
+ const temp=round((e.hot?29:rain?16:21)+[0,5,1,-4][slot]+s.day%3-1)
+ return {hour,phase,name,temp,wind,rain,clouds,slot,night:clamp((hour-17.75)/2.7,0,1)}
+}
+const snackNames=['Сено','Морковь','Яблоко']
+function recipe(s,i) {
+ const n=2+(i+s.day)%2
+ return Array.from({length:n},(_,k)=>(s.day*5+i*7+k*(i+s.day+1)+k*k+Math.floor(i/3))%3)
+}
+const maxScore=(prev,current)=>Math.max(prev||0,current)
+const feedHits=s=>(s.today.snacks||[]).filter(Boolean).length
+function treat(s,choice){
+ const i=s.today.snacks?.length||0
+ if(i>=herd(s)||s.today.milked||!Array.isArray(choice))return false
+ const want=recipe(s,i)
+ if(choice.length!==want.length||!choice.every(a=>Number.isInteger(a)&&a>=0&&a<3))return false
+ const ok=want.every((v,k)=>v===choice[k])
+ ;(s.today.snacks??=[]).push(ok)
+ s.bestTreats=maxScore(s.bestTreats,feedHits(s))
+ s.xp+=ok?4:1
+ advance(s,3)
+ return true
+}
+const baseYield=s=>round(herd(s)*(24+4*s.up.barn)*(event(s).yield||1))
+// A full tank must not lock the player out of a normal milking.
+const extraYield=s=>Math.min(feedHits(s)*3,Math.max(0,tank(s)-raw(s)-baseYield(s)))
+const grain=s=>100+10*(s.today.mill||[]).filter(Boolean).length
+const millTarget=s=>[.31,.69,.5,.38,.61][(s.day+(s.today.mill?.length||0)*3)%5]
+function grind(s,pos){
+ if(s.today.cut||(s.today.mill?.length||0)>=3||!Number.isFinite(pos)||pos<0||pos>1)return false
+ const hit=Math.abs(pos-millTarget(s))<=.105
+ ;(s.today.mill??=[]).push(hit)
+ advance(s,5)
+ s.bestGrind=maxScore(s.bestGrind,(grain(s)-100)/10)
+ s.xp+=hit?5:1
+ return true
+}
+function harvestInfo(s){
+ const space=2400-s.feed-sum(s.inbound,a=>a.kind==='feed'?a.qty:0)
+ const qty=Math.min(space,grain(s))
+ return {qty,why:s.today.cut?'Урожай уже собран':s.cash<750?'Не хватает денег':space<100?'Сеновал заполнен':''}
+}
+// A buyer reserves a fixed quantity for each of the following three days.
+function tender(s,p){
+ const store=s.rep>=75?3:s.rep>=60?2:1
+ const q=2+(s.day+p)%3,unit=round(quote(s,p)*shops[store].rate*1.07/10)*10
+ return {p,store,q,unit,start:s.day+1,end:s.day+3}
+}
+function sign(s,p){
+ if(s.contract||!unlocked(s).includes(p)||!Number.isInteger(p))return false
+ s.contract=tender(s,p)
+ return true
+}
+function contractOrder(s){
+ const a=s.contract
+ if(!a||a.start>s.day)return
+ if(a.end<s.day){delete s.contract;return}
+ s.orders.unshift({id:s.day*10+9,p:a.p,q:a.q,store:a.store,unit:a.unit,until:s.day,accepted:true,series:true})
+}
+// Unsold stock at the town fair is kept. Customers buy small, top-quality lots.
+// The fair is an alternative to wholesale, with a separate daily stall quota.
+function fairInfo(s,p,n=1){
+ const c=climate(s),sun=c.rain?.65:c.temp>=28&&[0,2,5].includes(p)?1.3:1
+ const rush=[.83,1,1.42,.45][c.slot]
+ const max=Math.max(1,Math.floor((2.1+s.rep/45)*demand(s,p)*sun*rush))
+ const stockQty=sum(s.lots,l=>l.p===p&&l.quality>=95?l.qty:0)
+ const unit=round(quote(s,p)*1.32),cost=take(s,p,n,false,95).cost,value=unit*n,fee=530
+ const why=s.today.fair?'Место на ярмарке уже использовано':!unlocked(s).includes(p)?'Бренд пока закрыт':n>max?'Спрос ниже партии':n>stockQty?'Нужны ящики с качеством от 95':''
+ return {max,stockQty,unit,value,cost,fee,net:value-cost-fee,why}
+}
+function fair(s,p,n){
+ if(!Number.isInteger(n)||n<1||!products[p])return false
+ const a=fairInfo(s,p,n)
+ if(a.why)return false
+ take(s,p,n,true,95)
+ sell(s,p,n,a.cost,a.value,a.fee,0,'Ярмарка')
+ s.today.fair={p,n}
+ s.fairDays=(s.fairDays||0)+1
+ advance(s,50);s.xp+=15
+ return true
+}
+function pressure(t,p){
+ const qty=(t.volume?.[p]||0)+(t.fair?.p===p?t.fair.n:0)
+ return qty?Math.min(.19,qty*.018):t.spot.includes(p)?.06:0
+}
+function outlook(s,p){
+ const tomorrow={...s,day:s.day+1,event:s.next,indices:s.indices.slice()}
+ const value=1+.64*(s.indices[p]-1),impact=pressure(s.today,p)
+ const priceAt=x=>{
+   tomorrow.indices[p]=clamp(value+x,.73,1.34)*(1-impact)
+   return quote(tomorrow,p)
+ }
+ return {low:priceAt(-.085),high:priceAt(.085),mid:priceAt(0),impact}
+}
+function fairWindow(s,p){
+ return [0,240,540,720].map(minutes=>fairInfo({...s,today:{...s.today,minutes}},p).max)
+}
+
 function book(s,amount,name,kind='trade'){
  s.cash+=amount
  s.log.unshift({amount,name,kind,day:s.day})
@@ -157,19 +271,19 @@ function milk(s){
  s.today.minutes+=60;s.total.milk+=qty;s.xp+=20
  return true
 }
-function plan(s,p,n){
- const t=products[p],litres=t.raw*n,fee=t.cost*n
+function plan(s,p,n,select=false){
+ const t=products[p],litres=t.raw*n,rate=t.cost+(select?145:0),fee=rate*n
  const input=take(s,-1,litres)
- const max=Math.min(capacity(s)-s.today.made,space(s)-boxes(s),Math.floor(raw(s)/t.raw),Math.max(0,Math.floor(s.cash/t.cost)))
+ const max=Math.min(capacity(s)-s.today.made,space(s)-boxes(s),Math.floor(raw(s)/t.raw),Math.max(0,Math.floor(s.cash/rate)))
  const why=level(s)<t.level?'Нужен уровень '+t.level:s.today.made+n>capacity(s)?'Линия занята до завтра':boxes(s)+n>space(s)?'Склад заполнен':input.missing?'Нужно еще '+input.missing+' л молока':s.cash<fee?'Не хватает денег':''
- return {litres,fee,cost:fee+input.cost,quality:Math.min(100,input.quality+s.up.lab*5),max,why}
+ return {litres,fee,cost:fee+input.cost,quality:Math.min(100,input.quality+s.up.lab*5+(select?8:0)),max,why}
 }
-function produce(s,p,n){
+function produce(s,p,n,select=false){
  if(!Number.isInteger(n)||n<=0||!products[p])return false
- const a=plan(s,p,n)
+ const a=plan(s,p,n,select)
  if(a.why)return false
  take(s,-1,a.litres,true)
- s.lots.push({p,qty:n,cost:a.cost,quality:a.quality,end:s.day+products[p].life-1+s.up.cold})
+ s.lots.push({p,qty:n,cost:a.cost,quality:a.quality,end:s.day+products[p].life-1+s.up.cold+(select?1:0)})
  book(s,-a.fee,'Выпуск · '+products[p].brand)
  s.today.made+=n;s.today.minutes+=20+10*n;s.total.made+=n
  s.xp+=4*n
@@ -230,6 +344,7 @@ function ship(s,id,hire=false){
  s.today.done.push({...o,hire,freight:a.freight,net:a.net})
  s.orders=s.orders.filter(d=>d.id!==id)
  s.rep=Math.min(100,s.rep+(o.store>1?5:3));s.xp+=30
+ if(o.series)s.seriesSent=(s.seriesSent||0)+1
  s.total.deals++
  s.today.minutes+=hire?15:30+round(shops[o.store].km*2)
  return true
@@ -248,7 +363,7 @@ function spot(s,p,markup){
  if(a.why)return false
  take(s,p,a.n,true)
  sell(s,p,a.n,a.cost,a.value,0,0,'Оптовый рынок')
- s.today.spot.push(p);s.today.minutes+=20;s.xp+=10
+ s.today.spot.push(p);(s.today.volume??={})[p]=a.n;s.today.minutes+=20;s.xp+=10
  return true
 }
 function upgrade(s,i){
@@ -272,8 +387,10 @@ function credit(s,pay=false){
  return true
 }
 function harvest(s){
- if(s.today.cut||s.feed+sum(s.inbound,a=>a.kind==='feed'?a.qty:0)>2300||s.cash<750)return false
- s.feed+=100;s.feedValue+=750;s.today.cut=true;s.today.minutes+=45
+ const {qty,why}=harvestInfo(s)
+ if(why)return false
+ s.today.harvested=qty
+ s.feed+=qty;s.feedValue+=750;s.today.cut=true;s.today.minutes+=45
  book(s,-750,'Заготовка корма');s.total.supply++
  return true
 }
@@ -311,7 +428,7 @@ function closeDay(s){
  s.event=s.next;s.next=s.day===2?2:Math.floor(rng(s)*events.length)
  const drift=(x,vol)=>clamp(1+.64*(x-1)+(rng(s)-.5)*vol,.73,1.34)
  s.feedIdx=drift(s.feedIdx,.27);s.rawIdx=drift(s.rawIdx,.18)
- s.indices=s.indices.map((x,i)=>drift(x,.17)*(t.spot.includes(i)?.94:1))
+ s.indices=s.indices.map((x,i)=>drift(x,.17)*(1-pressure(t,i)))
  for(const b of s.due.filter(b=>b.day<=s.day)){
   book(s,b.value,'Поступление · '+b.name);notes.push(b.name+' оплатил поставку')
  }
@@ -324,11 +441,13 @@ function closeDay(s){
    book(s,b.cost,'Возврат · '+name);notes.push('Танк полон. '+name+' вернул деньги')
   }else{
    receive(s,b)
+   ;(s.today.received??=[]).push({kind:b.kind,qty:b.qty})
    notes.push(name+' доставил '+b.qty+(b.kind==='raw'?' л молока':' кг корма'))
   }
  }
  s.inbound=s.inbound.filter(b=>b.day>s.day)
  s.orders=s.orders.filter(o=>o.accepted&&o.until>=s.day).concat(orders(s))
+ contractOrder(s)
  // Even a full tank is useless if there is no cash left for packaging.
  // Cover only the minimum viable route to the first sale, after pending receipts.
  const milkProduct=products[0]
@@ -345,6 +464,6 @@ function closeDay(s){
  }
  return record
 }
-return {care,farmQuality,products,shops,sellers,events,upgrades,levels,names,sum,clamp,level,event,costUp,herd,feedNeed,milkYield,tank,capacity,space,trips,seats,stock,raw,boxes,overhead,price,rawPrice,assetValue,demand,quote,unlocked,create,take,milkInfo,milk,plan,produce,buyInfo,buy,shipInfo,accept,ship,spotInfo,spot,upgrade,credit,harvest,discard,penalty,missingOrders,forecast,closeDay}
+return {advance,maxMinutes,climate,baseYield,extraYield,snackNames,recipe,treat,feedHits,grain,millTarget,grind,harvestInfo,tender,sign,fairInfo,fair,pressure,outlook,fairWindow,care,farmQuality,products,shops,sellers,events,upgrades,levels,names,sum,clamp,level,event,costUp,herd,feedNeed,milkYield,tank,capacity,space,trips,seats,stock,raw,boxes,overhead,price,rawPrice,assetValue,demand,quote,unlocked,create,take,milkInfo,milk,plan,produce,buyInfo,buy,shipInfo,accept,ship,spotInfo,spot,upgrade,credit,harvest,discard,penalty,missingOrders,forecast,closeDay}
 })()
 if(typeof module!=='undefined')module.exports=Dairy

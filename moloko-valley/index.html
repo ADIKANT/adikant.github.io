@@ -8,12 +8,16 @@
 <title>Молочная долина · Логика молока</title>
 <link rel="icon" href="assets/cow.webp">
 <link rel="preload" href="assets/valley.webp" as="image">
-<link rel="stylesheet" href="style.css">
-<script defer src="sim.js"></script>
-<script defer src="map.js"></script>
-<link rel="stylesheet" href="routes.css">
-<script defer src="routes.js"></script>
-<script defer src="game.js"></script>
+<link rel="stylesheet" href="style.css?v=2.0.0">
+<script defer src="sim.js?v=2.0.0"></script>
+<script defer src="sprites.js?v=2.0.0"></script>
+<script defer src="scene.js?v=2.0.0"></script>
+<script defer src="map.js?v=2.0.0"></script>
+<link rel="stylesheet" href="routes.css?v=2.0.0">
+<script defer src="routes.js?v=2.0.0"></script>
+<link rel="stylesheet" href="valley.css?v=2.0.0">
+<script defer src="activities.js?v=2.0.0"></script>
+<script defer src="game.js?v=2.0.0"></script>
 </head>
 <body>
 <main id="screen" aria-label="Молочная долина">
@@ -37,11 +41,13 @@
    </div>
   </header>
   <div class="rail">
+   <button class="tile circle focus" data-act="speed" id="speed" aria-label="Скорость времени"></button>
    <div class="tile zoom">
     <button data-act="plus" aria-label="Приблизить карту"></button>
     <button data-act="minus" aria-label="Отдалить карту"></button>
    </div>
    <button class="tile circle focus" data-act="center" aria-label="Центрировать карту"></button>
+   <button class="tile circle focus" data-act="view" aria-label="Скрыть интерфейс" id="view"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3.4"/></svg></button>
   </div>
   <footer>
     <button id="task" class="tile" data-act="guide"></button>
@@ -49,6 +55,7 @@
     <button class="endturn" data-act="end"></button>
   </footer>
  </div>
+ <button id="viewBack" class="tile" data-act="view">Вернуться к игре</button>
 </main>
 <dialog id="modal" aria-labelledby="title">
  <div id="panel"></div>

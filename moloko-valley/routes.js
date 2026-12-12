@@ -19,8 +19,9 @@ const Routes = ((D) => {
     if(!s.today.milked && D.raw(s)+D.milkYield(s)<=D.tank(s)){
       let missing=D.feedNeed(s)-s.feed
       if(missing>0 && !s.today.cut){
-        if(!append(a,'harvest',[],{fee:750}))return false
-        missing-=100
+        const qty=D.harvestInfo(s).qty
+        if(!append(a,'harvest',[],{fee:750,qty}))return false
+        missing-=qty
       }
       if(missing>0 && allowBuy){
         const n=Math.ceil(missing/100)
@@ -112,7 +113,7 @@ function renderRoutePlan(s,buy=false) {
   const row=(label,n)=>'<div><span>'+label+'</span><b>'+m(n)+'</b></div>'
   function step(a,hire) {
     if(a.action==='milk')return 'Подоите коров. Из '+a.feed+' кг корма получите '+a.qty+' л молока.'
-    if(a.action==='harvest')return 'Заготовьте 100 кг корма за '+m(a.fee)+'.'
+    if(a.action==='harvest')return 'Заготовьте '+a.qty+' кг корма за '+m(a.fee)+'.'
     if(a.action==='buy')return 'Купите у соседней фермы '+a.qty+(a.params[1]==='raw'?' л молока':' кг корма')+' за '+m(a.fee)+'.'
     if(a.action==='produce')return 'Выпустите '+a.qty+' ящ. Потребуется '+a.litres+' л молока и '+m(a.fee)+'.'
     return (hire?'Наймите машину':'Отправьте свою машину')+' за '+m(a.fee)+'. Оплата '+m(a.value)+(a.lag?' в день '+(s.day+a.lag):' сегодня')+'.'
