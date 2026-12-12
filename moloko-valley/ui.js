@@ -7,11 +7,26 @@ const fmt=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2})
 const num=n=>fmt.format(n===0?0:n)
 const rub=n=>num(n)+' ₽'
 const signed=n=>(n>0?'+':'')+rub(n)
-const safe=str=>String(str??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;")
+const escapeValue=str=>String(str??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;")
+const safe=str=>escapeValue(str).replaceAll('\u0451','е').replaceAll('\u0401','Е')
 const plural=(n,a='ящик',b='ящика',c='ящиков')=>num(n)+' '+(n%10===1&&n%100!==11?a:n%10>1&&n%10<5&&(n%100<12||n%100>14)?b:c)
-function asset(id){return window.embedded?.[id]||'assets/'+id+'.webp'}
+// High-DPI thumbnails for the HUD. Large scene paintings use their own file.
+const smallIcons=new Set('guide coin milk hay sun star map cow tools market plant truck case mill shed'.split(' '))
+function asset(id){
+ return window.embedded?.[id]||'assets/'+(smallIcons.has(id)?'icon-':'')+id+'.webp'
+}
+let iconsWarm=false
+function warmIcons(){
+ if(iconsWarm||window.embedded||window.navigator?.connection?.saveData)return
+ iconsWarm=true
+ for(const id of smallIcons){
+  const child=new Image()
+  child.decoding='async';child.fetchPriority='low';child.src=asset(id)
+ }
+}
 const img=(n,cls='thumb')=>'<img class="'+cls+'" src="'+asset(n)+'" alt="" draggable="false">'
 const paths={
+ shuffle:'<path d="M3 6h3c5 0 7 12 12 12h3m-3-3 3 3-3 3M3 18h3c1.7 0 3-1.4 4-3m4-6c1.3-1.8 2.5-3 4-3h3m-3-3 3 3-3 3"/>',
  settings:'<path d="m10 2-.64 2.42-1.78 1.02-2.4-.62-2.1 3.62 1.73 1.76v3.61l-1.73 1.76 2.1 3.62 2.4-.62 1.78 1.02L10 22h4l.65-2.41 1.77-1.02 2.4.62 2.1-3.62-1.73-1.76V10.2l1.73-1.76-2.1-3.62-2.4.62-1.77-1.02L14 2Z"/><circle cx="12" cy="12" r="3.4"/>',
  plus:'<path d="M5 12H19M12 5V19"/>',minus:'<path d="M5 12H19"/>',
  center:'<circle cx="12" cy="12" r="7.45"/><circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none"/><path d="M12 1v4m0 14v4M1 12h4m14 0h4"/>',
@@ -76,7 +91,7 @@ function picker(n,max=30,unit='ящ.'){
 function shelf(ids,p,action,locked=false){
  return '<div class="shelf inventory">'+ids.map(i=>btn(action+':'+i,img('p'+i,'')+(locked&&!s.recipes.includes(i)?'<span>'+icon('lock')+'</span>':D.stock(s,i)?'<span>'+D.stock(s,i)+'</span>':''),'product '+(p===i?'selected ':'')+(!s.recipes.includes(i)?'closed':''),false,pr(i).name+' · '+pr(i).brand)).join('')+'</div>'
 }
-const fieldInput=(id,label,value,len=28)=>`<label>${label}<input type="text" autocomplete="off" id="${id}" value="${safe(value)}" maxlength="${len}" placeholder="${safe(value)}"></label>`
+const fieldInput=(id,label,value,len=28)=>`<label>${label}<input type="text" autocomplete="off" id="${id}" value="${escapeValue(value)}" maxlength="${len}" placeholder="${safe(value)}"></label>`
 const pictureCow=(c,state='idle',className='')=>`<canvas class="portrait-cow ${className}" data-cow="${c.id}" data-breed="${c.breed}" data-coat="${c.coat}" data-state="${state}" aria-hidden="true"></canvas>`
 const makePortrait=(breed,coat=0)=>({id:-breed-1,breed,coat,name:D.breeds[breed].name,trust:40,mood:80})
 const reduced=()=>s?.animationChoice?s.reduce:s?.reduce||mediaMotion.matches
@@ -111,11 +126,29 @@ function toast(message,pic='',isWarning=false){
  parent.innerHTML=`<div class="toast ${isWarning?'alert':''}">${pic?img(pic):''}<span>${safe(message)}</span></div>`
  noticeTimer=setTimeout(()=>parent.replaceChildren(),isWarning?5500:3150)
 }
+function voiceKey(id=view.id){
+ if(id==='mini'&&activity?.kind==='lab')return 'work'
+ if(id==='mini')return activity?.kind==='milk'&&activity?.context.machine?'machine':activity?.kind
+ if(id==='factory'&&s&&D.capacity(s)===s.today.made)return 'limit'
+ if(id==='factory'&&view.p)return 'watch'
+ if(id==='morning'&&s?.day===2&&!s.total.ship)return 'morning'
+ if(id==='cow'&&s&&D.cow(s,view.cowId)?.lastFeed===s.day)return s.buildings.barn>=2?'machine':'milk'
+ if((id==='event'||id==='eveChoice')&&s?.story)return 'event'+s.story.id
+ if(id==='morning'&&[2,3].includes(s?.day))return 'day'+s.day
+ if(id==='order'&&view.expanded)return 'road'
+ if(id==='workshop')return view.curd?'curd':['food'+view.p,'stage','materials','testing','outcome'][view.part]
+ return ({setup:'welcome',about:'welcome',village:'upgrade',guide:'morning',build:'upgrade',upgrades:'upgrade',lab:'lab',workshop:'learning',slots:'storage',lineView:'watch',logistics:'watch',showcase:'week',cup:'week',ride:'drive',buyers:'orders'})[id]||id
+}
+function speechButton(){
+ const key=voiceKey()
+ return Object.hasOwn(AnyaLines,key)?btn('speak:'+key,icon('sound'),'voice-control',false,'Послушать Аню'):''
+}
 function sheet(title,pic,body,buttons='',caption=''){
- return `<div class="head">${historyStack.length?btn('back',icon('back'),'plain',false,'Назад'):''}${pic?img(pic,'headpic'):''}<div class="flex"><h1 id="title">${title}</h1>${caption?small(caption):''}</div>${btn('close',icon('close'),'plain',false,'Закрыть')}</div><div class="content">${body}</div>${buttons?'<div class="bar">'+buttons+'</div>':''}`
+ return `<div class="head">${historyStack.length?btn('back',icon('back'),'plain',false,'Назад'):''}${pic?img(pic,'headpic'):''}<div class="flex"><h1 id="title">${title}</h1>${caption?small(caption):''}</div>${speechButton()}${btn('close',icon('close'),'plain',false,'Закрыть')}</div><div class="content">${coachCard(view.id)}${body}</div>${buttons?'<div class="bar">'+buttons+'</div>':''}`
 }
 let focusReturn=null
 function render(keep=false){
+ GameAudio.stopVoice()
  const scroll=keep?panel.querySelector('.content')?.scrollTop||0:0
  const current=keep?document.activeElement?.dataset?.act:null
  stopScenes()
@@ -131,6 +164,7 @@ function render(keep=false){
  startScenes()
  portraits()
  if(view.id==='mini')playRound()
+ GameAudio.environment()
 }
 function show(id,args={},replace=false){
  if(!root.open){historyStack=[];focusReturn=document.activeElement}
@@ -144,10 +178,11 @@ function back(){
  view=historyStack.pop();render()
 }
 function closePanel(){
+ GameAudio.stopVoice()
  stopScenes();cancelAnimationFrame(previewFrame)
  if(root.open)root.close()
  $('#flash').replaceChildren()
- view={id:''};historyStack=[];activity=null
+ view={id:''};historyStack=[];activity=null;GameAudio.environment()
  if(focusReturn?.isConnected)focusReturn.focus({preventScroll:true})
 }
 function persist(replace=false){

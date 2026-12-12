@@ -26,7 +26,9 @@ button{font-weight:850}small{font-weight:650}
 .loading{text-align:center}
 #coverInfo{position:absolute;bottom:max(2.5%,env(safe-area-inset-bottom));right:2.6%;display:flex;align-items:center;gap:10px}
 #coverInfo>*{background:#163823ad;color:#fffefa;border-radius:22px;padding:9px 18px;font-size:.93rem;backdrop-filter:blur(6px);font-weight:800}
-#coverInfo .storage-alert{max-width:34ch}
+.menu-buttons .storage-alert{display:grid;place-items:center;width:24px;height:24px;font-size:18px;border-radius:50%;color:#563600;background:#ffd15b;line-height:1;box-shadow:0 1px 3px #1a2a104d;flex:none}
+#coverInfo span{pointer-events:none}
+@media(max-aspect-ratio:4/5){#coverInfo span{font-size:.74rem;padding:5px 10px}}
 @media(hover:hover){
  .menu-buttons button:hover,.glass:hover{filter:brightness(1.065);transform:scale(1.04) translateY(-2px)}
  button.breed:hover,.pick:hover{transform:translateY(-2px);background:#f5f9e9}

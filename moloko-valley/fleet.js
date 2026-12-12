@@ -25,7 +25,7 @@ const DairyFleet=D=>{
   const free=s.buildings.garage&&D.onRoad(s)<s.buildings.garage&&s.today.used<D.trips(s)
   const mode=local&&!free?'pool':'own',seats=mode==='pool'?3:D.seats(s)
   let why=s.day<2||!s.total.ship?'Сначала выполните первый заказ':
-    mode==='own'&&!s.buildings.garage?'Без гаража можно везти до трёх ящиков в два ближних магазина':
+    mode==='own'&&!s.buildings.garage?'Без гаража можно везти до трех ящиков в два ближних магазина':
     qty>seats?'Освободите места в машине · '+(qty-seats):
     mode==='own'&&!free?s.today.used>=D.trips(s)?'Рейсы на сегодня закончились':'Все машины в пути':''
   const start=D.now(s),lots={lots:s.lots.map(l=>({...l}))},stops=[]
@@ -42,8 +42,8 @@ const DairyFleet=D=>{
    const quality=Math.max(0,lot.quality-loss)
    const expires=lot.origin.some(id=>s.lots.find(l=>id===l.id).end<arrival)
    const problem=lot.missing?'Не хватает ящиков нужного качества · '+lot.missing:
-    arrival>o.until?'Не успеем до закрытия':expires?'Истечёт срок':
-    quality<standard?'Качество упадёт до '+quality+' из '+standard+'. Выберите шоссе или поменяйте порядок':''
+    arrival>o.until?'Не успеем до закрытия':expires?'Истечет срок':
+    quality<standard?'Качество упадет до '+quality+' из '+standard+'. Выберите шоссе или поменяйте порядок':''
    if(!why&&problem)why=shop.name+' · '+problem
    stops.push({o,from,km:leg.km,start:begin,end,arrival,quality,loss,missing:lot.missing,
     freight:cost.freight,value,lag:D.payment(o),problem})

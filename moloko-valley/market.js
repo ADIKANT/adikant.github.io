@@ -128,6 +128,18 @@ const DairyMarket=E=>{
   const terms=extra.series||extra.lesson||extra.bid?{}:E.storeTerms(s,store,p,extra.unit??unit)
   return {id:s.seq++,p,q,unit,store,until:s.day+(store>=2?1:0),accepted:false,...extra,...terms}
  }
+ // An open enquiry only tops up this shop. Accepted work, launches,
+ // contracts and display weeks have their own reserved shelf space.
+ function replenishment(s,store,p){
+  const left=E.client(s,store).stock[p],regular=store===0?3:store===1?4:store+6
+  // The archived cup uses its published purchasing plan until Sunday.
+  if(!active(s)||s.replay?.week===s.league?.start&&s.replay&&s.day<=s.replay.week+6)return {left,room:Infinity,limit:Infinity}
+  const rival=s.rivals.filter(a=>a.stock[p]>0&&a.rates[p]<.94).sort((a,b)=>a.rates[p]-b.rates[p])[0]
+  const shared=rival?min(2,floor(rival.stock[p]/3)):0
+  const local=.87+.26*roll(s.seed,s.day,p,store,8965)
+  const limit=max(1,round(regular*local*demand(s,p))-shared)
+  return {left,limit,room:max(0,limit-left),shared,foe:shared?rival.id:null}
+ }
  function orders(s){
   if(s.day===1)return [offer(s,0,1,0,{unit:1520,lesson:true})]
   const count=s.cows.length,limit=min(E.capacity(s),max(1,round(count*1.06)))
@@ -145,7 +157,11 @@ const DairyMarket=E=>{
   const a=s.contract
   if(a&&s.day>a.end)s.contract=null
   else if(a&&a.start<=s.day)list.unshift(offer(s,a.p,a.q,a.store,{series:true,unit:a.unit,accepted:true,until:s.day}))
-  return list
+  return list.flatMap(o=>{
+   if(o.accepted||o.trial||o.series||o.shelf||o.lesson)return [o]
+   const {room}=replenishment(s,o.store,o.p)
+   return room>0?[{...o,q:min(o.q,room)}]:[]
+  })
  }
  function accept(s,id){
   const o=s.orders.find(a=>a.id===id)
@@ -178,6 +194,6 @@ const DairyMarket=E=>{
   else if(qty){other.r.won++;other.r.stock[p]=max(0,other.r.stock[p]-qty);other.r.sold[p]+=qty}
   return true
  }
- return {active,quote,demand,initRivals,compete,sharesFor,marketResults,nextMarket,outlook,orders,accept,tender,sign,bidInfo,negotiate}
+ return {active,quote,demand,initRivals,compete,sharesFor,marketResults,nextMarket,outlook,replenishment,orders,accept,tender,sign,bidInfo,negotiate}
 }
 if(typeof module!=='undefined')module.exports=DairyMarket

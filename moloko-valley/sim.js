@@ -3,8 +3,8 @@ const Dairy=(()=>{
 'use strict'
 const server=typeof module!=='undefined'&&module.exports
 const data=server?require('./content.js'):MilkBook
-const mixins=server?['calendar','herd','works','market','dispatch','fleet','village','awards','neighbors','strategy'].map(name=>require('./'+name+'.js')):
- [DairyCalendar,DairyHerd,DairyWorks,DairyMarket,DairyDispatch,DairyFleet,DairyVillage,DairyAwards,DairyNeighbors,DairyStrategy]
+const mixins=server?['calendar','herd','works','market','dispatch','fleet','village','awards','neighbors','strategy','homestead'].map(name=>require('./'+name+'.js')):
+ [DairyCalendar,DairyHerd,DairyWorks,DairyMarket,DairyDispatch,DairyFleet,DairyVillage,DairyAwards,DairyNeighbors,DairyStrategy,DairyHome]
 const {products,buildings,staff,levels}=data
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x))
 const sum=(a,f)=>a.reduce((r,x)=>r+f(x),0)
@@ -45,7 +45,7 @@ function today(){
   fair:null,openVolume:products.map(()=>0),autoSpent:0}
 }
 function create(seed=Date.now(),options={}){
- const s={v:2,day:1,seed:seed>>>0,streams:{market:0,story:0,rivals:0,orders:0,inbound:0},seq:1,nextCow:1,
+ const s={v:3,day:1,seed:seed>>>0,streams:{market:0,story:0,rivals:0,orders:0,inbound:0},seq:1,nextCow:1,
   name:clean(options.name)||'Молочная долина',guide:true,sound:true,ambient:true,reduce:false,animationChoice:false,speed:1,
   cash:2400,loan:0,invested:0,feed:80,feedValue:1040,feedIdx:1,rawIdx:1,supplies:{pack:{qty:0,cost:0},fruit:{qty:0,cost:0},starter:{qty:0,cost:0}},
   cows:[],buildings:{barn:1,field:0,mill:0,works:0,garage:0,lab:0,cold:0},building:null,staff:staff.map(()=>false),budget:1500,
@@ -75,7 +75,7 @@ function credit(s,pay=false){
  }else{
   if(s.loan>=30000)return false
   const v=Math.min(5000,30000-s.loan)
-  s.loan+=v;book(s,v,'Заём кооператива','debt')
+  s.loan+=v;book(s,v,'Заем кооператива','debt')
  }
  return true
 }
@@ -93,6 +93,7 @@ function process(s,j){
  else if(j.type==='boxes'){s.lots.push(j.lot);note(s,j.qty+' ящ. на складе · '+products[j.lot.p].name,'p'+j.lot.p)}
  else if(j.type==='order'||j.type==='sale')D.arrive(s,j)
  else D.receive(s,j)
+ if(j.type==='milk'&&s.movingCow?.day<s.day)D.moveMorning(s)
  D.milestone(s,j)
 }
 function advance(s,minutes){
@@ -116,7 +117,7 @@ function debtRescue(s){
  if(s.cash>=550||s.due.length||s.jobs.length||s.inbound.length||D.boxes(s)&&s.cash>=0)return
  const n=1450-s.cash
  book(s,n,'Аванс кооператива','debt');s.loan+=n
- note(s,'В долине помогают новичкам. Аванс '+n+' ₽ уже на счёте. Погасите его из выручки.','coin')
+ note(s,'В долине помогают новичкам. Аванс '+n+' ₽ уже на счете. Погасите его из выручки.','coin')
 }
 function forecast(s,complete=true){
  if(complete&&(s.jobs.length||s.building)&&s.today.minutes<maxMinutes){
@@ -142,11 +143,11 @@ function closeDay(s){
  D.herdNight(s);D.closeCompetition(s);D.clientsNight(s)
  s.lots=s.lots.filter(l=>l.end>s.day);s.total.profit+=a.profit;s.total.waste+=a.waste
  s.streak=t.done.length&&!a.fines?s.streak+1:0;s.bestStreak=Math.max(s.streak,s.bestStreak)
- const record={...a,expire:a.expire.length,day:s.day,quotes:products.map((_,i)=>D.quote(s,i)),event:s.story?.id??-1,
+ const record={...a,rainEnd:D.climate(s,839).rain,expire:a.expire.length,day:s.day,quotes:products.map((_,i)=>D.quote(s,i)),event:s.story?.id??-1,
   sent:t.sent,litres:t.litres,made:t.made,cash:s.cash}
  s.history.unshift(record);s.history.length=Math.min(30,s.history.length)
  s.day++;s.today=today()
- D.morningStory(s);D.nextMarket(s,t)
+ D.moveMorning(s);D.morningStory(s);D.nextMarket(s,t);D.nextVisit(s)
  for(const d of s.due.filter(d=>d.day<=s.day)){
   book(s,d.value,'Поступление · '+d.name);note(s,d.name+' оплатил поставку · '+d.value+' ₽','coin')
  }

@@ -1,18 +1,20 @@
 // A minigame is an optional, cancellable view. Only completion commits the real transaction.
-const activityNames={feed:'Завтрак',milk:'Доение',mill:'Мельница',load:'Погрузка',drive:'За рулём',trade:'Переговоры',lab:'Новый вкус'}
+const activityNames={feed:'Завтрак',milk:'Доение',mill:'Мельница',load:'Погрузка',drive:'За рулем',trade:'Переговоры',lab:'Новый вкус'}
 const activityPics={feed:'hay',milk:'milk',mill:'mill',load:'cargo',drive:'truck',trade:'market',lab:'lab'}
 function beginRound(kind,id,easy=false){
  if(!Object.hasOwn(activityNames,kind))return
  const cow=D.cow(s,id),o=orderFor(id),v=view
  const p=o?.p??v.p??s.research?.p??learnOrder.find(i=>!s.recipes.includes(i))??0
  const tech=!s.recipes.includes(p)?-1:Math.max(0,v.track??0),bid=D.bidInfo(s,p)
- const buyer=stores(o?.store??bid.store),route=v.route||s.today.drive[id]?.route||'short',mode=v.mode||(o&&D.bestMode(s,o))
+ const trip=o?D.delivery(s,o,v.mode,v.route):null
+ const buyer=stores(o?.store??bid.store),route=trip?.route||'short',mode=trip?.mode
  const rates=o?Object.fromEntries(Object.keys(D.paths).map(r=>[r,D.freight(s,o,mode,r)])):{}
  const product=article(p),unitCost=D.stock(s,p)?D.take(s,p,1).cost:D.unitCost(s,p)+pr(p).raw*24
- const context={seed:s.seed,day:s.day,weather:D.climate(s),cow,reduced:reduced(),sound,
+ const machine=s.buildings.barn>=2
+ const context={machine,teachMilk:s.guide&&!s.lessons.includes(machine?'milkMachine':'milkHand'),seed:s.seed,day:s.day,weather:D.sky(s),cow,reduced:reduced(),sound,
    price:bid.price,minUnit:bid.minUnit,quantity:o?.q??bid.q,cost:unitCost,product,buyer:buyer.name,
    route,routeLocked:false,rates,mode,bridge:D.district(s,0),intro:s.day===1,quickFeed:!!cow?.breakfast}
- activity={kind,id,p,mode,route,tech,context}
+ activity={kind,id,p,mode,route,tech,context,sample:v.id==='workshop'?v.sample:undefined}
  if(easy)return finishRound(activity,{score:0,unit:bid.price,qty:bid.q,route},true)
  show('mini')
 }
@@ -47,17 +49,21 @@ function finishRound(a,r,easy=false){
   break
  }
  case 'milk':{
-  const basic=D.milkInfo(s,id),a=D.milkInfo(s,id,score)
-  ok=D.milk(s,id,score);const own=c.lastYield
+  const gold=r.gold??0,basic=D.milkInfo(s,id),a=D.milkInfo(s,id,score,gold)
+  const goldLitres=a.qty-D.milkInfo(s,id,score,0).qty
+  ok=D.milk(s,id,score,gold);const own=c.lastYield
+  if(ok&&!easy&&activity===null){const key=s.buildings.barn>=2?'milkMachine':'milkHand';if(!s.lessons.includes(key))s.lessons.push(key)}
   title='Надоили '+own+' л'
-  detail='Качество '+c.quality+'. '+(own>basic.qty?'За точность ещё '+(own-basic.qty)+' л. ':'')+(a.excess?'В танке не хватило места ещё для '+a.excess+' л. ':'')+'Молоковоз готов к рейсу.'
+  const extra=own-basic.qty
+  const golden=gold?' Золотая зона добавила '+num(gold*.5)+'% к базовому удою. '+(goldLitres?'Из прибавки '+goldLitres+' л за золото.':'После округления и учета места литры те же.'):''
+  detail='Качество '+c.quality+'. '+(extra>0?'За точность еще '+extra+' л.':'')+golden+(a.excess?' В танке не хватило места для '+a.excess+' л.':'')+' Молоковоз готов к рейсу.'
   label='К молоковозу';where='farm';float='+'+own+' л'
   break
  }
  case 'mill':{
   const a=D.harvestInfo(s,score),base=D.harvestInfo(s).qty
   ok=D.harvest(s,score);title='Заготовили '+a.qty+' кг'
-  detail='Мельница добавила '+(a.qty-base)+' кг. Трактор везёт корм в коровник.'
+  detail='Мельница добавила '+(a.qty-base)+' кг. Трактор везет корм в коровник.'
   label='К трактору';where='field';float='+'+a.qty+' кг'
   break
  }
@@ -66,13 +72,13 @@ function finishRound(a,r,easy=false){
   ok=D.prepare(s,id,kind,score,road)
   const after=D.freight(s,o,mode,road)
   title=kind==='load'?'Кузов готов':'Маршрут подготовлен'
-  detail='Экономия за '+(kind==='load'?'погрузку':'выбор темпа')+' · '+rub(before.freight-after.freight)+'. '+(kind==='drive'?'Скидка действует на выбранной дороге.':'Всё на месте. Можно подготовить маршрут или отправить машину.')
+  detail='Экономия за '+(kind==='load'?'погрузку':'выбор темпа')+' · '+rub(before.freight-after.freight)+'. '+(kind==='drive'?'Скидка действует на дороге «'+D.paths[road][0]+'».' : (before.minutes>after.minutes?'Сэкономили еще '+(before.minutes-after.minutes)+' мин. ':'')+'Можно отправлять машину.')
   label=kind==='drive'?'Условия':'К маршруту';next='order:'+id
   go={id:'order',orderId:id,mode,route:road}
   break
  }
  case 'lab':
-  ok=D.research(s,p,tech,score);title='Образец принят'
+  ok=D.research(s,p,tech,score,a.sample);title='Образец принят'
   detail=article(p)+' · '+(tech<0?'новый рецепт':techTitles[tech])+'. Можно будет внедрить в день '+s.research?.ready+'.'
   next='lab:'+p;label='В лабораторию'
   break
@@ -80,7 +86,7 @@ function finishRound(a,r,easy=false){
   ok=D.negotiate(s,p,r.unit,r.qty,score)
   const b=s.today.bid
   title=b?.won?'По рукам!':!r.qty?'Без сделки':'Тендер у соседей'
-  detail=b?.won?stores(b.store).name+' ждёт '+plural(b.qty)+' по '+rub(b.unit)+' до завтрашнего вечера. Заказ принят.':!r.qty?'Условия не подошли. Завтра можно попробовать снова.':'Победили «'+D.rivals[b.rival].name+'». Новый шанс появится завтра.'
+  detail=b?.won?stores(b.store).name+' ждет '+plural(b.qty)+' по '+rub(b.unit)+' до завтрашнего вечера. Заказ принят.':!r.qty?'Условия не подошли. Завтра можно попробовать снова.':'Победили «'+D.rivals[b.rival].name+'». Новый шанс появится завтра.'
   next='orders';label='К заказам';break
  }
  }
@@ -102,7 +108,7 @@ function resultPage(){
   '<div class="resultBurst">'+img(a.score===100?'trophy':a.pic,'')+'</div>'+
   (a.easy?'':row('<b>Результат</b>',flag(a.score+' из 100'))+track(a.score))+
   (a.summary?small(a.summary):'')+note(a.detail)+
-  (q?card(row('<b>'+stores(trip.store).name+'</b>',flag(eta(q.end))),small(transport[q.mode]+' рейс · '+D.paths[q.route][0]+' · '+plural(trip.q)),count('Прибыль с учётом рейса',priceText(q.net)),whyNote(q.why)):''),
+  (q?card(row('<b>'+stores(trip.store).name+'</b>',flag(eta(q.end))),small(transport[q.mode]+' рейс · '+D.paths[q.route][0]+' · '+plural(trip.q)),count('Прибыль с учетом рейса',priceText(q.net)),whyNote(q.why)):''),
   q?btn('resultNext',a.label)+mainBtn('confirmTrip','Отправить · '+rub(q.freight),!!q.why):a.next==='watch'?mainBtn('resultNext',a.label):btn('close','На карту')+mainBtn('resultNext',a.label))
 }
 function resultNext(){

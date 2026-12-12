@@ -32,7 +32,7 @@ const Routes=(D=>{
   const purchase=(kind,n)=>{
    const a=D.buyInfo(s,0,kind,n)
    if(a.why)return a.cost>s.cash?'Для закупки не хватает '+(a.cost-s.cash)+' ₽':a.why
-   if(!run('buy',0,kind,n))return 'Проверьте объём закупки'
+   if(!run('buy',0,kind,n))return 'Проверьте объем закупки'
    wait()
    return ''
   }
@@ -71,14 +71,14 @@ const Routes=(D=>{
      if(D.now(s)%840===839)return fail('До закрытия уже не успеть')
      continue
     }
-    if(!D.supply(s,0,'raw').left)return fail('Соседи продали всё молоко. Закажите сырьё к завтрашнему дню')
+    if(!D.supply(s,0,'raw').left)return fail('Соседи продали все молоко. Закажите сырье к завтрашнему дню')
    }
    // A large order may be bottled in batches smaller than the tank.
    let n=Math.min(missing,Math.floor(D.raw(s)/t.raw))
    if(!n)return fail('В танке нет места для партии молока')
    let grade=D.plan(s,o.p,n).quality<standard
    const plan=D.plan(s,o.p,n,grade)
-   if(plan.why)return fail(plan.fee>s.cash?'На розлив нужно ещё '+(plan.fee-s.cash)+' ₽':plan.why)
+   if(plan.why)return fail(plan.fee>s.cash?'На розлив нужно еще '+(plan.fee-s.cash)+' ₽':plan.why)
    if(plan.quality<standard)return fail('Качество '+plan.quality+' из нужных '+standard+'. Нужна другая партия молока')
    if(!run('produce',o.p,n,grade))return fail('Проверьте условия розлива')
    wait()

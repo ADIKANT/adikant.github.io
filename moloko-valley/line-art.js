@@ -52,7 +52,7 @@ function settings(o={}){
   active:Boolean(o.active),preview:!o.active&&Boolean(o.preview),reduce:Boolean(o.reduce),
   qty:clamp(round(number(o.qty,1)),1,100),
   quality:clamp(number(o.quality,85),0,100),
-  progress:clamp(number(o.progress))
+  ...(o.weather?{weather:o.weather}:{}),progress:clamp(number(o.progress))
  }
 }
 
@@ -1072,6 +1072,38 @@ function atmosphere(g,m){
  if(work&&!finished&&m.label>.95)spark(g,WRAP+m.shift+m.pack.w*.25,DECK-m.pack.h+16,5*pow(max(0,sin(PI*ramp(m.u,.48,.795))),3))
  rect(g,0,280,900,20,down(g,280,20,['#31180000','#46260438']))
 }
+// A moving sky seen through the three glazed bays. Machines and
+// milk remain fully lit in front of the windows.
+function weatherOutside(g,m){
+ const {weather:w}=m.o
+ if(!w)return
+ const night=clamp(w.night||0),shower=clamp((w.rain||0)*(.85+.25*sin(.56*m.t)))
+ const snow=w.snow||0,intensity=clamp(night+.47*shower+.31*snow+.25*(w.fog||0))
+ if(!intensity&&w.season<2)return
+ g.save()
+ g.beginPath()
+ for(const x of [144,403,662]){
+  for(let i=0;i<5;i++){
+   const a=x+i*36
+   for(const [y,h] of [[0,26],[32,36],[73,34]])g.rect(a,y,31,h)
+  }
+ }
+ g.clip()
+ if(w.season===3)rect(g,0,0,900,112,'#d7eeffba')
+ if(w.season===2)rect(g,0,0,900,112,'#df7c2045')
+ rect(g,0,0,900,112,'rgba(27,52,99,'+intensity*.84+')')
+ for(let i=0;i<168*(snow+shower);i++){
+  const x=(i*211+m.t*(snow?6:41))%890,y=(i*31+m.t*(snow?26:181)*(1+i%4*.13))%132-11
+  if(snow)disk(g,x+5*cos(m.t+i),y,1+i%3*.52,'#f6faffed')
+  else line(g,x,y,x+3,y+11,'#d2f2ffde',1.3)
+ }
+ g.restore()
+ if(intensity>.27)for(const x of [176,433,756]){
+  const glow=g.createRadialGradient(x,48,2,x,48,66)
+  glow.addColorStop(0,'rgba(255,251,182,'+intensity*.89+')');glow.addColorStop(1,'#ffaf3500')
+  disk(g,x,48,66,glow)
+ }
+}
 function paint(g,m,images={},background=null){
  const {pack:q,shift,label,close}=m
  const img=images.pack
@@ -1085,6 +1117,7 @@ function paint(g,m,images={},background=null){
   g.imageSmoothingEnabled=false;g.drawImage(background,0,0);g.restore()
  }else base(g,m,images.creamery)
  if('imageSmoothingQuality' in g)g.imageSmoothingQuality='high'
+ weatherOutside(g,m)
  tank(g,m)
  wrappingRig(g,m)
  serviceLoop(g,m)
@@ -1169,7 +1202,7 @@ function mount(host,options={}){
  }
  function describe(){
   const message=o.active?'Фасовка и упаковка. Выполнено '+round(100*o.progress)+'%':
-   o.preview?'Предпросмотр розлива и упаковки':'Фасовочная линия ждёт следующую партию'
+   o.preview?'Предпросмотр розлива и упаковки':'Фасовочная линия ждет следующую партию'
   canvas.setAttribute('aria-label',message)
  }
  function loaded(id){

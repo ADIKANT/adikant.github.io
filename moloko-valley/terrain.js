@@ -25,7 +25,7 @@ const art={
 const plots={
  barn:  {x:493,y:533,w:[250,287,365,473],a:'farm'},
  works: {x:1091,y:500,w:[190,271,342,413],a:'factory'},
- cold:  {x:1279,y:749,w:[195,250,345,440],a:'warehouse'},
+ cold:  {x:1294,y:704,w:[185,240,322,390],a:'warehouse'},
  garage:{x:967,y:704,w:[122,153,179,192],a:'garage'},
  lab:   {x:790,y:378,w:[138,144,183,201],a:'lab'},
  mill:  {x:718,y:177,w:[69,78,88,102],a:'mill'},
@@ -49,6 +49,7 @@ function attach(element,onChange) {
  element.classList.add('landscape')
  refresh=onChange
 }
+const compactFiles={'land-shelter':'shelter-small','land-starter':'starter-small'}
 function getImage(id,priority='auto'){
  if(images.has(id))return images.get(id)
  const img=new Image()
@@ -64,13 +65,24 @@ function getImage(id,priority='auto'){
  }
  img.onload=()=>done(img)
  img.onerror=()=>done(false)
- img.src=asset(id)
+ img.src=asset(id.endsWith('-full')?id.slice(0,-5):compactFiles[id]||id)
  return images.get(id)
 }
 // A failed illustration counts as settled. Reconnect or reopening a farm
 // starts a fresh attempt. HD tiles never keep the player waiting.
+function backdrop(index){
+ const base=typeof document!=='undefined'?document.querySelector?.('#valley'):null
+ if(base&&base.dataset?.season!==String(index)){
+  base.dataset.season=String(index)
+  base.fetchPriority='high'
+  base.src=asset(seasons[index]+'-quick')
+ }
+ return base
+}
+function ready(s){return !!s&&images.get(seasons[Dairy.climate(s).season])!==null}
 function warm(s,full=false){
- const season=seasons[s?Dairy.climate(s).season:0]
+ const index=s?Dairy.climate(s).season:0,season=seasons[index]
+ backdrop(index)
  const next=new Set([season])
  if(full){
   if(!s){next.add('land-starter');next.add('land-shelter')}
@@ -106,8 +118,10 @@ function sprite(g,id,x,y,w,alpha=1){
  // building gets its own 1,254–1,484 px texture. Retain the atlas until
  // the replacement decodes, including if the network drops mid-zoom.
  const detail=sheet==='land-dairy'?'land-'+id:null
- const high=detail&&(images.get(detail)||(visible?.pixelWidth>2450&&!visible.moving&&getImage(detail)))
- const img=high||getImage(sheet)
+ const close=visible?.pixelWidth>3300||visible?.pixelWidth>1980&&visible?.zoom>1.16
+ const high=detail&&(images.get(detail)||(close&&!visible.moving&&getImage(detail,'low')))
+ const original=compactFiles[sheet]&&(images.get(sheet+'-full')||(close&&!visible.moving&&getImage(sheet+'-full','low')))
+ const img=high||original||getImage(sheet)
  if(!img)return false
  const h=w*sh/sw
  g.save()
@@ -121,7 +135,10 @@ function sprite(g,id,x,y,w,alpha=1){
   g.beginPath();g.ellipse(0,0,1,1,0,0,TAU);g.fillStyle=shadow;g.fill();g.restore()
  }
  if(high)g.drawImage(img,-w/2,-h,w,h)
- else g.drawImage(img,sx,sy,sw,sh,-w/2,-h,w,h)
+ else{
+  const scale=original?1:sheet==='land-starter'?774/1254:sheet==='land-shelter'?428/1402:1
+  g.drawImage(img,sx*scale,sy*scale,sw*scale,sh*scale,-w/2,-h,w,h)
+ }
  g.restore()
  return true
 }
@@ -212,7 +229,7 @@ function grid(v){
  return result
 }
 function hdAreas(v,season){
- if(v.pixelWidth<2000||season===3)return []
+ if(v.pixelWidth<2000||season===3||v.zoom<=1.13&&v.pixelWidth<3400)return []
  const candidates=[
   [0,0,266,496],[635,43,171,140],[1273,120,282,212],
   [0,496,529,362],[528,496,279,371],[1057,770,528,222]
@@ -220,7 +237,7 @@ function hdAreas(v,season){
  return candidates.flatMap(([x,y,w,h],i)=>{
   if(!intersects(v,x,y,w,h))return []
   if(i===1&&season===0||i===5&&season!==1)return []
-  const img=images.get('hd'+i)||(!v.moving&&getImage('hd'+i))
+  const img=images.get('hd'+i)||(!v.moving&&getImage('hd'+i,'low'))
   return img?[{id:i,img,mask:new Path2D(hdCuts[i]),x,y,w,h}]:[]
  })
 }
@@ -256,6 +273,7 @@ function bake(item){
  g.setTransform(twpx/tw,0,0,thpx/th,b-box.left*twpx/tw,b-box.top*thpx/th)
  paintHD(g,layers,season,box)
  meadowDetail(g,box,season,n)
+ if(typeof Cropland!=='undefined'&&n>=8&&intersects(box,572,15,703,185))Cropland.grain(g,box,season,hash)
  return tile
 }
 function requestBake(){
@@ -290,7 +308,7 @@ function surface(g,v,season){
  needed=[]
  for(const item of list){
   const {i,j,tw,th,n,box}=item
-  if(!meadowZones.some(([x,y,w,h])=>intersects(box,x-w,y-h,w*2,h*2))&&
+  if(!(n>=8&&intersects(box,572,15,703,185))&&!meadowZones.some(([x,y,w,h])=>intersects(box,x-w,y-h,w*2,h*2))&&
      !layers.some(l=>intersects(box,l.x,l.y,l.w,l.h)))continue
   const key=[season,n,i,j,...layers.filter(l=>intersects(box,l.x,l.y,l.w,l.h)).map(l=>l.id)].join('/')
   const bitmap=tiles.get(key)
@@ -352,7 +370,15 @@ function serviceYard(g,s){
    }
   }
  }
- path([[989,778],[1043,768],[1103,760],[1157,754],[1221,751],[1284,727]],35)
+ path([[989,778],[1043,768],[1103,760],[1157,754],[1221,751],[1295,743],[1336,735]],32,true)
+ // A short spur ends at the loading apron, clear of the through road.
+ path([[1272,745],[1283,731],[1291,714],[1294,698]],27)
+ g.globalAlpha=1
+ ellipse(g,'#948361',1294,697,94,15)
+ ellipse(g,'#d3c1a0',1294,695,92,14)
+ for(let n=-2;n<=2;n++){
+  g.fillStyle='#eee3c8';g.fillRect(1294+n*26,697,16,3)
+ }
  path([[1090,531],[1104,518],[1111,501],[1111,485]],27)
  if(b.garage)path([[971,776],[965,752],[962,732],[963,711],[969,690]],25)
  if(b.lab)path([[798,578],[804,554],[800,517],[790,482],[788,442],[792,401],[799,362]],19)
@@ -429,7 +455,14 @@ function site(g,s,id,v,season){
   if(id==='barn')sprite(g,'shed',x,y,w)
   return
  }
- if(season===3)snowOnRoof(g,key)
+ if(season===3){
+  g.save()
+  if(id==='cold'){
+   const r=w/[195,250,345,440][level]
+   g.translate(x,y);g.scale(r,r);g.translate(-1279,-749)
+  }
+  snowOnRoof(g,key);g.restore()
+ }
  // A fully equipped laboratory has two outdoor buffer tanks. The largest
  // garage has a solar canopy and exterior pump. Each level has a silhouette.
  if(level===3&&id==='lab'){
@@ -456,6 +489,14 @@ function site(g,s,id,v,season){
 }
 function surroundings(g,s,v,season){
  serviceYard(g,s)
+ if(v.pixelWidth>1700&&intersects(v,564,0,695,324)){
+  g.save()
+  g.globalAlpha*=Math.min(1,(v.pixelWidth-1700)/1150)
+  if(typeof Cropland!=='undefined')Cropland.fence(g,season)
+  if(typeof Outskirts!=='undefined')Outskirts.orchard(g,season)
+  g.restore()
+ }
+ if(typeof Cropland!=='undefined'&&v.pixelWidth>1700&&intersects(v,631,45,185,144))Cropland.mill(g,season,hash)
  const {field,mill}=s.buildings
  if(mill&&intersects(v,537,68,171,154)){
   if(mill===3)sprite(g,'silo',586,190,78)
@@ -466,6 +507,30 @@ function surroundings(g,s,v,season){
   if(field===3)sprite(g,'silo',1188,192,69)
  }
  for(const id of ['lab','barn','works','garage','cold'])site(g,s,id,v,season)
+}
+// Draw the farm in the morning card from the same layers as the map.
+ // Only redraw after a missing image decodes. No second map loop or camera.
+function postcard(el,s,c){
+ if(!el)return
+ const g=el.getContext('2d')
+ if(!g)return
+ const draw=()=>{
+  if(el.isConnected===false)return
+  const season=c.season,source=getImage(seasons[season])
+  if(!source)return
+  const box={left:110,top:160,right:1500,bottom:730}
+  g.setTransform(el.width/(box.right-box.left),0,0,el.height/(box.bottom-box.top),0,0)
+  g.translate(-box.left,-box.top)
+  g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high'
+  g.drawImage(source,0,0,W,H)
+  surroundings(g,s,box,season)
+  if(typeof PastureArt!=='undefined'&&s.buildings.barn){
+   for(const [i,cow] of (s.cows||[]).slice(0,5).entries())
+    PastureArt.cow(g,cow.breed,311+i*68,630+(i%2)*48,.54,.13+i,i%2?1:-1,0,0,i,0,cow)
+  }
+ }
+ draw()
+ for(const image of downloads.values())image.addEventListener?.('load',draw,{once:true})
 }
 function paint(s,v){
  if(!canvas||!s?.buildings||!context)return
@@ -481,6 +546,7 @@ function paint(s,v){
   canvas.width=v.pw;canvas.height=v.ph
  }
  const g=context
+ g.imageSmoothingEnabled=true;g.imageSmoothingQuality=v.moving?'medium':'high'
  g.setTransform(1,0,0,1,0,0)
  g.clearRect(0,0,v.pw,v.ph)
  g.setTransform(v.pixelWidth/W,0,0,v.pixelHeight/H,v.offsetX,v.offsetY)
@@ -491,6 +557,7 @@ function paint(s,v){
      id==='land-shelter'&&s.buildings.barn>1||
      /^land-(barn|works)[12]$/.test(id)&&s.buildings[id.slice(5,-1)]>Number(id.at(-1)))images.delete(id)
  }
+ backdrop(season)
  const source=getImage(seasons[season])
  if(source)g.drawImage(source,0,0,W,H)
  surface(g,v,season)
@@ -779,6 +846,8 @@ function ambient(g,s,t,now,c){
   g.restore()
  }
  if(b.cold>=2){
+  const cold=stage(s,'cold'),scale=cold.w/[195,250,345,440][b.cold]
+  g.save();g.translate(cold.x,cold.y);g.scale(scale,scale);g.translate(-1279,-749)
   const fans=b.cold===3?[[1255,578,13],[1318,578,13]]:[[1290,582,9],[1318,582,9]]
   for(const [x,y,r] of fans){
    g.save();g.translate(x,y);g.scale(1,b.cold===3?.47:.88)
@@ -789,6 +858,7 @@ function ambient(g,s,t,now,c){
    }
    ellipse(g,'#e6eeef',0,0,1.5,1.5);g.restore()
   }
+  g.restore()
  }
  if(b.lab>=2&&s.research){
   const p=stage(s,'lab')
@@ -808,5 +878,5 @@ function lightKey(key){
  if(sheet==='land-dairy'&&images.get('land-'+key))return key+'HD'
  return images.get(sheet)?key:null
 }
-return {paint,attach,ambient,plots,stage,grid,sprite,suspend,lightKey,warm,progress,reconnect}
+return {paint,postcard,attach,ambient,plots,stage,grid,sprite,suspend,lightKey,warm,progress,reconnect,ready}
 })()

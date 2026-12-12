@@ -116,21 +116,21 @@ const DairyStrategy=D=>{
   if(a.pause)return 'Смена на паузе. Поручения не выполняются'
   if(s.today.minutes>=795)return 'Смена закончилась в 21:15'
   const hungry=D.feedNeed(s)-s.feed
-  if(s.staff[0]&&hungry>0)return s.jobs.some(j=>j.kind==='feed')?'Нина ждёт корм':'Для стада не хватает '+hungry+' кг корма'
+  if(s.staff[0]&&hungry>0)return s.jobs.some(j=>j.kind==='feed')?'Нина ждет корм':'Для стада не хватает '+hungry+' кг корма'
   if(s.jobs.length)return 'В работе · '+s.jobs[0].title
   if(s.cash<=reserve(s))return 'Оставляем деньги в резерве'
   if(a.care&&D.cow(s,a.care)?.lastMilk!==s.day)return 'Ваша очередь · '+D.cow(s,a.care).name
   const target=s.orders.find(o=>o.accepted)
   if(target){
    const n=need(s,target)
-   if(!n)return s.staff[2]?'Проверьте сроки и деньги на рейс':'Ждём отправки в магазин'
+   if(!n)return s.staff[2]?'Проверьте сроки и деньги на рейс':'Ждем отправки в магазин'
    if(D.capacity(s)-s.today.made<n)return 'Не хватает мощности линии'
-   if(D.raw(s)-a.milk<n*products[target.p].raw)return 'Для заказа нужно ещё '+(n*products[target.p].raw-max(0,D.raw(s)-a.milk))+' л'
-   if(!s.staff[1])return 'Ждём решения о розливе'
-   if(D.plan(s,target.p,n,true).quality<D.standard(target))return 'Магазину нужно сырьё лучше'
+   if(D.raw(s)-a.milk<n*products[target.p].raw)return 'Для заказа нужно еще '+(n*products[target.p].raw-max(0,D.raw(s)-a.milk))+' л'
+   if(!s.staff[1])return 'Ждем решения о розливе'
+   if(D.plan(s,target.p,n,true).quality<D.standard(target))return 'Магазину нужно сырье лучше'
    return 'Проверьте резерв кассы и место на складе'
   }
-  return a.goal==='signed'?'Ждём принятых заказов':'Нет выгодных заявок по текущим запасам и лимитам'
+  return a.goal==='signed'?'Ждем принятых заказов':'Нет выгодных заявок по текущим запасам и лимитам'
  }
  function workingCapital(s,project=''){
   const a=project?D.buildInfo(s,project):null

@@ -452,7 +452,7 @@ function brush(g,x,y,tilt,scale){
  g.restore()
 }
 function comfort(g,p,act,t,touch){
- if(act.love<.01&&!touch.hold)return
+ if(act.love<.01)return
  const strength=act.love
  const age=act.age
  const moving=touch.hold
@@ -460,7 +460,7 @@ function comfort(g,p,act,t,touch){
  // a little glow under the finger, leaving the expression unobstructed.
  const direct=touch.direct,x=direct?touch.x:-12.2+8.9*sin(age*4.63)
  const y=direct?touch.y:-46.44+4.5*cos(age*4.63)
- const body=x>=-39&&x<=7&&y<-30&&y>-65
+ const body=touch.zone!=='head'&&x>=-41&&x<=11&&y<-27&&y>-66
  if(body&&!act.still){
   const sway=direct ? .12*sin(7*t):.16*cos(age*4.63)
   const follow=direct&&!moving?ramp(age/.53)*strength:0
@@ -494,7 +494,8 @@ function routine(v){
  const tempo=[1.04,1.13,.83,1.2][cow.temper]||1
  const f=t*tempo,phase=f+seed
  const age=max(0,t-touch.at)
- const love=still?+(touch.hold||age<1):touch.hold?ramp((age+.11)/.29):gate(age,-.23,.16,1.37,2.46)
+ const scritch=touch.direct?gate(age,.01,.17,.24,.69):0
+ const love=still?+(touch.hold||age<1):gate(age,-.23,.16,1.37,2.46)
  const deep=max(ramp((light.night-.37)/.59),ramp((light.hour-19)/1.92))
  const sleep=deep*(still?1:ramp((t-.29)/2.48))*(1-love)
  const calm=(1-sleep)*(1-love)
@@ -521,7 +522,7 @@ function routine(v){
  const nuzzle=touch.direct?clamp((touch.x-31)/36,-1,.98):-.72
  const snuggle=(cow.temper===0?1.12:1)*love
  const glance=still?0:clamp(search*(.64+.24*curiosity)+.5*max(0,-gazeX)*look+.56*max(0,-nuzzle)*love)
- const happy=still?0:love*gate(age,.06,.4,1.25,1.91)
+ const happy=still?0:love*max(scritch,gate(age,.06,.4,1.25,1.91))
  const pause=gate(meal,.16,.81,3.51,4.13)
  const inhale=.84*mix(sin(t*2.18+seed),sin(t*1.41+seed),sleep)+.16*sin(.84*t+seed)
  const chewLift=chew*.9
@@ -532,9 +533,9 @@ function routine(v){
   gazeX:.82*gazeX+.8*visit-.57*search,
   gazeY:.91*gazeY+.76*bend+.44*perch,
   tilt:-.15*search+.34*glance+.04*fidget+.08*sleep-.19*visit+.11*tickle+.15*nuzzle*love+.042*sin(phase*2.2)+.044*gazeY,
-  dx:-4.46*search*curiosity-2.56*glance+2.16*visit+4.5*nuzzle*snuggle+1.67*gazeX+1.4*bend-3.6*sleep,
-  dy:1.43*sin(phase*1.17)*pace+2.05*glance+2.58*fidget-.93*lick+sleep*5.75-visit*1.9-tickle*1.83-1.99*love+chewLift+.61*gazeY,
-  ear:-.24*search+.1*fidget+.15*pause+.19*sleep-.19*love+.21*tickle*sin(phase*18),
+  dx:1.12*nuzzle*scritch-4.46*search*curiosity-2.56*glance+2.16*visit+4.5*nuzzle*snuggle+1.67*gazeX+1.4*bend-3.6*sleep,
+  dy:-scritch*(touch.zone==='head'?2.23:1)+1.43*sin(phase*1.17)*pace+2.05*glance+2.58*fidget-.93*lick+sleep*5.75-visit*1.9-tickle*1.83-1.99*love+chewLift+.61*gazeY,
+  ear:-.24*search+.1*fidget+.15*pause+.19*sleep-.19*love+.33*scritch*sin(age*21)+.21*tickle*sin(phase*18),
   bell:.16*visit+.13*bend+.08*sin(phase*2)+.23*love*sin(age*6.38)-.17*gate(meal,3.51,4.17,4.66,5.43),
   step:pulse(phase*.92+1.69,18)*look*pace+.56*love*gate(age,0,.42,.71,1.38),
   backStep:pulse(phase*.78+4.26,18)*calm*.74,
@@ -579,14 +580,15 @@ function hit(v,x,y){
  const p=v.pose
  if(!p)return false
  const oval=(a,b,w,h)=>((x-a)/w)**2+((y-b)/h)**2<=1
- if(oval(p.noseX,p.noseY,15.32,10.47)||oval(p.hx,p.hy,18.38,19.92))return true
- const earsX=p.hx+sin(p.tilt)*9.4,earsY=p.hy-cos(p.tilt)*9.4
- for(const side of [-1,1]){
-  if(oval(earsX+side*22*cos(p.tilt),earsY+side*22*sin(p.tilt),7.31,5.33))return true
- }
- return oval(-9.08,-45.21-p.lift,36.04,23.41)||oval(-31,-51-p.lift,12.61,15.8)||
-  oval(15,-43.15-p.lift,12.8,19.37)||oval(-33,-17,5.16,15.52)||
-  (!(v.fed&&!v.milked&&y>-19)&&oval(18.32,-16.37,5.19,15.12))
+ // Use the rotated skull and muzzle, rather than the bounding rectangle.
+ const dx=x-p.hx,dy=y-p.hy,u=dx*cos(p.tilt)+dy*sin(p.tilt),w=dy*cos(p.tilt)-dx*sin(p.tilt)
+ if((u/17.8)**2+(w/19.2)**2<=1||oval(p.noseX,p.noseY,14.9,10.08))return 'head'
+ if(((abs(u)-20.5)/5.95)**2+((w+9.9)/4.4)**2<=1)return 'head'
+ // Never treat hooves, the udder or the dangling bell as the flank.
+ const z=y+p.lift
+ if(z<-24&&(oval(-9.08,-45.21-p.lift,35.1,21.9)||oval(-31,-51-p.lift,12.61,15.8)||
+     oval(13.44,-45.3-p.lift,12.15,17.36)))return 'body'
+ return false
 }
 
 let live=null,handoff=null
@@ -605,7 +607,7 @@ function mount(host,cow,options={}){
  if(!host||!cow)return
  const doc=host.ownerDocument,win=doc.defaultView||globalThis
  const canvas=doc.createElement('canvas'),backing=doc.createElement('canvas')
- canvas.style.cssText='display:block;position:absolute;inset:0;width:100%;height:100%;filter:none;touch-action:pan-y pinch-zoom;user-select:none;-webkit-user-select:none'
+ canvas.style.cssText='display:block;position:absolute;inset:0;width:100%;height:100%;filter:none;touch-action:pinch-zoom;user-select:none;-webkit-user-select:none'
  canvas.setAttribute('role','img')
  canvas.setAttribute('aria-label',(cow.name||'Корова')+(options.milked?' после дойки':options.fed?' за завтраком':' в коровнике'))
  host.appendChild(canvas)
@@ -616,7 +618,7 @@ function mount(host,cow,options={}){
   g:canvas.getContext('2d'),fed:!!options.fed,milked:!!options.milked,
   light:lighting(options.climate),cleanup:[],image:new win.Image(),ready:false,
   aim:{x:32,y:-53,targetX:32,targetY:-53,mix:0,to:0},touch:{x:previous?.x??-11,y:previous?.y??-48,
-   direct:!!previous,hold:false,at:options.pet?(previous?-.22:0):-100}}
+   direct:!!previous,zone:previous?.zone,hold:false,at:options.pet?(previous?-.22:0):-100}}
  const listen=(target,event,fn)=>{
   target.addEventListener(event,fn)
   v.cleanup.push(()=>target.removeEventListener(event,fn))
@@ -667,46 +669,77 @@ function mount(host,cow,options={}){
   if(!r.width||!r.height)return
   const x=((e.clientX-r.left)*canvas.width/r.width-v.view.x)/v.view.k
   const y=((e.clientY-r.top)*canvas.height/r.height-v.view.y)/v.view.k
-  return {x,y,inside:hit(v,x,y)}
+  return {x,y,zone:hit(v,x,y)}
  }
  function hover(e){
   const p=location(e)
   if(!p)return
-  const a=v.aim,u=v.touch
+  const a=v.aim,d=v.drag
   a.targetX=p.x;a.targetY=p.y;a.to=1
-  canvas.style.cursor=p.inside?'pointer':'default'
-  if(u.hold&&u.id===e.pointerId&&p.inside){
-   u.x=p.x;u.y=p.y
-   if(still)render(v)
+  canvas.style.cursor=p.zone?(d?'grabbing':'grab'):'default'
+  if(!d||d.id!==e.pointerId)return
+  // Leaving the silhouette breaks the path. A stroke cannot be made up
+  // of two tiny contacts separated by a long trip across the scenery.
+  if(!p.zone){
+   d.previous=null;d.distance=0
+   return
   }
- }
- function start(e){
-  if(e.button!==0||v.touch.hold)return
-  const p=location(e)
-  if(!p?.inside)return
-  v.touch={x:p.x,y:p.y,fromX:p.x,fromY:p.y,id:e.pointerId,at:v.time,direct:true,hold:true}
-  canvas.setPointerCapture?.(e.pointerId)
+  if(!d.previous){
+   d.previous=d.origin=p
+   return
+  }
+  const segment=hypot(p.x-d.previous.x,p.y-d.previous.y)
+  if(segment<.46)return
+  const mid=hit(v,(p.x+d.previous.x)*.5,(p.y+d.previous.y)*.5)
+  d.previous=p
+  if(!mid){d.distance=0;d.origin=p;return}
+  d.distance+=segment
+  const reach=hypot(p.x-d.origin.x,p.y-d.origin.y)
+  const time=Number.isFinite(e.timeStamp)?e.timeStamp:v.time*1000
+  const enough=d.active?d.distance>=14:d.distance>=6.8&&reach>=4.25
+  if(enough&&time-d.last>=430){
+   d.active=true;d.last=time;d.distance=0;d.origin=p
+   v.touch={x:p.x,y:p.y,zone:p.zone,at:v.time-.1,direct:true,hold:true}
+   // One audio cue per distinct rub. Rewards are handled only on release.
+   options.onStroke?.(cow.id,p.zone)
+   if(live!==v)return
+  }
+  if(!d.active)return
+  const u=v.touch
+  u.x=p.x;u.y=p.y;u.zone=p.zone
   if(still)render(v)
  }
+ function start(e){
+  if(e.button!==0||v.drag)return
+  const p=location(e)
+  if(!p?.zone)return
+  v.drag={previous:p,origin:p,id:e.pointerId,distance:0,active:false,last:-Infinity}
+  canvas.style.cursor='grabbing'
+  canvas.setPointerCapture?.(e.pointerId)
+ }
  function release(e,cancelled){
-  const u=v.touch
-  if(!u.hold||u.id!==e.pointerId)return
+  const d=v.drag
+  if(!d||d.id!==e.pointerId)return
+  v.drag=null
   const p=cancelled?null:location(e)
-  u.hold=false
+  canvas.style.cursor=p?.zone?'grab':'default'
   if(e.pointerType!=='mouse')v.aim.to=0
+  if(!d.active)return
+  const u=v.touch
+  u.hold=false
   // A nuzzling animal can move out from under a stationary fingertip.
-  if(!p||(!p.inside&&hypot(p.x-u.fromX,p.y-u.fromY)>8)){
+  if(!p||(!p.zone&&hypot(p.x-u.x,p.y-u.y)>6)){
    u.at=-100
    if(still)render(v)
    return
   }
-  u.at=max(u.at,v.time-.43);u.x=p.x;u.y=p.y
+  u.at=max(u.at,v.time-.43)
   if(still)render(v)
   // The controller may immediately replace the card after the first pet.
   // Carry only the position across that synchronous remount, never game data.
   if(!v.cared&&typeof options.onPet==='function'){
    v.cared=true
-   handoff={id:cow.id,x:p.x,y:p.y,time:Date.now()}
+   handoff={id:cow.id,x:u.x,y:u.y,zone:u.zone,time:Date.now()}
    options.onPet(cow.id)
   }
  }
@@ -720,6 +753,7 @@ function mount(host,cow,options={}){
   if(live!==v)return
   last=null
   if(doc.hidden||v.offscreen){
+   if(v.drag)release({pointerId:v.drag.id},true)
    if(v.frame)win.cancelAnimationFrame(v.frame)
    v.frame=0
   }else{fit();queue()}

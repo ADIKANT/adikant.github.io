@@ -181,8 +181,13 @@ function makeHerd(){
    const graze=still&&activity!=='rest'?smooth((t-(a.arrived??-2))/.71)*smooth((a.wait-t)/.62):0
    const turn=a.turn==null?1:(t-a.turn<.36?-1:1)*(.65+.35*smooth(abs(t-a.turn-.36)/.36))
    const reaction=t-a.heart<2.9
+   const wanted=atDoor?Math.atan2(516-q.y,doorX-q.x):a.path?Math.atan2(a.path.to.y-a.at.y,a.path.to.x-a.at.x):a.dir===-1?PI:0
+   if(a.heading==null)a.heading=a.dir===-1?PI:0
+   const delta=Math.atan2(sin(wanted-a.heading),cos(wanted-a.heading))
+   a.heading+=delta*clamp((t-(a.headingTime??t-.05))*7)
+   a.headingTime=t
    const mood=atDoor?'walk':(dusk||a.nap)&&still?'rest':still&&t<a.milkUntil?'milk':reaction&&still?'happy':activity
-   return {i:a.i,id:cow.id,x:atDoor?q.x+(doorX-q.x)*sleep:q.x,y:atDoor?q.y+(516-q.y)*sleep:q.y,
+   return {i:a.i,id:cow.id,heading:a.heading,x:atDoor?q.x+(doorX-q.x)*sleep:q.x,y:atDoor?q.y+(516-q.y)*sleep:q.y,
     k,dir:(atDoor?(doorX<q.x?-1:1):a.dir)*turn,walk:atDoor?1:q.moving,graze:atDoor?0:graze,
     stride:a.step+q.distance*.217/k+(atDoor?sleep*30:0),state:mood,
     affection:reaction,night:c.night,opacity:atDoor?1-smooth((sleep-.5)*2):1}
@@ -192,7 +197,7 @@ function makeHerd(){
 }
 const pasture=makeHerd()
 
-const inbound=[[535,1040],[628,910],[745,809],[814,737],[809,652],[794,593]]
+const inbound=[[412,1232],[450,1140],[535,1040],[628,910],[745,809],[814,737],[809,652],[794,593]]
 const barn=[[794,593],[681,555],[558,522]]
 const plant=[[794,593],[912,551],[1057,526],[1117,501]]
 const depot=[[794,593],[810,672],[841,757],[970,774],[1146,755],[1235,748]]
@@ -205,8 +210,8 @@ const routes={
  feed:road(join(inbound,barn)),raw:road(join(inbound,plant)),
  milk:road(join(rev(barn),plant)),boxes:road(join(rev(plant),depot)),
  order:road(join(rev(depot),town)),fast:road(shortcut),safe:road(bypass),field:road(field),
- sale:road([[1235,748],[1108,761],[961,776],[842,783],[716,825],[625,920],[542,1040]]),
- empty:road([[542,1040],[625,920],[716,825],[842,783],[961,776],[1108,761],[1235,748]])
+ sale:road([[1235,748],[1108,761],[961,776],[842,783],[716,825],[625,920],[542,1040],[450,1140],[412,1232]]),
+ empty:road([[412,1232],[450,1140],[542,1040],[625,920],[716,825],[842,783],[961,776],[1108,761],[1235,748]])
 }
 // Optional legacy dispatch is retained for the old renderer and tests. V2
 // always derives its trucks from the actual job queue, including after load.
@@ -296,7 +301,7 @@ function convoy(g,t,c,still,s,see){
  const draw=(job,active,lane=0,count=1)=>{
   const {x,y,f,dx,dy,dir}=placement(job,clock)
   const len=hypot(dx,dy)||1,ux=dx/len,uy=dy/len
-  const k=.44+y/1560,turn=abs(ux)
+  const k=.83+min(890,y)/1700
   const stopped=active&&real&&(still||s.speed===0||time-tickAt>cadence+.15)
   const speed=stopped?0:clamp(min(f,1-f)*10)
   g.save()
@@ -321,8 +326,8 @@ function convoy(g,t,c,still,s,see){
    g.beginPath();g.ellipse(x-ux*(44+u*32)*k+uy*sin(j)*8*k,y-(uy*(17+u*29)+u*16+sin(j)*4)*k,3+8*u,3+5*u,0,0,TAU)
    g.fillStyle=(c.rain||c.snow?'rgba(234,245,255,':'rgba(255,226,179,')+((1-u)*.44*speed)+')';g.fill()
   }
-  g.save();g.translate(x,y);g.scale(.54+.46*turn,1);g.rotate(.24*uy*dir*smooth(turn/.28))
-  PastureArt.truck(g,0,0,k,dir,job.travel,f*job.route.len/9,speed)
+  g.save();g.translate(x,y)
+  PastureArt.truck(g,0,0,k,dir,job.travel,f*job.route.len/9,speed,Math.atan2(uy,ux))
   g.restore()
   if(active){
    const text=count===1?job.title:'Машин в пути · '+count
@@ -621,10 +626,10 @@ function lightVillage(g,s,c,t,see,dusk){
   shade.addColorStop(1,'rgba(11,35,82,'+c.night*.61+')')
   // Cut the painted windows out of the shade. Their original frames, shelves
   // and bottles remain visible. Never clear the foreground or the whole sprite.
-  g.save();g.beginPath();g.rect(0,0,1585,992)
+  g.save();g.beginPath();g.rect(-8200,-8200,18000,18000)
   for(const a of panes)glazing(g,a)
   g.clip('evenodd')
-  g.fillStyle=shade;g.fillRect(0,0,1585,992)
+  g.fillStyle=shade;g.fillRect(-8200,-8200,18000,18000)
   g.restore()
  }
  g.save()
@@ -683,8 +688,8 @@ function rainfall(g,t,c,see){
   const list=drops[d]
   for(let i=0;i<c.rain*list.length;i++){
    const a=list[i],v=(a.u+t*a.rate)%1
-   const y=v*1047-31,k=a.lean+.014*c.wind+.012*sin(t*.41)
-   const x=(a.x+1870-k*v*1047+2*sin(t+a.side))%1870-92
+   const y=v*1656-423,k=a.lean+.014*c.wind+.012*sin(t*.41)
+   const x=(a.x*1.22+2220-k*v*1656+2*sin(t+a.side))%2220-311
    if(!see(x-7,y,12,25))continue
    g.moveTo(x,y);g.lineTo(x-a.length*k,y+a.length)
   }
@@ -704,9 +709,9 @@ function weather(g,t,c,s,see){
  const dusk=clamp(1-abs(c.hour-([18,19.1,17,16][c.season]??18))/2.3),dawn=clamp((10.5-c.hour)/2.5)
  sky.addColorStop(0,'rgba(255,182,80,'+(.32*dusk+.15*dawn)+')')
  sky.addColorStop(1,'rgba(160,58,84,'+(.23*dusk)+')')
- g.fillStyle=sky;g.fillRect(0,0,1585,992)
+ g.fillStyle=sky;g.fillRect(-8200,-8200,18000,18000)
  if(c.clouds||c.rain){
-  g.fillStyle='rgba(29,57,97,'+(.1*c.clouds+.17*c.rain)+')';g.fillRect(0,0,1585,992)
+  g.fillStyle='rgba(29,57,97,'+(.1*c.clouds+.17*c.rain)+')';g.fillRect(-8200,-8200,18000,18000)
   for(let i=0;i<4;i++)glow(g,(i*579+t*19)%2600-420,200+i*216,436,'#192b4a34','#1d3b6200')
  }
  lightVillage(g,s,c,t,see,dusk)
@@ -714,7 +719,7 @@ function weather(g,t,c,s,see){
   g.save();g.globalAlpha=c.fog
   const bank=g.createLinearGradient(0,0,0,992)
   bank.addColorStop(0,'#f7ffffb5');bank.addColorStop(.47,'#e5f0f555');bank.addColorStop(1,'#b8e1ff14')
-  g.fillStyle=bank;g.fillRect(0,0,1585,992)
+  g.fillStyle=bank;g.fillRect(-8200,-8200,18000,18000)
   g.scale(1,.17)
   for(let i=0;i<10;i++)glow(g,(i*346+t*14)%2470-396,365+i*504,427,'#f4fffd55','#e7f7ff00')
   g.restore()
@@ -724,8 +729,8 @@ function weather(g,t,c,s,see){
    g.beginPath()
    for(let i=0;i<127*c.snow+12;i++){
     const v=(i*.61803+t*(.049+d*.018+i%4*.004))%1
-    const x=(i*514.71+d*231+1790+v*122*c.wind+sin(i+d+t*1.5)*11)%1790-96
-    const y=v*1040-23
+    const x=(i*514.71+d*231+1790+v*122*c.wind+sin(i+d+t*1.5)*11)%2170-286
+    const y=v*1650-426
     const r=.65+d*.65
     if(!see(x-r,y-r,2*r,2*r))continue
     g.moveTo(x+r,y);g.arc(x,y,r,0,TAU)
@@ -788,11 +793,14 @@ function footprints(g,s,c,t,see){
  g.restore()
 }
 function draw(g,s,nodes,ms,still=false,v) {
- const c=Dairy.climate(s)
+ const c=Dairy.sky?Dairy.sky(s,time):Dairy.climate(s)
  tick(ms,c,still,s)
  const t=time
  const m=g.canvas?.width>0&&g.getTransform?g.getTransform():null
  const see=m?(x,y,w,h)=>m.e+x*m.a<g.canvas.width&&m.e+(x+w)*m.a>0&&m.f+y*m.d<g.canvas.height&&m.f+(y+h)*m.d>0:()=>true
+ const rim=typeof Outskirts==='undefined'?null:Outskirts
+ const env={s,c,t,see,wet:c.wet||0,reduce:still,bounds:v}
+ if(rim)rim.paint(g,env)
  if(see(0,70,280,641))river(g,t,c)
  breeze(g,t,c,see,s.buildings)
  if(see(641,0,166,170))PastureArt.mill(g,s.buildings?724:730,79,73,angle)
@@ -807,6 +815,7 @@ function draw(g,s,nodes,ms,still=false,v) {
   }
  }
  if(typeof Terrain!=='undefined')Terrain.ambient(g,s,t,currentTime,c)
+ if(rim)rim.wet(g,env)
  if(typeof DistrictArt!=='undefined')DistrictArt.paint(g,s,t,c,see,still)
  if(see(82,565,318,124)&&s.cows)trough(g,t,s.feed===0)
  if(s.calf&&see(302,477,132,94)){
@@ -822,7 +831,7 @@ function draw(g,s,nodes,ms,still=false,v) {
   if(opacity>0&&see(x-78*k,y-112*k,156*k,123*k)){
    if(opacity<1){g.save();g.globalAlpha=opacity}
    const affectionate=a.affection??(s.today.cared?.includes(i)&&!s.today.milked)
-   PastureArt.cow(g,i,x,y,k,t,dir,walk,graze,stride,affectionate,s.cows?.[i],a.state)
+   PastureArt.cow(g,i,x,y,k,t,dir,walk,graze,stride,affectionate,s.cows?.[i],a.state,null,a.heading)
    if(opacity<1)g.restore()
   }
   const node=nodes[i]
@@ -834,6 +843,7 @@ function draw(g,s,nodes,ms,still=false,v) {
   }
  }
  const labels=convoy(g,t,c,still,s,see)
+ if(rim)rim.front(g,env)
  swallows(g,t,c)
  weather(g,t,c,s,see)
  if(typeof DistrictArt!=='undefined')DistrictArt.light(g,s,t,c,see,still)

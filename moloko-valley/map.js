@@ -11,7 +11,7 @@ const narrow=()=>innerWidth/innerHeight<1.15
 const limit=(v,a,b)=>Math.max(a,Math.min(b,v))
 const MW=1585,MH=992
 const pct=(x,d)=>Math.round(100000*x/d)/1000
-const esc=s=>String(s).replace(/[<>&"']/g,k=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[k]))
+const esc=s=>String(s).replaceAll('\u0451','е').replaceAll('\u0401','Е').replace(/[<>&"']/g,k=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[k]))
 const legacy=[
  ['farm','Ферма',30.5,35,29,37,21.8],
  ['factory','Молокозавод',65,37.4,30,27,27.7],
@@ -45,7 +45,15 @@ function sites(s){
 let w=0,h=0,x=0,y=0,z=1,cx=.5,cy=.5,drag,ignore=false,state,active='farm',raf=0,previous=0
 let labelCache=null,animals=[],sitesOnScreen=[],places=legacy,motion=null,markup='',view=null,terrainFrame=0
 let quality=1,slow=0,busy=false,following=null,knownJobs=new Set(),shownPlot=null
-let arrival=null,deadline=null
+let arrival=null,deadline=null,overview=false,safeArea=null,compact=false,lightFrames=0
+function usable(){
+ if(safeArea)return safeArea
+ const rect=q=>$(q)?.getBoundingClientRect?.()||{}
+ const hd=rect('#hud header'),ft=rect('#hud footer'),rail=rect('#hud .rail')
+ const w=Math.min(innerWidth,window.visualViewport?.width||innerWidth)
+ const h=Math.min(innerHeight,window.visualViewport?.height||innerHeight)
+ return safeArea=MapLabels.viewport(w,h,hd.bottom||0,ft.top||h,rail,hd.left>34?hd.left:10,w-hd.right>34?w-hd.right:10)
+}
 function reveal(){
  if(!arrival)return
  arrival=null
@@ -54,7 +62,9 @@ function reveal(){
 }
 function progress(){
  if(!arrival)return
- const fraction=Terrain.progress(arrival)
+ const base=$('#valley')
+ const small=base?.complete&&base.naturalWidth&&base.dataset.season===String(Dairy.climate(state).season)
+ const fraction=Terrain.progress(small&&arrival.length>1?arrival.slice(1):arrival)
  if(fraction===1)reveal()
  else $('#journeyBar').style.width=Math.round(fraction*100)+'%'
 }
@@ -69,7 +79,7 @@ function approach(s){
  progress()
  // A stalled remote image cannot freeze a farm. The fallback meadow and
  // every menu remain available while missing layers continue downloading.
- deadline=setTimeout(reveal,4500)
+ deadline=setTimeout(reveal,1600)
 }
 window.addEventListener('online',()=>{if(state&&graphics&&typeof Terrain!=='undefined')Terrain.reconnect()})
 const lookup=id=>places.find(p=>p[0]===id||p[8]===id)
@@ -79,10 +89,11 @@ function siteMarkup([id,name,X,Y,W,H,L,action=id,lot='',level=0]){
  const css=['site',on?'on':'',muted?'rural':'',empty?'vacant':'',lot&&state.building?.id===lot?'building':''].join(' ')
  const tagY=empty?50:((L-Y)*100/H+50)
  const title=empty?'Построить · '+name:id==='farm'?'Ферма на карте':name
- const text=empty?'<b>+</b><span>'+name+'</span>':name
+ const pic={farm:'cow',mill:'mill',field:'hay',factory:'plant',warehouse:'case',orders:'market',lab:'lab',garage:'truck'}[id]||'tools'
+ const text=empty?'<b>+</b><span>'+name+'</span>':'<img class="pin-image" alt="" src="'+asset(pic)+'"><span class="pin-title">'+name+'</span>'+(muted&&!level?'<em aria-hidden="true">+</em>':'')
  const rank=level>1&&!empty?'<span aria-hidden="true" class="levels">'+'<b></b>'.repeat(level)+'</span>':''
  const point=on&&!empty?'<i aria-hidden="true">!</i>':''
- return '<button aria-label="'+esc(title)+'" data-act="'+action+'" data-landmark="'+id+'" data-building="'+lot+'" class="'+css+'" style="left:'+X+'%;top:'+Y+'%;width:'+W+'%;height:'+H+'%;--tag-y:'+tagY+'%"><span class="tag">'+text+rank+point+'</span></button>'
+ return '<button aria-label="'+esc(title)+'" data-act="'+action+'" data-landmark="'+id+'" data-building="'+lot+'" class="'+css+'" style="left:'+X+'%;top:'+Y+'%;width:'+W+'%;height:'+H+'%;--tag-y:'+tagY+'%"><span class="leader" aria-hidden="true"></span><span class="tag">'+text+rank+point+'</span></button>'
 }
 function controls(s){
  const cows=s.cows||Dairy.names.slice(0,Dairy.herd(s)).map((name,id)=>({name,id}))
@@ -95,14 +106,14 @@ function controls(s){
  markup=html;targets.innerHTML=html;labelCache=null
  animals=document.querySelectorAll('#targets .animal')
  sitesOnScreen=Array.from(document.querySelectorAll('#targets .site'),el=>({
-  data:lookup(el.dataset.landmark),el,tag:el.querySelector('.tag')
+  data:lookup(el.dataset.landmark),el,tag:el.querySelector('.tag'),leader:el.querySelector('.leader')
  }))
  for(const el of animals)el.classList.toggle('following',el.dataset.act==='cow:'+following)
 }
 function labelMetrics(){
  const rect=q=>$(q)?.getBoundingClientRect?.()||{}
  const header=rect('#hud header'),footer=rect('#hud footer')
- const frame={width:innerWidth,height:innerHeight,top:header.bottom||0,bottom:footer.top||innerHeight,
+ const frame={width:innerWidth,height:innerHeight,insetL:header.left>34?header.left:0,insetR:innerWidth-header.right>34?innerWidth-header.right:0,top:header.bottom||0,bottom:footer.top||innerHeight,
   blocks:[rect('#hud .rail'),rect('#enroute')].filter(r=>r.width&&r.height)}
  const items=sitesOnScreen.filter(v=>v.data&&v.tag).map(({data,el,tag})=>{
   const [id,,X,Y,,,L]=data
@@ -114,10 +125,14 @@ function labelMetrics(){
 function layoutTags(){
  if(!sitesOnScreen.length)return
  if(!labelCache)labelCache=labelMetrics()
- const positions=MapLabels.arrange(labelCache.items,labelCache.frame,{w,h,x,y})
- for(const {tag,data,el} of sitesOnScreen){
+ const positions=MapLabels.arrange(labelCache.items,labelCache.frame,{w,h,x,y,compact})
+ for(const {tag,data,el,leader} of sitesOnScreen){
   const p=data&&positions[data[0]]
   if(!p)continue
+  if(leader&&compact){
+   leader.style.width=(p.length>25?p.length-17:0)+'px'
+   leader.style.transform='rotate('+(p.angle||0)+'rad)'
+  }
   tag.style.marginLeft=p.dx+'px'
   tag.style.marginTop=p.dy+'px'
   tag.style.setProperty('--tip-x',p.pin+'px')
@@ -125,11 +140,16 @@ function layoutTags(){
  }
 }
 function frame(soft=false){
- const W=innerWidth,H=innerHeight
- const bw=Math.max(W,H*MW/MH),bh=bw*MH/MW
- const width=Math.round(bw*z),height=Math.round(bh*z)
- const left=limit(W/2-width*cx,W-width,0),top=limit(H/2-height*cy,H-height,0)
- cx=(W/2-left)/width;cy=(H/2-top)/height
+ const f=usable()
+ z=overview?f.fit:limit(z,f.fit,3.5)
+ const width=Math.round(f.base*z),height=Math.round(width*MH/MW)
+ const p=MapLabels.bounds(f,width,height,overview?.5:cx,overview?.47:cy)
+ const left=p.x,top=p.y
+ cx=(f.x-left)/width;cy=(f.y-top)/height
+ const next=width<850
+ if(next!==compact){compact=next;targets.classList.toggle('compact',compact);labelCache=null}
+ const fit=$('[data-act="whole"]')
+ fit?.setAttribute?.('aria-pressed',String(overview));fit?.setAttribute?.('aria-label',overview?'Ближе к ферме':'Вся долина')
  if(soft&&w&&graphics&&!reduce()&&Math.abs(w-width)+Math.abs(h-height)+Math.abs(x-left)+Math.abs(y-top)>.3){
   motion={from:[w,h,x,y],to:[width,height,left,top],start:performance.now()}
   return
@@ -157,12 +177,14 @@ function center(id,force=false){
  }
  const dest=lookup(id)
  if(!force&&z===1&&!narrow()&&h<=innerHeight*1.13)return
+ if(overview||z<.95){overview=false;z=1}
  cx=dest?dest[2]/100:.45
- cy=z>1||h>innerHeight*1.13?dest?.[3]/100||.49:.49
+ cy=dest?dest[3]/100:.46
  if(id==='farm'){cx=.273;cy=z>1?.55:.5}
  frame(true)
 }
 function focusProject(id){
+ overview=false
  if(!state||typeof DistrictArt==='undefined')return
  const loc=DistrictArt.focus(id)
  if(!loc)return
@@ -172,6 +194,7 @@ function focusProject(id){
  frame(true)
 }
 function focusCow(id){
+ overview=false
  if(!state?.cows?.some(c=>c.id===id))return
  detach();following=id;Landscape.watch(id)
  for(const el of animals)el.classList.toggle('following',el.dataset.act==='cow:'+id)
@@ -181,6 +204,7 @@ function focusCow(id){
  frame(true)
 }
 function watchJob(id){
+ overview=false
  if(!state)return
  const at=Dairy.now(state)
  const activeJobs=state.jobs.filter(j=>j.start<=at&&at<j.end)
@@ -206,16 +230,21 @@ function watchJob(id){
 }
 function adjust(factor,atX=innerWidth/2,atY=innerHeight/2,soft=true){
  detach()
- const zoom=limit(z*factor,1,3.25)
+ const f=usable(),zoom=limit(z*factor,f.fit,3.5)
  if(z===zoom||!w)return
- cx+=(atX-innerWidth/2)*(1-z/zoom)/w
- cy+=(atY-innerHeight/2)*(1-z/zoom)/h
- z=zoom;frame(soft)
+ const wx=(atX-x)/w,wy=(atY-y)/h
+ cx=wx+(f.x-atX)/(f.base*zoom)
+ cy=wy+(f.y-atY)/(f.base*zoom*MH/MW)
+ overview=zoom===f.fit;z=zoom;frame(soft)
+}
+function whole(){
+ if(overview)return reset()
+ detach();overview=true;cx=.5;cy=.47;frame(true)
 }
 function reset(){
  if(shownPlot&&state){shownPlot=null;places=sites(state);controls(state)}
- detach();z=1;cx=narrow()?(active==='farm'?.268:(lookup(active)?.[2]||27)/100):.5
- cy=.476;frame(true)
+ detach();overview=false;z=1;cx=narrow()?(active==='farm'?.298:(lookup(active)?.[2]||27)/100):.5
+ cy=.452;frame(true)
 }
 
 const pointers=new Map()
@@ -224,8 +253,9 @@ camera.addEventListener('pointerdown',e=>{
  detach()
  if(e.button!==0||!state)return
  if(motion){
-  motion=null;cx=(innerWidth/2-x)/w;cy=(innerHeight/2-y)/h
-  z=w/Math.max(innerWidth,innerHeight*MW/MH)
+  const f=usable()
+  motion=null;cx=(f.x-x)/w;cy=(f.y-y)/h
+  z=w/f.base;overview=false
  }
  pointers.set(e.pointerId,[e.clientX,e.clientY])
  if(pointers.size===2){
@@ -247,6 +277,7 @@ camera.addEventListener('pointermove',e=>{
  if(!drag||drag.id!==e.pointerId)return
  const a=e.clientX-drag.a,b=e.clientY-drag.b
  if(!ignore&&Math.hypot(a,b)<6)return
+ if(overview){overview=false;const f=usable();drag.cx=(f.x-x)/w;drag.cy=(f.y-y)/h}
  camera.classList.add('dragging');ignore=true
  if(!camera.hasPointerCapture?.(e.pointerId))camera.setPointerCapture(e.pointerId)
  cx=drag.cx-a/w;cy=drag.cy-b/h;frame()
@@ -258,6 +289,11 @@ function release(e){
 }
 window.addEventListener('pointerup',release);window.addEventListener('pointercancel',release)
 camera.addEventListener('click',e=>{if(ignore&&e.detail){e.preventDefault();e.stopPropagation();ignore=false}},true)
+camera.addEventListener('dblclick',e=>{
+ if(!state||e.target.closest?.('button'))return
+ e.preventDefault()
+ adjust(1.64,e.clientX,e.clientY)
+})
 camera.addEventListener('wheel',e=>{
  detach()
  e.preventDefault()
@@ -265,7 +301,16 @@ camera.addEventListener('wheel',e=>{
  adjust(Math.exp(-limit(e.deltaY,-70,70)*.0028),e.clientX,e.clientY,false)
 },{passive:false})
 document.fonts?.ready.then(()=>{if(state){labelCache=null;layoutTags()}})
-window.addEventListener('resize',()=>{if(state){labelCache=null;quality=1;frame();if(z===1&&narrow())center(active,true)}})
+function refit(){
+ safeArea=labelCache=null
+ if(state){quality=1;frame()}
+}
+window.addEventListener('resize',refit)
+window.visualViewport?.addEventListener('resize',refit)
+if(window.ResizeObserver){
+ const observer=new ResizeObserver(refit)
+ for(const selector of ['#hud header','#hud footer','#hud .rail','#enroute'])if($(selector))observer.observe($(selector))
+}
 function burst(id,label,pic){
  const p=lookup(id)||places[0]
  const el=document.createElement('div');el.className='burst'
@@ -293,7 +338,7 @@ function paint(ms=performance.now()){
  if(!state||!graphics)return
  const W=innerWidth,H=innerHeight
  if(!W||!H)return
- const ratio=Math.min(Math.max(1,quality*(window.devicePixelRatio||1)),2.75,Math.sqrt(5500000/W/H))
+ const ratio=Math.min(Math.max(1,quality*(window.devicePixelRatio||1)),3,Math.sqrt(6800000/W/H))
  const pw=Math.round(W*ratio),ph=Math.round(H*ratio)
  if(cv.width!==pw||cv.height!==ph){cv.width=pw;cv.height=ph}
  cv.style.width=W+'px';cv.style.height=H+'px'
@@ -305,10 +350,11 @@ function paint(ms=performance.now()){
  }else{
   const point=Landscape.focus()
   if(point&&!drag&&!reduce()&&(w>W*1.05||h>H*1.12)){
-   const dx=limit(W*.5-w*point.x/MW,W-w,0),dy=limit(H*.55-h*point.y/MH,H-h,0)
+   const f=usable(),goal=MapLabels.bounds(f,w,h,point.x/MW,(point.y-28)/MH)
+   const dx=goal.x,dy=goal.y
    const u=x+(dx-x)*.16,v=y+(dy-y)*.16
    if(Math.abs(u-x)+Math.abs(v-y)>.15){
-    cx=(W/2-u)/w;cy=(H/2-v)/h;place(w,h,u,v)
+    cx=(f.x-u)/w;cy=(f.y-v)/h;place(w,h,u,v)
    }
   }
  }
@@ -334,10 +380,13 @@ function draw(ms){
  const elapsed=performance.now()-start
  slow=limit(slow+(elapsed>22?2:-1),0,45)
  if(slow>38){
-  if(quality*(window.devicePixelRatio||1)>1.12)quality=Math.max(.45,quality*.82)
+  if(quality*(window.devicePixelRatio||1)>1.12)quality=Math.max(.62,quality*.87)
   busy=true;slow=8
  }
- if(!slow&&elapsed<11)busy=false
+ if(!slow&&elapsed<13){
+  busy=false
+  if(++lightFrames>75&&quality<1){quality=Math.min(1,quality+.075);lightFrames=0}
+ }else lightFrames=0
 }
 function animate(){
  if(!graphics||!state||document.hidden)return
@@ -348,20 +397,20 @@ function render(s,next){
  const changed=state!==s
  if(changed){
   Landscape.reset();shownPlot=null;quality=1;busy=false;slow=previous=0;following=null
-  motion=null;z=1;cx=narrow()?.268:.5;cy=.476
+  motion=null;overview=false;z=1;cx=narrow()?.298:.5;cy=.452
  }
  state=s;active=next??'farm';places=sites(s)
  if(graphics&&s.buildings&&typeof Terrain!=='undefined'){
   Terrain.attach($('#additions'),refreshTerrain)
   if(changed)approach(s)
  }
- labelCache=null;controls(s)
+ safeArea=labelCache=null;controls(s)
  if(!motion||reduce())frame()
  else layoutTags()
  const fresh=s.jobs?.find(j=>!knownJobs.has(j.id)&&Landscape.routes[j.type]&&j.start<=Dairy.now(s))
  knownJobs=new Set(s.jobs?.map(j=>j.id))
  if(!reduce()){
-  if(!changed&&fresh&&!drag&&narrow())watchJob(fresh.id)
+  if(!changed&&fresh&&!drag&&narrow()&&!overview)watchJob(fresh.id)
   if(changed)paint(performance.now())
   animate()
  }
@@ -377,9 +426,10 @@ function suspend(){
  detach();Landscape.reset()
  if(typeof Terrain!=='undefined')Terrain.suspend?.()
  if(typeof DistrictArt!=='undefined')DistrictArt.clear()
+ if(typeof Outskirts!=='undefined')Outskirts.clear()
 }
 if(typeof DistrictArt!=='undefined')DistrictArt.ready(()=>{if(state&&graphics&&reduce())paint()})
 document.addEventListener('visibilitychange',animate)
 media.addEventListener?.('change',()=>{if(state&&reduce())frame();else animate()})
-return {render,center,reset,adjust,burst,drive,reduce,paint,focusCow,focusProject,watchJob,suspend,arriving:()=>!!arrival}
+return {render,center,reset,whole,adjust,burst,drive,reduce,paint,focusCow,focusProject,watchJob,suspend,arriving:()=>!!arrival}
 })()

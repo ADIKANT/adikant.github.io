@@ -10,7 +10,7 @@ const achievements=[
  ['mill','Мастер мельницы','Набрать 90 очков за помол',90,s=>s.minis?.mill||0],
  ['list','Можно положиться','Пять дней поставок без штрафов',5,s=>Math.max(s.streak,s.bestStreak)],
  ['market','Ярмарочная звезда','Открыть лавку в пять разных дней',5,s=>s.total.fairs],
- ['journal','Прочное партнёрство','Выполнить три поставки по договору',3,s=>s.total.series],
+ ['journal','Прочное партнерство','Выполнить три поставки по договору',3,s=>s.total.series],
  ['lab','Вкус долины','Открыть все рецепты',D.products.length,s=>s.recipes.length],
  ['p10','Большой выбор','Продать каждый вид продукции',D.products.length,s=>s.total.brands.length],
  ['star','На все руки','Пройти все семь мини-игр',7,s=>Object.keys(s.minis||{}).length],
@@ -19,9 +19,9 @@ const achievements=[
  ['trophy','Золотая долина','Улучшить все семь зданий',21,s=>D.sum(Object.values(s.buildings),v=>v)],
  ['p8','Дебют в лиге','Получить призовое место в кубке',1,s=>D.sum(s.league?.cups||[],n=>n)],
  ['trophy','Кубок долины','Занять первое место три раза',3,s=>s.league?.cups[0]||0],
- ['cow','Мой любимый луг','Побывать на десяти прогулках с бурёнками',10,s=>D.sum(s.cows,c=>c.outings||0)],
+ ['cow','Мой любимый луг','Побывать на десяти прогулках с буренками',10,s=>D.sum(s.cows,c=>c.outings||0)],
  ['trophy','Обаяние долины','Получить золотую ленту выставки',1,s=>s.cows.some(c=>c.ribbon===2)?1:0],
- ['journal','Нас здесь знают','Заслужить доверие трёх магазинов',3,s=>s.clients?.filter(c=>c.trust>=55).length||0],
+ ['journal','Нас здесь знают','Заслужить доверие трех магазинов',3,s=>s.clients?.filter(c=>c.trust>=55).length||0],
  ['star','Любимцы долины','Собрать знаки всех шести магазинов за витрины',6,s=>D.sealCount(s)],
  ['van','Один рейс на четверых','Развезти четыре заказа одной машиной',4,s=>s.tours?.max||0]
 ]
@@ -59,7 +59,7 @@ function leagueMorning(s){
   recent.unshift({until:l.until,p:l.p,rank,sold})
   if(s.replay?.week===l.start&&s.replay.rank===undefined){
    Object.assign(s.replay,{rank,count:sold[0],seal:!!D.currentShelf(s)?.sealed})
-   D.note(s,'Реванш · '+(rank&&rank<=3?'пьедестал ваш!':'кубок завершён.')+' Продано '+sold[0]+' ящ.','trophy')
+   D.note(s,'Реванш · '+(rank&&rank<=3?'пьедестал ваш!':'кубок завершен.')+' Продано '+sold[0]+' ящ.','trophy')
   }
   recent.length=Math.min(recent.length,8)
   if(rank&&rank<=3){

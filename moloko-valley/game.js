@@ -1,6 +1,6 @@
 // Browser controller. Only this layer connects player input and the simulation clock.
 'use strict'
-const pages={weekResult,tour,ride,cherry,buyers,showcase,reviewPlan,team,outing,showWinner,textFarm,lineView,about,river:riverPage,village,slots,confirmSlot,restore,setup,firstCow,legacy,shop,farm,cow:cowPage,skills,renameCow:renamePage,
+const pages={workshop,eveChoice,yard,surplus,neighborsPage,weekResult,tour,ride,cherry,buyers,showcase,reviewPlan,team,outing,showWinner,textFarm,lineView,about,river:riverPage,village,slots,confirmSlot,restore,setup,firstCow,legacy,shop,farm,cow:cowPage,skills,renameCow:renamePage,
  field,mill:millPage,upgrades,build:buildPage,factory,warehouse,lot:lotPage,lab:labPage,staff:staffPage,buy:supplies,
  orders,order:orderPage,logistics,garage,planner,market,competition,cup,spot,fair,contract:contractPage,negotiate,
  mini:miniPage,result:resultPage,weather:weatherPage,event:eventPage,end:endPage,morning,finance,loan,profile,journal,manual,settings,map:directory}
@@ -35,6 +35,8 @@ function hud(){
  const advice=s.guide||s.story?.chosen===null
  const title=!advice?'День '+s.day:g.training?g.i===6?'Обучение пройдено':'Обучение · '+(g.i+1)+' из 6':s.story?.chosen===null?'Новости долины':'Совет Ани'
  const actionTitle=advice?g.title:'Дневник фермы'
+ $('#taskAudio').hidden=!advice
+ $('#taskAudio').innerHTML=icon('sound')
  $('#task').dataset.act=advice?'guide':'journal'
  $('#task').innerHTML='<span class="portrait">'+img(advice?'guide':'journal','')+'</span><span class="mission">'+small(title)+'<strong>'+safe(actionTitle)+'</strong>'+
   (g.training?'<span class="steps">'+Array.from({length:6},(_,i)=>'<i class="'+(i<g.i?'done':i===g.i?'current':'')+'"></i>').join('')+'</span>':'')+'</span>'
@@ -52,7 +54,7 @@ function followTime(minutes,manual=false){
  const changed=moment<=D.now(s)||s.seq!==seq,slot=D.climate(s).slot!==D.climate(s,d).slot
  if(changed||slot||manual||s.today.minutes===839){
   hud();persist()
-  if(slot)GameAudio.environment()
+  if(slot||changed)GameAudio.environment()
   const entry=s.journal[0]
   if(s.total.ship>last){
    sound('sell')
@@ -92,7 +94,7 @@ function openGamePage(id,param,replace=false){
  case 'order':opt.orderId=numId;break
  case 'build':opt.key=param;break
  case 'lot':opt.lotId=numId; break
- case 'shop':Object.assign(opt,{breed:0,coat:0,name:D.names[(s.nextCow-1)%D.names.length]});break
+ case 'shop':Object.assign(opt,{breed:0,coat:0,name:D.nickname(s,s.nextCow),roll:0});break
  case 'lab':opt.p=param!==undefined?numId:s.research?.p??learnOrder.find(i=>!s.recipes.includes(i))??0;break
  case 'competition':opt.p=param===undefined?0:numId;break
  case 'contract':
@@ -116,6 +118,9 @@ function act(action){
   if(!['plus','minus','view','center'].includes(id))clearJourney()
  }
  switch(id){
+ case 'gotIt':
+  if(view.id===a&&!s.tips.includes('help:'+a)){s.tips.push('help:'+a);persist();render(true)}
+  return
  case 'close':closePanel();return
  case 'back':back();return
  case 'about':show('about');return
@@ -123,6 +128,8 @@ function act(action){
  case 'loadCherry':pendingFarm=ValleySaves.validate(CherryFarm());return show('slots',{replaceMode:'import'})
  case 'river':show('river');return
  case 'loadRiver':pendingFarm=ValleySaves.validate(RiverFarm());show('slots',{replaceMode:'import'});return
+ case 'speakTask':return speakMission()
+ case 'speak':return GameAudio.speak(a)
  case 'audio':
   audioOn=!audioOn;ambienceOn=audioOn;coverOverride=audioOn
   if(audioOn)GameAudio.unlock()
@@ -133,7 +140,18 @@ function act(action){
   return act((vault.records[i]?'confirmSlot:':'setup:')+i)
  }
  case 'slots':show('slots');return
- case 'setup':draft={name:['Ромашково','Луговая','Тихий берег'][k],cow:D.names[k],breed:0,coat:0,slot:k};show('setup');return
+ case 'setup':{
+  const seed=randSeed()
+  draft={name:['Ромашково','Луговая','Тихий берег'][k],seed,roll:0,cow:D.nickname({seed,cows:[]},1),breed:0,coat:0,slot:k}
+  return show('setup')
+ }
+ case 'renameRandom':{
+  const shop=view.id==='shop',v=shop?view:draft
+  const source=shop?s:{seed:v.seed,cows:[]},previous=$('#nickname').value
+  let name=D.nickname(source,shop?s.nextCow:1,++v.roll)
+  if(previous===name)name=D.nickname(source,shop?s.nextCow:1,++v.roll)
+  v[shop?'name':'cow']=name;render(true);return
+ }
  case 'firstBarn':
   draft.name=D.clean($('#farmname').value)||draft.name
   show('firstCow');return
@@ -145,8 +163,8 @@ function act(action){
   render(true);return
  }
  case 'startFarm':{
-  draft.cow=D.clean($('#nickname').value,18)||D.names[draft.breed]
-  const seed=globalThis.crypto?.getRandomValues?.(new Uint32Array(1))[0]??Date.now()
+  draft.cow=D.clean($('#nickname').value,18)||D.nickname({seed:draft.seed,cows:[]},1,draft.roll)
+  const seed=draft.seed
   return enterFarm(draft.slot,D.create(seed,{...draft,build:true}),true)
  }
  case 'enter':return enterFarm(k)
@@ -155,6 +173,9 @@ function act(action){
  case 'readText':return readFarmText()
  case 'download':downloadFarm(k);return
  case 'import':$('#importFarm').click();return
+ case 'salvage':return downloadFarm(k,'raw')
+ case 'oldfile':return downloadFarm(k,'original')
+ case 'original':if(vault.originals[k]){pendingFarm=ValleySaves.validate(vault.originals[k]);show('restore',{slot:k})}return
  case 'backup':pendingFarm=vault.records[k]?.backup;if(pendingFarm)show('restore',{slot:k});return
  case 'apply':if(pendingFarm)return enterFarm(k,pendingFarm,true);return
  case 'confirmSlot':case 'restore':return openGamePage(id,a)
@@ -180,6 +201,11 @@ function act(action){
  }
  case 'salesDays':return update({span:k})
  case 'salesAll':return update({all:!!k})
+ case 'village':
+  if(Number.isInteger(k)){
+   s.tips=[...s.tips.filter(t=>!t.startsWith('project:')),'project:'+s.day];persist();hud()
+  }
+  return show('village',{districtId:Number.isInteger(k)?k:undefined})
  case 'district':return update({districtId:k})
  case 'invest':if(D.invest(s,k)){sound('new');refresh('Первый шаг сделан.','trophy')}return
  case 'weekResult':return show('weekResult',{index:k})
@@ -225,6 +251,7 @@ function act(action){
  case 'focusProject':closePanel();Valley.focusProject(k);return
  case 'focusCow':closePanel();Valley.focusCow(k);return
  case 'view':mapScreen.classList.toggle('scenic');return
+ case 'whole':Valley.whole();return
  case 'center':Valley.reset();return
  case 'plus':case 'minus':Valley.adjust(id==='plus'?1.32:1/1.32);return
  case 'speed':
@@ -234,6 +261,8 @@ function act(action){
  case 'fast':advanceNext();return
  case 'guide':{
   const g=guideStep()
+  const visit=g.action.startsWith('lab:')?'study':g.action==='finance'?'reserve':g.action==='surplus'?'spare':''
+  if(visit)s.tips=[...s.tips.filter(t=>!t.startsWith(visit+':')),visit+':'+s.day]
   if(g.action==='shop'&&!s.tips.includes('shop'))s.tips.push('shop')
   if(g.action==='build:works'&&!s.tips.includes('plant'))s.tips.push('plant')
   if(g.action==='build:lab'&&!s.tips.includes('lab'))s.tips.push('lab')
@@ -254,14 +283,33 @@ function act(action){
   ;(c||s).name=val
   persist();hud();return back()
  }
- case 'pet':if(D.pet(s,k)){sound('moo');refresh('Доверие растёт!','cow')}return
+ case 'pet':if(D.pet(s,k)){sound('moo');refresh('Доверие растет!','cow')}return
  case 'rest':if(D.rest(s,k))refresh('Корова отдохнула.','cow');return
  case 'point':if(D.skill(s,k,Number(b)))refresh('Навык улучшен.','star');return
+ case 'tidy':if(D.tidy(s,k)){sound('success');refresh(s.today.tidy.length===3?'Во дворе чисто!':'Убрали!','hay')}return
+ case 'rawQty':return update({n:k})
+ case 'sellMilk':{
+  const q=D.rawQuote(s,k)
+  return success(D.sellRaw(s,k),'Сыроварня приняла '+k+' л · '+rub(q.value),'coin','warehouse','+'+rub(q.value))
+ }
+ case 'askMove':return update({confirm:true})
+ case 'cancelMove':if(s.movingCow){delete s.movingCow;if(s.visit?.type==='cow')s.visit.taken=false;view.confirm=false;refresh('Переезд отменен.','cow')}return
+ case 'visitYes':
+  if(s.visit?.type==='cow'&&!view.confirm)return
+  if(D.acceptVisit(s)){
+   if(s.visit.type==='raw'){hud();persist();return show('surplus')}
+   refresh('Договорились!','barn')
+  }return
+ case 'bringHome':return show('neighborsPage',{cowId:k})
+ case 'buyBack':return success(D.buyBack(s,k),'Снова дома!','cow','farm','+1')
  case 'purchase':{
-  const name=D.clean($('#nickname').value,18)||D.names[(s.nextCow-1)%D.names.length]
+  const name=D.clean($('#nickname').value,18)||D.nickname(s,s.nextCow)
   if(success(D.purchase(s,view.breed,name,view.coat),name+' в стаде!','cow','farm','+1'))Valley.focusCow(s.cows.at(-1).id)
   return
  }
+ case 'workshop':return workshopStart(Number.isInteger(k)?k:p)
+ case 'curd':return workshopStart(7,true)
+ case 'labPart':case 'labPick':case 'labStep':case 'tasteTest':case 'labVendor':case 'fundLab':return workshopAction(id,k,b)
  case 'mini':case 'easy':return beginRound(a,b===undefined?undefined:Number(b),id==='easy')
  case 'confirmTrip':{
   const go=currentResult?.go
@@ -273,19 +321,19 @@ function act(action){
  case 'resultNext':return resultNext()
  case 'herdMilk':{
   const q=D.milkInfo(s).qty
-  return success(D.milk(s),'Молоковоз везёт '+q+' л на завод.','milk','farm','+'+q+' л')
+  return success(D.milk(s),'Молоковоз везет '+q+' л на завод.','milk','farm','+'+q+' л')
  }
  case 'buildNow':
   if(success(D.build(s,a),'Бригада начала работу.','tools'))Valley.center(atSite[a],true)
   return
- case 'harvest':return success(D.harvest(s),'Трактор везёт сено в коровник.','hay','field','+'+s.today.harvested+' кг')
+ case 'harvest':return success(D.harvest(s),'Трактор везет сено в коровник.','hay','field','+'+s.today.harvested+' кг')
  case 'less':case 'more':case 'max':return update({n:id==='max'?k:Math.max(1,n+(id==='less'?-1:1))})
  case 'makeChoice':return update({p:k,n:1})
  case 'premium':case 'ordinary':return update({select:id==='premium'})
  case 'tech':return update({track:k})
  case 'launch':{
   const r=s.research
-  if(r&&D.launch(s)){persist();hud();sound('new');show('factory',{p:r.p,n:1},true);toast('Можно выпускать!','p'+r.p)}
+  if(r&&D.launch(s)){persist();hud();sound('new');show('factory',{p:r.p,n:1,select:r.sample===1},true);toast('Можно выпускать!','p'+r.p)}
   return
  }
  case 'produce':
@@ -314,20 +362,27 @@ function act(action){
  case 'vendor':return update({vendor:k,n:Math.max(1,Math.min(n,D.supply(s,k,view.kind).max))})
  case 'purchaseSupply':{
   const m=D.materials[view.kind],q=D.buyInfo(s,view.vendor,view.kind,n)
+  if(view.experiment&&historyStack.at(-1)?.id==='workshop'&&!q.why&&D.buy(s,view.vendor,view.kind,n)){
+   hud();persist();back();toast(m.name+' · заказ принят',m.pic);return
+  }
   return success(D.buy(s,view.vendor,view.kind,n),m.name+' · '+q.qty+' '+m.unit+(q.day===s.day?' в пути':' привезут в день '+q.day),m.pic)
  }
- case 'mode':return update({mode:a})
- case 'route':return update({route:a})
+ case 'mode':case 'route':{
+  const a0=D.delivery(s,orderFor(view.orderId),view.mode,view.route)
+  return update({mode:a0.mode,route:a0.route,[id]:a,expanded:true})
+ }
+ case 'bestTrip':return update({mode:undefined,route:undefined,expanded:true})
  case 'accept':if(D.accept(s,k))refresh('Заказ принят.','list');return
  case 'ship':{
-  const o=orderFor(k),info=D.shipInfo(s,o,view.mode,view.route)
-  if(success(D.ship(s,k,view.mode,view.route),'Машина прибудет в '+eta(info.end),'truck')){Valley.watchJob(s.jobs.find(j=>j.order?.id===k)?.id);sound('drive')}
+  const o=orderFor(k),info=D.delivery(s,o,view.mode,view.route)
+  if(success(D.ship(s,k,info.mode,info.route),'Машина прибудет в '+eta(info.end),'truck')){Valley.watchJob(s.jobs.find(j=>j.order?.id===k)?.id);sound('drive')}
   return
  }
  case 'cookFor':{
   const o=orderFor(k)
   if(!o)return show('orders')
-  const short=D.shipInfo(s,o).short
+  const short=D.need(s,o)
+  if(!short)return D.waiting(s,o.p,D.standard(o))?show('watch'):show('order',{orderId:k})
   if(D.raw(s)<pr(o.p).raw&&s.day===1&&D.unmilked(s).length)return act('cow:'+D.unmilked(s)[0].id)
   return show('factory',{p:o.p,n:Math.max(1,short),select:D.plan(s,o.p,Math.max(1,short)).quality<D.standard(o)})
  }
@@ -336,11 +391,12 @@ function act(action){
  case 'priceMark':return changePrice(k)
  case 'sellSpot':return success(D.spot(s,p,view.markup||0),'Оптовики забирают товар.','truck')
  case 'stall':return success(D.fair(s,p,n),'Ярмарка открыта.','market')
- case 'borrow':case 'pay':if(D.credit(s,id==='pay'))refresh(id==='pay'?'Платёж внесён.':'Деньги в кассе.','coin');return
+ case 'borrow':case 'pay':if(D.credit(s,id==='pay'))refresh(id==='pay'?'Платеж внесен.':'Деньги в кассе.','coin');return
  case 'decide':if(D.decide(s,k)){D.note(s,D.events[s.story.id].name+' · '+(k?D.events[s.story.id].choice:'Без участия'),'journal')
   if(s.showAward?.day===s.day){persist();hud();sound('success');return show('showWinner',{},true)}
   success(true,'Решение принято.','journal')}return
- case 'tomorrow':
+ case 'skipDecision':case 'tomorrow':
+  if(s.story?.chosen===null&&(id!=='skipDecision'||view.id!=='eveChoice'))return show('eveChoice')
   persist();D.closeDay(s);persist();closePanel();hud();Valley.reset();sound('new');GameAudio.environment();show('morning');return
  default:
   if(Object.hasOwn(pages,id))openGamePage(id,a)
@@ -351,12 +407,19 @@ document.addEventListener('click',e=>{
  const button=e.target.closest?.('button[data-act]')
  if(!button||button.disabled||e.defaultPrevented)return
  GameAudio.unlock()
- if(button.dataset.act!=='audio')sound('click')
+ if(button.dataset.act!=='audio'&&!button.dataset.act.startsWith('speak'))sound('click')
  act(button.dataset.act==='build'&&button.dataset.building?'build:'+button.dataset.building:button.dataset.act)
 })
 root.addEventListener('cancel',e=>{e.preventDefault();closePanel()})
 root.addEventListener('click',e=>{if(e.target===root)closePanel()})
+root.addEventListener('change',e=>{if(e.target.dataset?.volume)persist();if(e.target.id==='rawVolume')update({n:+e.target.value})})
 root.addEventListener('input',e=>{
+ const control=e.target.dataset?.volume
+ if(control&&Object.hasOwn(GameAudio.presets,control)&&s){
+  const value=D.clamp(Number(e.target.value),0,100)
+  s.mix={...s.mix,[control]:value};e.target.nextElementSibling.textContent=value+'%'
+  GameAudio.environment();return
+ }
  if(e.target.id!=='markup')return
  changePrice(Number(e.target.value))
 })

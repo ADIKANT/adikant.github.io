@@ -8,7 +8,7 @@ const percent=x=>clamp(round(x),0,100)
 const formatter=new Intl.NumberFormat('ru-RU')
 const num=n=>formatter.format(n)
 const rub=n=>num(n)+' ₽'
-const text=x=>String(x??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))
+const text=x=>String(x??'').replaceAll('\u0451','е').replaceAll('\u0401','Е').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))
 const names=['Сено','Морковь','Яблоко']
 const paths=['short','safe','fast'],routeNames=['Напрямик','Шоссе','Экспресс']
 const routes={
@@ -54,7 +54,7 @@ function milkPosition(m,t){
 }
 // Adjacent beats never overlap, even with a fully trusting cow. The hand
 // slider retains its position on each beat for an equivalent untimed path.
-function milkGoal(m){return [30,70,31,68,24,66][m.scores.length%milkSteps]}
+function milkGoal(m){return m.rhythm[m.scores.length%milkSteps]}
 function milkWidth(m){return 13+round(m.trust/25)}
 function millSpeed(wind,sail,grain){return round(42+(wind+5)*(sail+1)*2.1-grain*13)}
 const rpm=m=>millSpeed(m.winds[m.scores.length],m.sail,m.grain)
@@ -74,18 +74,18 @@ function track(m){
  ]
  const poor=[
   [rain?'Лужи у мельницы':'Кочки у мельницы','В кузове позвякивают бутылки.',0],
-  m.c.bridge?['Каменный мост','Стройка позади. Едем без рывков до конца моста.',1]:['Деревянный мост','Под колёсами старые доски.',0],
-  ['Озёрная тропа','Дорога вьётся вдоль камышей.',1],
+  m.c.bridge?['Каменный мост','Стройка позади. Едем без рывков до конца моста.',1]:['Деревянный мост','Под колесами старые доски.',0],
+  ['Озерная тропа','Дорога вьется вдоль камышей.',1],
   ['Переезд у леса','На стыках рельсов кузов может подскочить.',0]
  ]
  const good=[
   ['Медовая поляна','Впереди свободная прямая.',2],
   ['Новый виадук','Сухой асфальт, отличная видимость.',2],
-  ['Подъём у сосен','Держите тягу без рывков.',1],
+  ['Подъем у сосен','Держите тягу без рывков.',1],
   ['Южный обход','Длинный пустой участок после развязки. Можно наверстать время.',2]
  ]
  const start=choose(m.route==='short'?poor:good)
- const sky=snow?['Снежный занос','Снег замёл колею. Берегите груз.',0]:
+ const sky=snow?['Снежный занос','Снег замел колею. Берегите груз.',0]:
    fog?['Туман в низине','Свет фар едва пробивается сквозь дымку.',0]:
    rain?['Дождь у реки','На мокрой дороге держите умеренный темп.',1]:
    m.weather.night>.5?['Вечерний лес','Повороты видны только в свете фар.',1]:
@@ -98,7 +98,7 @@ function track(m){
    ['Старый сад','Ровная дорога с плавными изгибами.',1],
    ['У заправки','Впереди сужение. Выпустите автобус на шоссе.',0]
   ]:[
-   ['Грунтовая колея','Под колёсами рыхлый гравий.',0],
+   ['Грунтовая колея','Под колесами рыхлый гравий.',0],
    ['Долина клевера','На дороге гуси. Дайте им перейти дорогу.',0]
   ])
  if(start[2]===2&&(snow||rain||fog||m.weather.night>.5)){
@@ -138,15 +138,41 @@ function create(kind,c={}){
  switch(kind){
  case 'feed':{
   const fav=m.fav=clamp(int(m.cow.favorite),0,2)
-  m.recipes=[[0,fav],[0,1+rng(2),fav],[0,...shuffle([1,2],rng),fav]]
+  // The cow remembers her favourite. Only the order and the tray change per serving.
+  const side=1+rng(2),turn=int(c.day)+int(c.seed)+int(m.cow.id)
+  const duo=fav===0?[0,side]:[0,fav]
+  if(turn%2)duo.reverse()
+  // Shuffle complete decks of unique sequences, per cow. Across a
+  // deck boundary only the first two entries can swap, so the previous
+  // deck's last card can always be reconstructed without persistent state.
+  function orders(xs){
+   if(!xs.length)return [[]]
+   return [...new Set(xs)].flatMap(n=>{
+    const rest=xs.slice();rest.splice(rest.indexOf(n),1)
+    return orders(rest).map(a=>[n,...a])
+   })
+  }
+  function daily(items,key){
+   const cards=orders(items),day=max(0,int(c.day)-1),cycle=floor(day/cards.length)
+   const deck=i=>shuffle(cards,randomFor(key,{seed:c.seed,day:i,cow:c.cow}))
+   const batch=deck(cycle)
+   if(cycle&&batch[0]===deck(cycle-1).at(-1)) [batch[0],batch[1]]=[batch[1],batch[0]]
+   return batch[day%batch.length]
+  }
+  m.recipes=[duo,daily([0,1,2],'side'),daily([0,1,2,fav],'treat')]
+  m.trays=[daily([0,1,2],'tray'),shuffle([0,1,2],rng),shuffle([0,1,2],rng)]
+  for(let i=1;i<m.trays.length;i++)if(m.trays[i].join()===m.trays[i-1].join())m.trays[i].push(m.trays[i].shift())
   if(c.intro)m.recipes.pop()
   else if(c.quickFeed)m.recipes=m.recipes.slice(-1)
+  m.trays.length=m.recipes.length
   break
  }
  case 'milk':
   m.manual=Boolean(c.reduced)
   m.trust=clamp(int(m.cow.trust,50),0,100)
-  m.hand=50
+  m.hand=50;m.machine=!!c.machine;m.gold=0;m.cups=0;m.held=false
+  m.training=c.teachMilk?1:m.machine?3:0
+  m.rhythm=Array.from({length:milkSteps},(_,i)=>i%2?70+rng(9):22+rng(9))
   break
  case 'mill':{
   const wind=clamp(int(m.weather.wind*3.1,3),2,6)
@@ -230,18 +256,31 @@ function press(m,action){
   break
  }
  case 'milk':{
+  if(action==='explain'){m.training=1;return}
+  if(action==='startMilk'){m.training=0;m.cups=m.machine?15:0;m.feedback='';return}
+  if(m.training){
+   if(action==='clean'){m.training=2;return}
+   if(action==='prepare'){m.training=m.machine?3:0;return}
+   if(m.training===3&&i>=0&&i<4){
+    m.cups|=1<<i
+    if(m.cups===15){m.training=0;flash(m,'Все четыре стакана на месте!',true)}
+   }
+   return
+  }
   if(action==='mode'&&!m.c.reduced){
    m.manual=!m.manual
    m.hand=50
    return
   }
   if(!confirm)return
-  const diff=abs(milkPosition(m,m.t)-milkGoal(m))
+  const diff=abs((m.grip??milkPosition(m,m.t))-milkGoal(m))
+  m.grip=null
   const score=percent(100-3*max(0,diff-milkWidth(m)))
   scores.push(score)
+  if(diff<=4)m.gold++
   const count=scores.filter(v=>v===100).length
-  if(scores.length===milkSteps)return answer(average(scores),'Бидон наполнен. Точных нажатий '+count+' из '+milkSteps+'.')
-  flash(m,score===100?'Точно в ритм!':score>=70?'Почти в центре.':'Попробуйте ближе к зелёной полосе.',score===100)
+  if(scores.length===milkSteps)return answer(average(scores),'В ритме '+count+' из '+milkSteps+'. В золотой зоне — '+m.gold+'. Теперь молоко пора охладить.',{gold:m.gold})
+  flash(m,diff<=4?'Золотая капля! Молока станет чуть больше.':score===100?'Точно в ритм!':score>=70?'Почти в центре.':'Ловите каплю в зеленой полосе.',score===100)
   break
  }
  case 'mill':{
@@ -252,8 +291,8 @@ function press(m,action){
   const gap=abs(ideal(m)-rpm(m))
   const score=percent(100-max(0,gap-5)*5)
   scores.push(score)
-  if(scores.length===3)return answer(average(scores),'Смололи три мешка зерна. '+(average(scores)>90?'Отличный помол!':'Ещё немного практики и помол будет ровнее.'))
-  flash(m,score===100?'Ровный помол! Ветер изменился.':'Помол грубоват. Попробуйте ещё раз.',score===100)
+  if(scores.length===3)return answer(average(scores),'Смололи три мешка зерна. '+(average(scores)>90?'Отличный помол!':'Еще немного практики и помол будет ровнее.'))
+  flash(m,score===100?'Ровный помол! Ветер изменился.':'Помол грубоват. Попробуйте еще раз.',score===100)
   break
  }
  case 'drive':{
@@ -268,7 +307,7 @@ function press(m,action){
   m.motion={from:truckPosition(m).x,to:132+80*(step+1),at:m.t,duration:[1.52,1.23,.92][i],rough:i>goal}
   scores.push(score)
   flash(m,goal===i?'Отлично, груз в порядке.':goal>i?'Бережно, но теряем время.':'Ящики встряхнуло. Плавнее на поворотах!',goal===i)
-  if(scores.length===4)return answer(average(scores),average(scores)>=90?'На всём пути груз в надёжных руках!':'Вы выбрали темп на каждом участке.',{route:m.route})
+  if(scores.length===4)return answer(average(scores),average(scores)>=90?'На всем пути груз в надежных руках!':'Вы выбрали темп на каждом участке.',{route:m.route})
   break
  }
  case 'load':{
@@ -342,7 +381,7 @@ const shapes={
  undo:'<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="4"><path d="M8 8V21H21M8 21a17 17 0 1 1 3 14"/></g>',
  tick:'<path d="m7 25 11 11L41 12" stroke="currentColor" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
  bloom:'<g fill="#ea6684"><circle cx="23" cy="13" r="10"/><circle cx="13" cy="23" r="10"/><circle cx="16" cy="35" r="10"/><circle cx="32" cy="35" r="10"/><circle cx="35" cy="20" r="10"/></g><circle cx="24" cy="24" r="9" fill="#fed277"/><circle cx="22" cy="22" r="4" fill="#fff6aa"/>',
- cream:'<path d="M2 36Q2 29 11 27Q4 19 17 16Q30 11 27 3Q42 10 36 20Q44 24 39 30Q52 40 33 43Q5 46 2 36Z" fill="#fff2ba" stroke="#cc9c53" stroke-width="2"/><path d="M10 28Q30 27 36 20M11 38Q32 36 39 30" fill="none" stroke="#e3b56f" stroke-width="3"/>',
+ cream:'<path fill="#e6af61" stroke="#925520" stroke-width="2" d="M25 22 40 5Q47 1 46 10L30 28Z"/><ellipse cx="19" cy="30" rx="17" ry="11" transform="rotate(-22 19 30)" fill="#c08240" stroke="#915124" stroke-width="2"/><ellipse cx="18" cy="26" rx="15" ry="9" transform="rotate(-19 18 26)" fill="#fffdf2" stroke="#e9c884" stroke-width="2"/><path d="M9 28Q16 19 26 23" fill="none" stroke="#ecdcb7" stroke-width="2"/>',
  box:'<path fill="#edb75a" d="M3 12L23 5 45 12V36L23 44 3 36Z"/><path d="M23 20 45 12V36L23 44Z" fill="#b4703b"/><path d="M3 12L23 5 45 12 23 20Z" fill="#ffdc83"/><path d="M13 9 34 16V26" stroke="#fff0b8" fill="none" stroke-width="5"/>'
 }
 const foodIcons=['hay','carrot','apple']
@@ -361,11 +400,11 @@ const label=s=>'<strong class="mini-heading">'+s+'</strong>'
 const tag=s=>'<span class="mini-tag">'+s+'</span>'
 function bubbles(m){
  switch(m.kind){
- case 'feed':return text(m.cow.name||'Бурёнка')
- case 'milk':return text(m.cow.name||'Бурёнка')
+ case 'feed':return text(m.cow.name||'Буренка')
+ case 'milk':return text(m.cow.name||'Буренка')
  case 'mill':return 'Ветер '+m.winds[m.scores.length]+' м/с'
  case 'drive':return m.started?routeNames[paths.indexOf(m.route)]:text(m.c.buyer||'Доставка')
- case 'load':return m.c.mode==='own'?'Свой фургон':m.c.mode==='hire'?'Наёмный фургон':'Сборный рейс'
+ case 'load':return m.c.mode==='own'?'Свой фургон':m.c.mode==='hire'?'Наемный фургон':'Сборный рейс'
  case 'lab':return text(m.c.product||'Пробная партия')
  case 'trade':return text(m.c.buyer||'Магазин')
  }
@@ -384,7 +423,8 @@ function note(m,base){
 }
 function feedPanel(m){
  const want=m.recipes[m.scores.length],favorite=names[m.fav].toLowerCase()
- const sequence=want.map((v,j)=>j===want.length-1&&m.scores.length?'heart':foodIcons[v])
+ const heart=want.indexOf(m.fav)
+ const sequence=want.map((v,j)=>j===heart&&m.scores.length?'heart':foodIcons[v])
  const aria=want.map(v=>names[v]).join(', ')
  const shelf='<div class="mini-order" role="img" aria-label="'+text('Порядок угощений. '+aria)+'">'+sequence.map((pic,j)=>{
   const ready=j<m.picks.length
@@ -392,26 +432,35 @@ function feedPanel(m){
   const state=ready?ok?'right':'wrong':j===m.picks.length?'step':''
   return '<span class="mini-place '+(state?'mini-'+state:'')+'">'+icon(ready?foodIcons[m.picks[j]]:pic)+(ready?'<i>'+(ok?icon('tick'):'×')+'</i>':'')+'</span>'
  }).join('')+'</div>'
- const food=row(names.map((name,i)=>button('pick'+i,icon(foodIcons[i])+name,'mini-food',m.picks.length===want.length)),'mini-ingredients')
+ const food=row(m.trays[m.scores.length].map(i=>button('pick'+i,icon(foodIcons[i])+names[i],'mini-food',m.picks.length===want.length)),'mini-ingredients')
  return progress(m,'Порция',m.recipes.length)+prompt('Соберите слева направо. '+icon('heart')+' означает любимое угощение — '+favorite+'.')+
- shelf+food+note(m,m.picks.length===want.length?'Порция готова, пора угощать!':m.picks.length?'Всё верно! Теперь добавьте следующий кусочек.':'Начните с сена. Последний кусочек самый вкусный!')+
+ shelf+food+note(m,m.picks.length===want.length?'Порция готова, пора угощать!':m.picks.length?'Все верно! Теперь добавьте следующий кусочек.':'Начните с угощения «'+names[want[0]]+'».')+
  pair(undo(!m.picks.length),primary('Угостить',m.picks.length!==want.length))
 }
-function gauge(start,width,pos,manual=false){
+function gauge(start,width,pos,manual=false,gold=false){
  return '<div class="mini-scale">'+
  '<div class="mini-groove"><i class="mini-window" style="left:'+start+'%;width:'+width+'%"></i>'+
+ (gold?'<i class="milk-gold" style="left:'+(start+width/2-4)+'%"></i>':'')+
  '<i class="mini-pointer" style="left:'+pos+'%"></i></div>'+
  (manual?'<input type="range" min="0" max="100" step="1" data-slide="hand" aria-label="Положение капли" value="'+pos+'">':'')+
  '</div>'
 }
 function milkPanel(m){
  const center=milkGoal(m),d=milkWidth(m),from=center-d,to=center+d
- return progress(m,'Такт',milkSteps)+prompt(m.manual?'Передвиньте каплю в зелёную зону и нажмите «Доить».':'Нажмите «Доить», когда капля проходит через зелёную зону.')+
- '<div class="mini-sync">'+gauge(from,d*2,milkPosition(m,m.t),m.manual)+
+ const smallSkip=button('startMilk','Я знаю, к дойке','mini-text')
+ if(m.training===1)return label('Начнем с чистоты')+prompt('Моем руки, очищаем и насухо вытираем вымя. Первые струйки проверяем в отдельной чашке.')+
+  button('clean','Подготовить корову','mini-main')+smallSkip
+ if(m.training===2)return label(m.machine?'Знакомимся с аппаратом':'Две руки, один ритм')+
+  prompt(m.machine?'Четыре стакана по очереди создают и снимают давление. Установите их, а потом следите за ровным пульсом.':'Мягко сжимаем пальцы сверху вниз и отпускаем. Не тянем! Пока одна рука отдыхает, работает другая.')+
+  button('prepare',m.machine?'Установить аппарат':'Начать дойку','mini-main')+smallSkip
+ if(m.training===3)return label('Закрепите четыре стакана')+row([0,1,2,3].map(i=>button('pick'+i,(m.cups&1<<i)?'✓':String(i+1),'mini-cup',!!(m.cups&1<<i),'Стакан '+(i+1))))+smallSkip
+ const hand=m.scores.length%2?'Правая':'Левая'
+ return progress(m,m.machine?'Пульс':'Такт',milkSteps)+prompt(m.manual?'Передвиньте каплю в зеленую полоску. Затем нажмите кнопку.':m.machine?'Включайте импульс, когда капля в зеленой полоске.':'Нажмите, когда капля в зеленой полоске. Сожмите и отпустите.')+
+ '<div class="mini-sync">'+gauge(from,d*2,milkPosition(m,m.t),m.manual,true)+
  (m.manual?line('<span>Цель '+from+'–'+to+'</span><output data-read="hand">'+m.hand+'</output>'):'')+
- '</div>'+note(m,m.manual?'Подстраивайте положение перед каждым нажатием.':'Можно нажимать пробел. У каждого такта свой ритм.')+
- primary('Доить')+
- (m.c.reduced?'':button('mode',m.manual?'Вернуть ритм':'Без таймера','mini-text'))
+ '</div>'+note(m,'Желтая серединка дает до 3% молока сверху. Чем больше доверие, тем легче попасть.')+
+ primary(m.machine?'Дать импульс':hand+' рука · Сжать')+
+ pair(button('explain','Как доить?','mini-text'),m.c.reduced?'':button('mode',m.manual?'Вернуть ритм':'Без таймера','mini-text'))
 }
 function millPanel(m){
  const speed=rpm(m),target=ideal(m)
@@ -468,7 +517,7 @@ function labPanel(m){
  ))
  const summary=m.picks.length?'Добавили '+marks[m.picks.at(-1)]+'. Сверьте полоски с метками.':'У каждой нотки свой оттенок во флаконе.'
  return line(label('Профиль вкуса')+tag(m.picks.length+' из 4'))+
- prompt('Добавьте четыре нотки до меток. Каждая усиливает своё свойство на 2, соседнее на 1.')+
+ prompt('Добавьте четыре нотки до меток. Каждая усиливает свое свойство на 2, соседнее на 1.')+
  '<div class="mini-levels">'+profile+'</div>'+switches+
  note(m,m.picks.length===4?amounts.every((v,i)=>v===m.target[i])?'Идеальное совпадение!':'Можно изменить образец до дегустации.':summary)+
  pair(undo(!m.picks.length),primary('Дать попробовать',m.picks.length!==4))
@@ -484,11 +533,11 @@ function priceDelta(m,unit){
 }
 function offerText(m){
  if(m.feedback)return m.feedback
- return m.prefersBulk?(m.maxQ===1?'Для пробы возьму один ящик. Какую цену предложите?':'Мне нужна полная партия. За объём готова доплатить.'):'Хочу взять на пробу. Небольшую партию куплю дороже.'
+ return m.prefersBulk?(m.maxQ===1?'Для пробы возьму один ящик. Какую цену предложите?':'Мне нужна полная партия. За объем готова доплатить.'):'Хочу взять на пробу. Небольшую партию куплю дороже.'
 }
 function tradePanel(m){
  const unit=askUnit(m),o=m.offer
- if(m.leaving)return label('Завершить торги?')+prompt('Сегодня поучаствовать ещё раз не получится. Можно вернуться к переговорам.')+
+ if(m.leaving)return label('Завершить торги?')+prompt('Сегодня поучаствовать еще раз не получится. Можно вернуться к переговорам.')+
   pair(button('decline','Отказаться','mini-cancel'),button('stay','Вернуться','mini-main'))
  let html=line(label(text(m.c.product||'Заказ магазина'))+tag('Торг '+m.round+' / 3'))
  if(m.round<3){
@@ -554,19 +603,105 @@ function dust(g,t){
  }
 }
 function sky(g,m){
- const {rain=0,snow=0,fog=0,night=0}=m.weather
- const t=m.t
+ const {snow=0,fog=0,night=0}=m.weather
+ const t=m.t,rain=clamp((m.weather.rain||0)*(.92+.22*sin(t*.83)+.13*cos(t*1.64)))
  if(night||rain||fog||snow)box(g,0,0,540,210,0,grad(g,0,0,0,210,
   'rgba(14,37,81,'+clamp(night*.68+rain*.4+snow*.31+fog*.29)+')',
   'rgba(46,63,119,'+clamp(night*.52+rain*.24+snow*.13)+')'))
  if(fog)box(g,0,0,540,210,0,'rgba(244,248,255,'+fog*.43+')')
  for(let i=0;i<rain*125;i++){
-  const x=(i*197.8-(t*47)%551+551)%551,y=(i*7.25+t*264)%243-20
-  stroke(g,x,y,x-3,y+16,'#e4f6ffad',1)
+  const depth=.65+(i%7)*.114,x=(i*197.8+i*i*.1-(t*47*depth)%551+551)%551,y=(i*7.25+t*264*depth)%243-20
+  stroke(g,x,y,x-4*depth,y+16*depth,'#e4f6ffb5',depth)
  }
  for(let i=0;i<snow*113;i++){
   const x=(i*89.7+14*sin(t+i)*.8+t*12)%547,y=(i*33+t*(25+i%11))%216-3
   oval(g,x,y,1+i%3*.5,1+i%3*.5,'#f2fbffeb')
+ }
+}
+// Weather in the small scenes is rendered at the stage resolution. The
+// indoor scenery is clipped to the door or glass, behind actors and tools.
+function lamplight(g,x,y,r,amount){
+ if(amount<.02)return
+ const c=g.createRadialGradient(x,y,1,x,y,r)
+ c.addColorStop(0,'rgba(255,245,170,'+amount*.89+')')
+ c.addColorStop(.28,'rgba(255,192,73,'+amount*.39+')')
+ c.addColorStop(1,'#ffac3700')
+ oval(g,x,y,r,r,c)
+}
+function stageAir(g,m){
+ const {season=0,rain=0,snow=0,night=0,wet=0,fog=0}=m.weather
+ const winter=season===3,t=m.t,dark=clamp(night+.49*rain+.28*snow+.18*fog)
+ const outdoors=['feed','mill','drive'].includes(m.kind)
+ if(outdoors){
+  if(winter){
+   const y=m.kind==='drive'?144:m.kind==='mill'?104:126
+   box(g,0,0,540,210,0,grad(g,0,y-42,0,190,'#deebf835','#effaff95','#d8ecffbd'))
+   for(let i=0;i<43;i++)oval(g,i*56%553,y+(i*23%77),10+i%18,2+i%3,'#ebf6ff9e')
+  }else if(season===2){
+   box(g,0,58,540,152,0,grad(g,0,58,0,210,'#ec981900','#dc710f53'))
+   for(let i=0;i<12;i++){
+    const u=t/7+.783*i,x=(t*18+128.3*i+20*sin(u*19))%570-12,y=(u%1)*225-8
+    oval(g,x,y,3.6,1.6,i%2?'#c87433':'#eda132',u*24)
+   }
+  }
+  if(wet&&!winter){
+   g.save();g.globalAlpha=wet
+   const xs=m.kind==='mill'?[40,465]:[59,332,461]
+   xs.forEach((x,i)=>{
+    const y=(m.kind==='drive'?169:177)+7*(i%2)
+    oval(g,x,y,34*wet,5*wet,'#48667483')
+    oval(g,x,y,32*wet,4*wet,'#aed2e7bc')
+    if(rain)for(let j=0;j<4;j++){
+     const a=(t*1.67+i*.6+j*.36)%1
+     g.strokeStyle='rgba(231,245,255,'+(1-a)+')';g.lineWidth=1.15
+     g.beginPath();g.ellipse(x+(j*11-15)*wet,y+sin(j*7)*2,1+a*7,.6+a*1.2,0,0,2*PI);g.stroke()
+    }
+   })
+   g.restore()
+  }
+  if(!night&&!winter&&!rain&&!snow)return
+  if(night>.42&&!snow&&!rain)for(let i=0;i<19;i++)shine(g,11+i*182.3%519,6+i*3.2%41,1.2+.54*sin(t*1.2+i))
+  return
+ }
+ const milk=m.kind==='milk',lab=m.kind==='lab',shop=m.kind==='trade'
+ const [x,y,w,h]=milk?[196,29,151,112]:lab?[151,-4,232,97]:shop?[401,34,115,86]:[336,7,94,48]
+ if(shop||m.kind==='load'){
+  box(g,x-6,y-6,w+12,h+13,4,'#7d6544','#fceab1',1.6)
+  box(g,x,y,w,h,1,grad(g,0,y,0,y+h,'#8fcef9','#e8f5e0','#94bc59'))
+  g.save();g.beginPath();g.rect(x,y,w,h);g.clip()
+  for(let j=0;j<4;j++)oval(g,x+j*w/3,y+h*.99,w*.45,h*(.31+.06*sin(j*7)),winter?'#d0e8ef':['#6ca153','#73b056','#c78433'][season],j*.17)
+  for(let i=0;i<5;i++){
+   const u=x+7+i*w/5,b=y+h*.83+sin(7*i)*5
+   stroke(g,u,b,u,b-13,'#67462c',2)
+   oval(g,u+sin(t+i),b-14,6,10,winter?'#6c9989':season===2?'#cd823a':'#448544')
+  }
+  g.restore()
+ }
+ g.save();g.beginPath();g.rect(x,y,w,h);g.clip()
+ if(season===2)box(g,x,y,w,h,0,'#e8812742')
+ if(winter)box(g,x,y,w,h,0,grad(g,0,y,0,y+h,'#d4e3fb39','#def2ffc9'))
+ if(rain||snow||night)box(g,x,y,w,h,0,grad(g,0,y,0,y+h,'rgba(38,71,103,'+clamp(dark*.79)+')','rgba(60,97,123,'+dark*.4+')'))
+ sky(g,m)
+ if(rain){
+  // Extra close streaks on glass, with independent speeds.
+  for(let i=0;i<rain*40;i++){
+   const u=x+(i*57.1)%w,v=y+((i*7+t*(81+17*(i%6)))%(h+12))-10
+   stroke(g,u,v,u-2,v+8+i%6,'#e0f2ffca',1.24)
+  }
+ }
+ if(night>.3){
+  for(let i=0;i<5;i++)lamplight(g,x+20+i*21,y+h*.62+2*sin(i),5,night)
+ }
+ g.restore()
+ if(!milk){
+  const rows=lab?4:2
+  for(let i=1;i<rows;i++)stroke(g,x+w*i/rows,y,x+w*i/rows,y+h,lab?'#387667':'#b29464',lab?4:3)
+  if(lab||shop)stroke(g,x,y+h*.53,x+w,y+h*.53,lab?'#387667':'#b29464',3)
+ }
+ if(dark){
+  if(milk)lamplight(g,67,34,110,dark*.65)
+  if(shop)lamplight(g,140,15,135,dark*.74)
+  if(m.kind==='load')for(const x of [145,406])lamplight(g,x,25,74,dark)
  }
 }
 function snack(g,i,x,y,k,angle){
@@ -615,7 +750,7 @@ function meadow(g,m,age){
   oval(g,side*48,-8,1,1,'#fff2bc')
  }
  g.restore()
- if(!m.weather.rain&&!m.weather.snow){
+ if(!m.weather.rain&&!m.weather.snow&&m.weather.season!==3&&!(m.weather.night>.5)){
   const x=386+50*cos(.8*t)+sin(t*1.53)*15,y=89+27*sin(t)+cos(t*1.6)*12
   const r=2+4*abs(sin(t*9.5))
   g.save();g.translate(x,y);g.rotate(sin(t*1.22)*.6)
@@ -625,7 +760,8 @@ function meadow(g,m,age){
   }
   oval(g,0,0,1.3,5,'#693114');g.restore()
  }
- dust(g,t);sky(g,m)
+ if(!m.weather.rain&&!m.weather.snow)dust(g,t)
+ sky(g,m)
 }
 function glass(g,x,y,scale,level,fill,t,kind){
  g.save();g.translate(x,y);g.scale(scale,scale)
@@ -663,28 +799,74 @@ function glass(g,x,y,scale,level,fill,t,kind){
  }
  g.restore()
 }
+// A magnified teaching view. Fingers close in order, with no downward pulling.
 function milk(g,m,age){
- const t=m.t,n=m.scores.length
- const pouring=m.flash==='next'&&n>0&&age<.8
- const level=(n-(pouring?1-clamp(age/.6):0))/milkSteps
- PastureArt.cow(g,int(m.cow.id),220,183,1.73,t,1,0,0,0,pouring&&m.success,m.cow,'milk')
- const metal=grad(g,0,22,0,40,'#2a3937','#fff','#8d9ead','#f2f7ef','#455367')
- box(g,366,22,182,18,5,metal,'#556362',1.6)
- box(g,401,19,10,23,2,'#5b737b','#c3daea')
- box(g,369,32,24,20,3,grad(g,369,0,393,0,'#516273','#ecfffe','#7b8a96','#cbd8ec','#47596d'),'#536057')
- box(g,365,47,31,6,3,'#bed1df','#4d6b7a')
- const a=t*1.1%1
- if(pouring)stroke(g,380,54,380,86,'#fffdf2',5+sin(t*11))
- else if(!m.c.reduced)oval(g,380,55+24*a*a,2.7,2+2*a,'#fefff1')
- glass(g,380,187,1.27,.05+.95*level,['#cbe9fd','#fffef4','#fff','#b6d6ec'],t,'milk')
- if(pouring){
-  for(const d of [-1,1])for(let i=0;i<4;i++){
-   const u=(age*2.3+i*.23)%1
-   oval(g,380+(i*6+12)*u*d,78-12*sin(PI*u)+10*u,2.2*(1-u),2.2*(1-u),'#fffdf1')
+ const t=m.t,n=m.scores.length,show=m.training===2
+ const pumping=m.flash==='next'&&n>0&&age<.8,flow=(n-(pumping?1-clamp(age/.58):0))/milkSteps
+ const side=m.held?n%2:(n+1)%2,pulse=m.held?clamp((t-m.heldAt)*5):pumping?max(0,1-age*2.2):0
+ PastureArt.cow(g,int(m.cow.id),167,184,1.44,t,1,0,0,0,pumping&&m.success,m.cow,'milk')
+ g.save();g.translate(386,101)
+ oval(g,0,3,106,103,'#40382448')
+ oval(g,0,0,104,103,'#fff4cf')
+ oval(g,0,0,99,98,grad(g,0,-98,0,94,'#2d6e74','#80b3ae','#ffe0a8'))
+ g.beginPath();g.arc(0,0,98,0,2*PI);g.clip()
+ const peach=grad(g,-44,0,57,0,'#c15c55','#fdaf8e','#ffd2ad','#ea9276','#c26459')
+ const metal=grad(g,-45,0,46,0,'#475f70','#e7fcfc','#84adbc','#b9d6de','#fcfbeb','#578596')
+ for(let i=0;i<4;i++){
+  const x=[-41,41,-20,20][i],a=i<2?7:9,y=i<2?-57:-48
+  box(g,x-a,y,a*2,36,a,peach,'#ad5a4b',1.3)
+ }
+ shape(g,'M-80 -108Q-80 -50 -47 -41Q-34 -38 -25 -43Q-7 -32 10 -42Q34 -35 49 -44Q75 -52 80 -108Z',peach,'#af6052',1.7)
+ shape(g,'M-96 -113L-98 -58Q-72 -49 -68 -74Q-38 -83 -18 -73Q18 -62 47 -71Q89 -63 89 -54L106 -112Z','#fff7df')
+ shape(g,'M-68 -107L-37 -76Q-14 -66 13 -79Q36 -83 57 -76L74 -105Z','#51443d')
+ if(m.training===1){
+  g.save();g.translate(46*sin(3*t),-25+4*cos(4*t));g.rotate(.21)
+  box(g,-24,-17,48,34,6,'#ebfbff','#6599b1',2)
+  for(let y=5;y<14;y+=4)stroke(g,-22,y,22,y,'#41a0c3',2)
+  g.restore()
+ }
+ // The visible opening rises as milk accumulates in the pail.
+ shape(g,'M-47 45L-37 89Q0 100 37 89L47 45Z',metal,'#415d71',2)
+ oval(g,0,45,47,13,'#e8f7f0');oval(g,0,45,43,10,'#466474')
+ if(flow||pumping)oval(g,0,50-flow*5,30+12*flow,5+4*flow,'#fff9e9')
+ stroke(g,-37,78,37,78,'#557286',2)
+ if(m.machine&&m.training!==1){
+  for(let i=0;i<4;i++){
+   const x=[-41,41,-20,20][i],engaged=m.training!==3||!!(m.cups&(1<<i))
+   const y=(i<2?-45:-35)+(engaged?0:19)
+   stroke(g,x,y+20,x*.3,29,'#345d6b',7)
+   stroke(g,x,y+20,x*.3,29,pumping?'#f7fef3':'#74a4b7',4)
+   box(g,x-8,y,16,29,6,grad(g,x-8,0,x+8,0,'#5a7187','#fff','#81969f'),'#344858',1.5)
+   box(g,x-9,y-2,18,7,3,!engaged?'#ffb53d':pulse>.2?'#52e897':'#223f4e')
+  }
+  box(g,-18,23,36,13,6,metal,'#4f6770')
+ }
+ if(!m.machine&&m.training!==1){
+  for(const d of [-1,1]){
+   const hand=Number(d>0),closing=show?max(0,sin(t*3.3+d*PI*.5)):hand===side?pulse:0
+   const gloved=grad(g,0,-38,0,4,'#e0fcff','#8bd3e0','#378ea2')
+   g.save();g.scale(d,1)
+   box(g,51,-20,59,27,9,'#ffa536','#905324',2)
+   box(g,30,-34,48,36,14,gloved,'#2d7a8b',1.6)
+   for(let i=0;i<4;i++){
+    const x=23-clamp(closing*1.6-.18*i)*12+i*1.4
+    box(g,x,-37+8*i,50-x,10,5,gloved,'#2d7a8b',1.2)
+   }
+   box(g,40,-41,14,25,6,gloved,'#2d7a8b',1.2)
+   g.restore()
   }
  }
- shine(g,406,138,3.6*pow(max(0,cos(3*t)),4))
- dust(g,t)
+ if(pumping||show){
+  const stream=m.machine?0:20*((show?cos(t*3.3)>0:side)?1:-1)
+  const u=m.machine?32:-9,v=show?1:clamp(age*6)
+  if(show||age<.44)stroke(g,stream,u,stream*.5,u+(45-u)*v,'#fffef7',4)
+  if(v>=1)for(let i=0;i<6;i++){
+   const q=((show?t:age)*2.6+i*.17)%1
+   oval(g,stream*.5+(i%2?1:-1)*(7+3*i)*q,45-11*sin(PI*q),1.7,2.1,'#fff')
+  }
+ }
+ g.restore()
+ if(m.gold&&pumping)shine(g,446,139,7)
 }
 function mill(g,m,age){
  const t=m.t
@@ -919,6 +1101,7 @@ function paint(g,m){
  g.save()
  g.lineJoin='round';g.lineCap='round'
  const age=m.c.reduced?10:m.t-m.fx
+ stageAir(g,m)
  paintings[m.kind](g,m,age)
  g.restore()
 }
@@ -944,18 +1127,22 @@ function mount(host,kind,context={},finish){
  host.replaceChildren(root)
  const get=sel=>root.querySelector(sel),form=get('.mini-playbody')
  const canvas=get('canvas'),g=canvas.getContext?.('2d')
- get('.mini-photo').style.cssText=backdrop(sets[kind])
+ const w=m.weather
+ const dark=clamp((w.night||0)*.76+(w.rain||0)*.48+(w.snow||0)*.29+(w.fog||0)*.25)
+ const exterior=['feed','mill','drive'].includes(kind)
+ const tone=exterior?w.season===2?'sepia(.46) hue-rotate(-24deg) ':w.season===3?'grayscale(.85) ':w.season===1?'saturate(1.25) ':'' : ''
+ get('.mini-photo').style.cssText=backdrop(sets[kind])+'filter:'+tone+'brightness('+(1-dark*.58)+') saturate('+(1-dark*.72)+');'
  let stopped=false,frameId=0,last=0,lastDraw=-1,pointer=null,beatButton=null
  function schedule(){
   if(animate&&!stopped&&!doc.hidden&&!frameId)frameId=win.requestAnimationFrame(frame)
  }
  function shift(){
-  if(pointer)pointer.style.left=milkPosition(m,m.t)+'%'
+  if(pointer)pointer.style.left=(m.grip??milkPosition(m,m.t))+'%'
   if(beatButton){
    const hold=!m.manual&&m.flash==='next'&&m.t-m.fx<.4
    if(hold!==beatButton.disabled){
     beatButton.disabled=hold
-    beatButton.textContent=hold?'Следующий такт…':'Доить'
+    beatButton.textContent=hold?'Отпустите…':m.machine?'Дать импульс':(m.scores.length%2?'Правая':'Левая')+' рука · Сжать'
    }
   }
  }
@@ -1042,8 +1229,19 @@ function mount(host,kind,context={},finish){
    finish(result)
    return
   }
-  context.sound?.(key==='next'?kind==='milk'?'milk':m.success?'success':'tick':'tick')
+  context.sound?.(key==='next'?kind==='milk'?'milk':kind==='feed'?'chew':m.success?'success':'tick':kind==='load'?'crate':'tick')
   render()
+ }
+ // Capture the position on first contact. Players may hold the button without losing their mark.
+ function grip(e){
+  if(kind!=='milk'||!beatButton||beatButton.disabled||e.target.closest?.('[data-mini="next"]')!==beatButton||m.held)return
+  m.grip=milkPosition(m,m.t);m.held=true;m.heldAt=m.t
+  beatButton.setPointerCapture?.(e.pointerId);beatButton.classList.add('pressed')
+ }
+ function release(e){
+  if(!m.held)return
+  m.held=false;beatButton?.classList.remove('pressed')
+  if(e.type==='pointercancel')m.grip=null
  }
  function click(e){
   const choice=e.target.closest?.('button[data-mini]')
@@ -1072,6 +1270,9 @@ function mount(host,kind,context={},finish){
   if(stopped)return
   stopped=true
   if(frameId)win.cancelAnimationFrame(frameId)
+  root.removeEventListener('pointerdown',grip)
+  root.removeEventListener('pointerup',release)
+  root.removeEventListener('pointercancel',release)
   root.removeEventListener('keydown',keyboard)
   root.removeEventListener('click',click)
   root.removeEventListener('input',move)
@@ -1080,6 +1281,9 @@ function mount(host,kind,context={},finish){
   if(active?.stop===stop)active=null
  }
  active={stop}
+ root.addEventListener('pointerdown',grip)
+ root.addEventListener('pointerup',release)
+ root.addEventListener('pointercancel',release)
  root.addEventListener('keydown',keyboard)
  root.addEventListener('input',move)
  root.addEventListener('click',click)

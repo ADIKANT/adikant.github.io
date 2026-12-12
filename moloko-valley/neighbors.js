@@ -10,7 +10,7 @@ const DairyNeighbors=D=>{
  const payment=o=>o.lag??shops[o.store].lag
  const relation=(s,i)=>{
   const a=client(s,i),level=a.trust>=55?2:a.trust>=20?1:0
-  return {...a,level,name:['Знакомство','Постоянный покупатель','Партнёр'][level],premium:[0,2,5][level],lag:max(0,shops[i].lag-Number(level===2))}
+  return {...a,level,name:['Знакомство','Постоянный покупатель','Партнер'][level],premium:[0,2,5][level],lag:max(0,shops[i].lag-Number(level===2))}
  }
  function storeTerms(s,i,p,unit){
   if(!D.active(s))return {unit}
@@ -25,7 +25,7 @@ const DairyNeighbors=D=>{
   // A guaranteed small trial at launch, without a forced commitment.
   const unit=round(D.quote(s,p)*1.07)
   s.orders.unshift({id:s.seq++,store:1,p,q:1,unit,trial:true,accepted:false,until:s.day,lag:0})
-  D.note(s,'Добрая лавка заберёт на пробу один ящик · '+products[p].name+'. Самовывоз до вечера.','p'+p)
+  D.note(s,'Добрая лавка заберет на пробу один ящик · '+products[p].name+'. Самовывоз до вечера.','p'+p)
  }
  function served(s,o,batch){
   const a=customer(s,o.store)
@@ -35,7 +35,13 @@ const DairyNeighbors=D=>{
   a.trust=clamp(a.trust+points,0,100)
   a.grade=batch.quality;a.last=s.day;a.delivered+=o.q
   a.stock[o.p]=min(60,a.stock[o.p]+o.q)
-  if(o.trial)s.taste[o.p]=min(1.35,s.taste[o.p]+(batch.quality>=92?.09:.04))
+  if(o.trial){
+   const before=s.taste[o.p]
+   s.taste[o.p]=min(1.35,before+(batch.quality>=92?.09:.04))
+   const boost=round((s.taste[o.p]-before)*100)
+   ;(s.reviews??={})[o.p]={day:s.day,quality:batch.quality,boost}
+   D.note(s,'Отзыв из лавки · '+products[o.p].name+' · качество '+batch.quality+'. Интерес к продукту +'+boost+' п.','p'+o.p)
+  }
   if(before<relation(s,o.store).level)D.note(s,shops[o.store].name+' · '+relation(s,o.store).name+'. Условия новых заявок стали лучше.','journal')
   if(o.shelf&&s.shelf?.won&&s.shelf.week===o.shelf){
    const w=s.shelf
@@ -103,7 +109,7 @@ const DairyNeighbors=D=>{
   w.sent.push(s.day)
   const {store,p,q,unit,standard,lag,week}=w
   s.orders.unshift({id:s.seq++,store,p,q,unit,standard,lag,accepted:true,shelf:week,stop:s.day,until:s.day})
-  D.note(s,shops[store].name+' ждёт поставку на витрину · '+products[p].name+' × '+q,'p'+p)
+  D.note(s,shops[store].name+' ждет поставку на витрину · '+products[p].name+' × '+q,'p'+p)
  }
  function bookShelf(s,store,tier,pitch){
   const a=shelfBid(s,store,tier,pitch)

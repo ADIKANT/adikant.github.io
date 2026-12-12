@@ -6,53 +6,30 @@
 <meta name="theme-color" content="#215441">
 <meta name="description" content="Молочная долина. Развивайте ферму, планируйте выпуск молочных продуктов и поставки в магазины. Экономическая игра по мотивам брендов «Логики молока».">
 <title>Молочная долина · Логика молока</title>
-<link rel="icon" href="assets/cow.webp">
+<link rel="icon" href="assets/icon-cow.webp">
+<link rel="preload" href="assets/nunito-lat.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="assets/nunito-cyr.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css?v=3.1.1">
-<link rel="stylesheet" href="valley.css?v=3.1.1">
-<link rel="stylesheet" href="fresh.css?v=3.1.1">
-<link rel="stylesheet" href="routes.css?v=3.1.1">
-<link rel="stylesheet" href="minis.css?v=3.1.1">
-<link rel="stylesheet" href="landscape.css?v=3.1.1">
-<link rel="stylesheet" href="season.css?v=3.1.1">
-<script defer src="content.js?v=3.1.1"></script>
-<script defer src="calendar.js?v=3.1.1"></script>
-<script defer src="herd.js?v=3.1.1"></script>
-<script defer src="works.js?v=3.1.1"></script>
-<script defer src="market.js?v=3.1.1"></script>
-<script defer src="dispatch.js?v=3.1.1"></script>
-<script defer src="fleet.js?v=3.1.1"></script>
-<script defer src="village.js?v=3.1.1"></script>
-<script defer src="awards.js?v=3.1.1"></script>
-<script defer src="neighbors.js?v=3.1.1"></script>
-<script defer src="strategy.js?v=3.1.1"></script>
-<script defer src="sim.js?v=3.1.1"></script>
-<script defer src="routes.js?v=3.1.1"></script>
-<script defer src="saves.js?v=3.1.1"></script>
-<script defer src="storage.js?v=3.1.1"></script>
-<script defer src="sprites.js?v=3.1.1"></script>
-<script defer src="district-art.js?v=3.1.1"></script>
-<script defer src="encounter.js?v=3.1.1"></script>
-<script defer src="journey.js?v=3.1.1"></script>
-<script defer src="line-art.js?v=3.1.1"></script>
-<script defer src="terrain.js?v=3.1.1"></script>
-<script defer src="scene.js?v=3.1.1"></script>
-<script defer src="map-labels.js?v=3.1.1"></script>
-<script defer src="map.js?v=3.1.1"></script>
-<script defer src="minis.js?v=3.1.1"></script>
-<script defer src="sound.js?v=3.1.1"></script>
-<script defer src="ui.js?v=3.1.1"></script>
-<script defer src="river.js?v=3.1.1"></script>
-<script defer src="cherry.js?v=3.1.1"></script>
-<script defer src="home.js?v=3.1.1"></script>
-<script defer src="views.js?v=3.1.1"></script>
-<script defer src="commerce.js?v=3.1.1"></script>
-<script defer src="journal.js?v=3.1.1"></script>
-<script defer src="activities.js?v=3.1.1"></script>
-<script defer src="season.js?v=3.1.1"></script>
-<script defer src="town.js?v=3.1.1"></script>
-<script defer src="tour.js?v=3.1.1"></script>
-<script defer src="game.js?v=3.1.1"></script>
+<script data-boot>
+// Only retry resource failures, never run an already executed game again.
+document.addEventListener('error',event=>{
+ const file=event.target
+ const script=file?.tagName==='SCRIPT'
+ if(!(script&&file.getAttribute('src')?.startsWith('valley-game.js?')||
+   file?.tagName==='LINK'&&file.getAttribute('href')?.startsWith('valley-game.css?')))return
+ const retry=Number(file.dataset.retry||0)
+ if(retry>=2)return
+ const resume=()=>setTimeout(()=>{
+  const copy=script?document.createElement('script'):file.cloneNode(false)
+  if(script){copy.defer=true;copy.src=file.getAttribute('src')}
+  copy.dataset.retry=String(retry+1)
+  file.replaceWith(copy)
+ },retry===0?470:1500)
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',resume,{once:true})
+ else resume()
+},true)
+</script>
+<link rel="stylesheet" href="valley-game.css?v=3.2.0.190d9bab5791">
+<script defer src="valley-game.js?v=3.2.0.502008eb4064"></script>
 </head>
 <body>
 <section id="welcome" aria-label="Главное меню">
@@ -60,15 +37,15 @@
  <canvas id="flights" aria-hidden="true"></canvas>
  <div class="cover-top"><img src="assets/logo.svg" alt="Логика молока"><div id="coverTools"></div></div>
  <div class="start">
-  <h1><img src="assets/wordmark.webp" alt="Молочная долина" fetchpriority="high"></h1>
-  <div class="menu-buttons" id="startButtons"><span class="loading">Открываем долину…</span></div>
+  <h1><picture><source media="(max-width: 600px)" srcset="assets/wordmark-small.webp"><img src="assets/wordmark.webp" alt="Молочная долина" fetchpriority="high"></picture></h1>
+  <div class="menu-buttons" id="startButtons"><span class="loading" role="status">Открываем долину…</span><a class="retry-boot" href="">Загрузка остановилась? Обновить</a></div>
  </div>
  <div id="coverInfo"></div>
 </section>
 <main id="screen" hidden aria-label="Молочная долина">
  <div id="camera">
   <div id="world">
-   <img id="valley" src="assets/valley-preview.webp" alt="Долина с рекой, пастбищем, полями и деревенским магазином" draggable="false" >
+   <img id="valley" data-season="0" src="assets/land-spring-quick.webp" fetchpriority="low" alt="Долина с рекой, пастбищем, полями и деревенским магазином" draggable="false" >
    <div id="additions"></div>
    <canvas id="life" aria-hidden="true"></canvas>
    <div id="targets"></div>
@@ -104,12 +81,13 @@
     <button data-act="plus" aria-label="Приблизить карту"></button>
     <button data-act="minus" aria-label="Отдалить карту"></button>
    </div>
+   <button class="tile circle focus fit-valley" data-act="whole" aria-label="Вся долина" aria-pressed="false" title="Вся долина"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M6 16l5-8 3 5 1.5-2 3 5Z"/></svg></button>
    <button class="tile circle focus" data-act="center" aria-label="Центрировать карту"></button>
    <button class="tile circle focus" data-act="view" aria-label="Скрыть интерфейс" id="view"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3.4"/></svg></button>
   </div>
   <div id="enroute"></div>
   <footer>
-    <button id="task" class="tile" data-act="guide"></button>
+    <div class="task-host"><button id="task" class="tile" data-act="guide"></button><button type="button" id="taskAudio" class="voice-control" data-act="speakTask" aria-label="Послушать Аню"></button></div>
     <nav class="tile" id="dock" aria-label="Разделы игры"></nav>
     <button class="endturn" data-act="end"></button>
   </footer>

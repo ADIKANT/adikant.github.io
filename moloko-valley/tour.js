@@ -111,15 +111,15 @@ function tour({ids,route,confirm=false}){
   return line('p'+o.p,stores(o.store).name,pr(o.p).name+' · '+plural(o.q)+(o.accepted?' · Обещали':''),ok?'tourPick:'+o.id:'order:'+o.id,flag(!ok?'Подготовить':chosen?'Заменить':'+ В рейс',ok?'':'yellow'))
  }).join('')
  const reorder=ids.length===2?row(small('Сначала · '+stores(a.stops[0].o.store).name),link('tourFlip','Поменять местами')):''
- const hint=reordered?line('map',a.why?'Есть подходящий порядок':'Можно сэкономить ещё '+rub(a.freight-best.freight),'Проверьте, в какой магазин удобнее заехать первым.','tourHint',flag('Подсказать','yellow')):
+ const hint=reordered?line('map',a.why?'Есть подходящий порядок':'Можно сэкономить еще '+rub(a.freight-best.freight),'Проверьте, в какой магазин удобнее заехать первым.','tourHint',flag('Подсказать','yellow')):
   best&&!a.why?row('<b>Удачный порядок!</b>',flag('Финиш · '+eta(a.end))):''
  return sheet('Развозка за один рейс','van',
   map+dashboard+tabs(Object.entries(D.paths).map(([k,b])=>['tourRoad:'+k,b[0]]),'tourRoad:'+route)+
   (ids.length>1?reorder+hint+whyNote(a.why)+(!a.why?compare:''):note('Выберите на карте два магазина или добавьте их из списка. Первым едем к точке 1.'))+
   (flow?row('<b>Остановки · '+ids.length+' / '+D.drops(s)+'</b>',link('tourClear','Очистить'))+flow:'')+
-  (choices?'<h3>Ещё заказы</h3>'+choices:'')+
+  (choices?'<h3>Еще заказы</h3>'+choices:'')+
   (shops.length<2?note('Нужно хотя бы два магазина. Витрины и договоры помогут собрать больше заказов.'):'')+
-  small(s.buildings.garage?'Стрелка ↑ поднимает остановку в очереди. На шоссе груз остаётся холодным.':'До постройки гаража можно совместить заказы «У дома» и «Доброй лавки». Вместе поместится до трёх ящиков.')+
+  small(s.buildings.garage?'Стрелка ↑ поднимает остановку в очереди. На шоссе груз остается холодным.':'До постройки гаража можно совместить заказы «У дома» и «Доброй лавки». Вместе поместится до трех ящиков.')+
   (s.tours?small('Развозок · '+s.tours.count+' · разница с отдельными рейсами '+signed(s.tours.saved)):''),
   btn('orders','К заказам')+mainBtn('tourReview','Проверить рейс',!!a.why),footer)
 }

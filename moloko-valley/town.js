@@ -1,7 +1,7 @@
 // Retailers, weekly orders and the cup share one set of settled deliveries.
 function customerDoor(){
  const n=D.shops.filter(b=>D.client(s,b.id).trust>=55).length
- return line('journal','Наши покупатели',n?'Партнёры · '+n+' из 6':'Доверие, повторные заказы и сроки оплаты','buyers',flag(D.sealCount(s)+' / 6'))
+ return line('journal','Наши покупатели',n?'Партнеры · '+n+' из 6':'Доверие, повторные заказы и сроки оплаты','buyers',flag(D.sealCount(s)+' / 6'))
 }
 function customerSlip(o){
  const a=D.relation(s,o.store),terms=[]
@@ -29,11 +29,11 @@ function buyers({storeId}){
    small(b.about+' '+(a.lag?'Оплата через '+days(a.lag)+' после доставки.':'Платит сразу.')),
    metrics(['Доставили',plural(a.delivered)],['Последняя оценка',a.grade||'—'],['Срывы',a.lost]),
    (a.seals?count('Витрины без пропусков',a.seals):''),
-   small((a.level===2?'К цене +5%. Срок оплаты сокращён на день, если была отсрочка.':a.level?'К цене +2%. До партнёрства ещё '+(55-a.trust)+' доверия.':'До надбавки 2% ещё '+(20-a.trust)+' доверия.')+(D.active(s)?'':' Новые цены действуют с начала конкуренции.')),
-   stock.length?details('Ещё на полке',...stock.map(o=>count(pr(o.p).name,plural(o.n))),small('Чем больше непроданных ящиков, тем меньше магазин заплатит за следующий привоз такого же продукта.')):'')+
+   small((a.level===2?'К цене +5%. Срок оплаты сокращен на день, если была отсрочка.':a.level?'К цене +2%. До партнерства еще '+(55-a.trust)+' доверия.':'До надбавки 2% еще '+(20-a.trust)+' доверия.')+(D.active(s)?'':' Новые цены действуют с начала конкуренции.')),
+   stock.length?details('Еще на полке',...stock.map(o=>count(pr(o.p).name,plural(o.n))),small('Чем больше непроданных ящиков, тем меньше магазин заплатит за следующий привоз такого же продукта.')):'')+
   pending.map(formatOrder).join('')+
-  details('Как укрепить отношения',small('Привозите вовремя. Первый рейс дня даёт +4 доверия, остальные по +1. За качество от 95 ещё +2, за дегустацию +4, за витрину +3. Срыв обязательства отнимает 14. После недели без поставок доверие снижается по одному пункту в день.'),
-  small('Когда начнётся кубок, выполните три поставки на витрину одного магазина и получите его знак. Набор магазинов меняется каждую неделю.')),
+  details('Как укрепить отношения',small('Привозите вовремя. Первый рейс дня дает +4 доверия, остальные по +1. За качество от 95 еще +2, за дегустацию +4, за витрину +3. Срыв обязательства отнимает 14. После недели без поставок доверие снижается по одному пункту в день.'),
+  small('Когда начнется кубок, выполните три поставки на витрину одного магазина и получите его знак. Набор магазинов меняется каждую неделю.')),
   btn('orders','Заказы')+(s.league?mainBtn('showcase','К витринам'):mainBtn('close','Карта')))
 }
 function displayDoor(){
@@ -60,7 +60,7 @@ function showcaseResult(w){
   windowArt(w.p,w.q,w.sealed)+row('<h2>'+name+'</h2>',flag(pr(w.p).name))+
   (w.won?'<div class="delivery-tickets">'+a+'</div>'+small(plural(w.q)+' по '+rub(w.unit)+' · качество от '+w.standard+' · '+(w.lag?'оплата через '+days(w.lag):'платят сразу'))+
    (w.sealed?hero('trophy','Все три привоза','Знак магазина в альбоме',small('+90 опыта. Доверие покупателя и спрос на продукт выросли.')):
-    w.lost.length?note('Знак в этот раз не получить. Следующие привозы всё ещё принесут выручку и очки кубка.','warn'):
+    w.lost.length?note('Знак в этот раз не получить. Следующие привозы все еще принесут выручку и очки кубка.','warn'):
     tip('Все три поставки идут в кубок. Доставьте их без пропусков и получите знак магазина.')):
    note('Предложение фермы «'+rival+'» оказалось сильнее. За оформление ничего не списали. Новый конкурс в день '+(s.league.until+1)+'.'))+
   card(count('Ваша заявка',w.score+' б.'),count('«'+rival+'»',w.theirs+' б.'),w.won?count('За оформление',rub(w.fee)):'' )+
@@ -76,7 +76,7 @@ function showcase({storeId,tier=0,pitch=1,confirmShelf=false}){
  const value=unit*q*3,change=D.pitches[pitch]
  const info='По '+plural(q)+' · качество от '+standard
  const terms=card(count('За каждый ящик',rub(unit)),count('Выручка за три привоза',rub(value)),
-  count('Оформление при победе','−'+rub(fee)),small((r.lag?'Оплата через '+days(r.lag)+' после доставки. ':'Платят сразу. ')+'Розлив и доставка за ваш счёт.'))
+  count('Оформление при победе','−'+rub(fee)),small((r.lag?'Оплата через '+days(r.lag)+' после доставки. ':'Платят сразу. ')+'Розлив и доставка за ваш счет.'))
  const contest=card(person(foe+4,'«'+D.rivals[foe].name+'»','Соперник может изменить ставку на 3 балла.',flag(theirs+' б.')),
   row('<b>Ваша заявка</b>',flag(score+' б.',score<theirs?'yellow':'')),
   '<div class="tender-track"><i style="width:'+Math.min(100,score/1.2)+'%"></i><b style="left:'+theirs/1.2+'%"></b></div>',
@@ -92,7 +92,7 @@ function showcase({storeId,tier=0,pitch=1,confirmShelf=false}){
   tabs(options.map(i=>['shelfSelect:'+i,stores(i).name]),'shelfSelect:'+id)+
   small(b.about+' За витрину соревнуются раз в неделю. Победитель получает три заказа.')+
   '<div class="tier-groups">'+D.shelfLevels.map((a,i)=>btn('shelfTier:'+i,'<b>'+plural(a.q)+'</b>'+small('от '+Math.max(b.standard,a.grade)),'tier '+(tier===i?'chosen':''))).join('')+'</div>'+
-  small('Объём и минимальное качество каждого привоза')+
+  small('Объем и минимальное качество каждого привоза')+
   tabs(D.pitches.map((k,i)=>['shelfPitch:'+i,k===0?'Базовая цена':plusPct(k/100)]),'shelfPitch:'+pitch)+
   contest+terms+small('Три привоза в дни '+dates.join(', ')+'. За все три получите знак магазина. Заявку можно подать один раз за неделю.')+whyNote(why))+
   link('buyers:'+id,'Условия магазина и альбом'),
@@ -120,7 +120,7 @@ function standingsPlot(){
   `<svg class="points-chart" viewBox="0 0 360 96" role="img" aria-label="Продажи в ящиках, ваша ферма и сильнейший соперник">${Array.from({length:8},(_,i)=>`<path d="M${x(i)} 0v92" stroke="#d5e3ce"/>`).join('')}${trace(a.leader,rival.color)}${trace(0,'#087144')}</svg>`,
   row(small('День '+l.start),small('День '+l.until)),
   small('Пунктиром показан прогноз после торгов соседей. '+(a.coming?'Уже едет · '+plural(a.coming)+'. ':'')+
-   (a.need?'Чтобы выйти вперёд, продайте ещё '+plural(a.need)+'.':'Пока вы лидируете.')))
+   (a.need?'Чтобы выйти вперед, продайте еще '+plural(a.need)+'.':'Пока вы лидируете.')))
 }
 function leagueMorningCard(){
  const l=s.league
@@ -134,9 +134,9 @@ function leagueMorningCard(){
 
 function cherry(){
  return sheet('Испытание «Реванш»','trophy',windowArt(0,4)+
-  '<h2>«Черёмуха» · день 22</h2>'+
+  '<h2>«Черемуха» · день 22</h2>'+
   metrics(['Коровы',5],['Рецепты',4],['В кассе',rub(92948)])+
-  tip('В прошлом кубке до бронзы не хватило четырёх ящиков. Началась неделя молока. Попробуем попасть в тройку?')+
+  tip('В прошлом кубке до бронзы не хватило четырех ящиков. Началась неделя молока. Попробуем попасть в тройку?')+
   card('<b>Что поможет</b>',small('Заготовьте сено и выберите приоритет «Кубок» в плане смены. Подайте заявку на витрину и сравните цены на опте. Дополнительная цель — получить знак магазина за три привоза.'))+
   small('Сохранение сделано во время прохождения. Выберите свободное место или подтвердите замену. После дня 28 можно играть дальше.'),
   btn('back','Назад')+mainBtn('loadCherry','Выбрать место'))

@@ -1,7 +1,7 @@
 // A v1 save remains intact. Migration takes place on a copy, including imports.
 const ValleySaves=(D=>{
 'use strict'
-const ensure=ok=>{if(!ok)throw Error('Файл повреждён или относится к другой версии игры.')}
+const ensure=ok=>{if(!ok)throw Error('Файл поврежден или относится к другой версии игры.')}
 const num=(n,min=0,max=1e12)=>Number.isSafeInteger(n)&&n>=min&&n<=max
 const range=(n,min=0,max=1e9)=>Number.isFinite(n)&&n>=min&&n<=max
 const arr=(a,n=2000)=>Array.isArray(a)&&a.length<=n
@@ -57,8 +57,14 @@ function migrate(v){
  D.note(s,'Хозяйство перенесено. Стадо, заказы и открытые продукты сохранены.','journal')
  return s
 }
+// Front-load migration on a detached copy. Version 3 additions are optional until used.
 function validate(s){
- ensure(s?.v===2&&num(s.day,1,1e7)&&str(s.name,28)&&s.name.trim()&&num(s.seq,1)&&num(s.nextCow,1)&&num(s.seed,0,4294967295))
+ if(s?.v===1)return validate(migrate(JSON.parse(JSON.stringify(s))))
+ if(s?.v===2){
+  walk(s)
+  s=JSON.parse(JSON.stringify(s));s.v=3
+ }
+ ensure(s?.v===3&&num(s.day,1,1e7)&&str(s.name,28)&&s.name.trim()&&num(s.seq,1)&&num(s.nextCow,1)&&num(s.seed,0,4294967295))
  walk(s)
  const size=D.products.length,pid=p=>num(p,0,size-1)
  const exact=(a,n)=>arr(a,n)&&a.length===n
@@ -67,6 +73,7 @@ function validate(s){
  ensure(num(s.budget,0,20000)&&num(s.seasonGoal,1)&&num(s.base,-1e12)&&num(s.streak)&&num(s.bestStreak))
  ensure(typeof s.guide==='boolean'&&typeof s.sound==='boolean'&&typeof s.ambient==='boolean')
  ensure(Object.values(s.streams).every(n=>num(n)))
+ if(s.mix!==undefined)ensure(s.mix&&!Array.isArray(s.mix)&&typeof s.mix==='object'&&Object.entries(s.mix).every(([k,v])=>['music','nature','fx','voice'].includes(k)&&num(v,0,100)))
  if(s.minis!==undefined)ensure(s.minis&&typeof s.minis==='object'&&!Array.isArray(s.minis)&&Object.entries(s.minis).every(([key,v])=>['milk','feed','mill','lab','trade','load','drive'].includes(key)&&num(v,0,100)))
  if(s.legacy)for(const [key,max] of Object.entries({tank:720,capacity:28,seats:15,trips:6,space:60,life:3}))ensure(num(s.legacy[key],0,max))
  if(s.feedGrade!==undefined)ensure(range(s.feedGrade,60,100))
@@ -97,7 +104,31 @@ function validate(s){
  if(s.building)ensure(Object.hasOwn(D.buildings,s.building.id)&&s.building.from===s.buildings[s.building.id]&&s.building.to===s.building.from+1&&s.building.to<=3&&num(s.building.start)&&num(s.building.end,D.now(s)+1,D.now(s)+240))
  ensure(s.buildings.barn>0||s.building?.id==='barn')
  ensure(s.cows.length>0&&s.cows.length<=(D.beds(s)||1)&&unique(s.cows.map(c=>c.id)))
- for(const c of s.cows){
+ const activeAndAway=[...s.cows]
+ if(s.away!==undefined){
+  ensure(arr(s.away,12))
+  for(const a of s.away){
+   ensure(num(a.who,0,D.locals.length-1)&&num(a.back,150,8000)&&num(a.day,1,s.day)&&a.cow.meals===0)
+   activeAndAway.push(a.cow)
+  }
+ }
+ ensure(unique(activeAndAway.map(c=>c.id)))
+ if(s.visit!==undefined){
+  const a=s.visit
+  ensure(a.day===s.day&&D.visitTypes.includes(a.type)&&typeof a.taken==='boolean'&&num(a.who,0,D.locals.length-1))
+  if(a.type==='cow')ensure(D.cow(s,a.id)&&num(a.price,1,7850))
+ }
+ if(s.movingCow){
+  const a=s.movingCow
+  ensure(a.day===undefined||num(a.day,1,s.day))
+  ensure(D.cow(s,a.id)&&s.cows.length>1&&num(a.price,1,7850)&&num(a.who,0,D.locals.length-1)&&a.back===a.price+150)
+ }
+ if(s.lastVisit!==undefined)ensure(D.visitTypes.includes(s.lastVisit))
+ if(s.nextVisit!==undefined)ensure(num(s.nextVisit,4,s.day+5))
+ if(s.today.rawSold!==undefined)ensure(num(s.today.rawSold,0,105))
+ if(s.today.tidy!==undefined)ensure(arr(s.today.tidy,3)&&unique(s.today.tidy)&&s.today.tidy.every(i=>num(i,0,2)))
+ for(const c of activeAndAway){
+  if(c.basis!==undefined)ensure(num(c.basis,0,8000))
   ensure(num(c.id,1,s.nextCow-1)&&num(c.breed,0,5)&&num(c.coat,0,3)&&str(c.name,18)&&c.name.trim()&&num(c.temper,0,3)&&num(c.favorite,0,2))
   ensure(c.forage===undefined||range(c.forage,60,100))
   ensure(c.ribbon===undefined||num(c.ribbon,1,2))
@@ -195,6 +226,11 @@ function validate(s){
  for(const b of s.inbound)ensure(num(b.i,0,D.sellers.length-1)&&D.sellers[b.i].kinds.includes(b.kind)&&num(b.qty,1,2400)&&num(b.cost)&&num(b.day,s.day)&&num(b.quality,0,100))
  for(const x of s.due)ensure(num(x.value)&&num(x.day,s.day)&&str(x.name))
  if(s.contract){const a=s.contract;ensure(pid(a.p)&&num(a.store,0,D.shops.length-1)&&num(a.q,1,30)&&num(a.unit,1)&&num(a.start)&&a.end===a.start+2)}
+ if(s.reviews!==undefined){
+  ensure(s.reviews&&typeof s.reviews==='object'&&!Array.isArray(s.reviews))
+  for(const [i,r] of Object.entries(s.reviews))ensure(pid(Number(i))&&String(Number(i))===i&&s.recipes.includes(Number(i))&&num(r.day,1,s.day)&&num(r.quality,0,100)&&num(r.boost,0,9))
+ }
+ if(s.research?.sample!==undefined)ensure([0,1].includes(s.research.sample))
  if(s.research)ensure(pid(s.research.p)&&num(s.research.track,-1,2)&&num(s.research.ready,1)&&num(s.research.score,0,100))
  for(const e of [s.nextStory,...s.storyLog,...(s.story?[s.story]:[])])ensure(num(e.id,0,D.events.length-1)&&num(e.day,1))
  ensure(s.nextStory.day>s.day&&s.nextStory.day<=s.day+6)
@@ -246,19 +282,19 @@ function validate(s){
  ensure(D.raw(s)+D.reserved(s,'raw')<=D.tank(s)&&D.boxes(s)+D.reserved(s,'boxes')<=D.space(s)&&s.feed+D.reserved(s,'feed')<=2400)
  ensure(arr(s.log,240)&&arr(s.history,30)&&arr(s.journal,70))
  for(const a of s.log)ensure(num(a.amount,-1e12)&&str(a.name)&&num(a.day,1))
- for(const r of s.history)ensure(num(r.day,1)&&num(r.profit,-1e12)&&arr(r.quotes,size)&&r.quotes.every(x=>num(x)))
+ for(const r of s.history)ensure((r.rainEnd===undefined||range(r.rainEnd,0,1))&&num(r.day,1)&&num(r.profit,-1e12)&&arr(r.quotes,size)&&r.quotes.every(x=>num(x)))
  for(const a of s.journal)ensure(str(a.text,300)&&str(a.pic)&&/^[\w-]+$/.test(a.pic)&&num(a.day,1))
  const t=s.today
  ensure(Number.isSafeInteger(D.forecast(s,false).profit))
  ensure(D.assetValue(s)-s.base===s.total.profit+t.rev+t.bonus-t.cogs-t.freight-t.waste-t.extra)
  return s
 }
-function pack(state){return JSON.stringify({game:'moloko-valley',version:2,state})}
+function pack(state){return JSON.stringify({game:'moloko-valley',version:state.v,state})}
 function read(text){
  ensure(str(text,2000000))
  const file=JSON.parse(text)
- ensure(file?.game==='moloko-valley'&&[1,2].includes(file.version)&&file.version===file.state?.v)
- return validate(file.version===1?migrate(file.state):file.state)
+ ensure(file?.game==='moloko-valley'&&[1,2,3].includes(file.version)&&file.version===file.state?.v)
+ return validate(file.state)
 }
 return {validate,migrate,pack,read}
 })(typeof module==='undefined'?Dairy:require('./sim.js'))

@@ -56,7 +56,7 @@ const DairyWorks=E=>{
   const rush=urgent?Math.max(0,Math.min(n,a.used+n-2))*.08/n:0
   const unit=Math.round(quoted*(1+scarce+rush)*10)/10,cost=Math.round(qty*unit)
   const room=feed?2400-s.feed:rawMilk?tank(s)-raw(s):240-s.supplies[kind].qty
-  const why=n>a.left?(a.left?'На сегодня осталось '+(a.left*m.step)+' '+m.unit:'На сегодня всё разобрали'):qty+reserved(s,kind)>room?'Место занято с учётом поставок':s.cash<cost?'Не хватает денег':''
+  const why=n>a.left?(a.left?'На сегодня осталось '+(a.left*m.step)+' '+m.unit:'На сегодня все разобрали'):qty+reserved(s,kind)>room?'Место занято с учетом поставок':s.cash<cost?'Не хватает денег':''
   return {qty,cost,unit,discount,rush:rush+scarce,kind,i,day:s.day+b.lead,quality:b.quality,why}
  }
  function inboundJob(s,a){
@@ -120,12 +120,25 @@ const DairyWorks=E=>{
   const line=capacity(s)-s.today.made,room=space(s)-boxes(s)-reserved(s,'boxes')
   let max=Math.max(0,Math.min(line,room,Math.floor(raw(s)/t.raw)))
   while(max>0&&recipe(s,p,max,select).fee>s.cash)max--
-  const why=!s.recipes.includes(p)?'Исследуйте рецепт в лаборатории':line<n?'Линия занята до завтра':room<n?'Не хватает места на складе':
-    inlet.missing?'Нужно ещё '+inlet.missing+' л молока':s.cash<r.fee?'Не хватает денег':''
+  const available=raw(s),total=capacity(s),commit=s.today.made
+  const queued=s.jobs.filter(j=>j.type==='make'),busyUntil=queued.length?queued.at(-1).end:E.now(s)
+  const pending=s.jobs.filter(j=>j.lot?.p===p)
+  const readyAt=pending.length?Math.max(...pending.map(j=>j.end+(j.type==='make'?10:0))):0
+  const queue=sum(pending,j=>j.qty)
+  const blocked=[]
+  if(!s.recipes.includes(p))blocked.push({code:'recipe',text:'Сначала откройте рецепт в лаборатории'})
+  if(line<n)blocked.push({code:'limit',text:line?
+   'Сегодня осталось мест на линии — '+line+' из '+total+'. Новый лимит завтра утром.':
+   'На сегодня все места заняты ('+commit+' из '+total+'). Завтра можно снова выпускать продукцию.'})
+  if(room<n)blocked.push({code:'space',text:'Освободите места на складе. Не хватает '+(n-room)+' ящ.'})
+  if(inlet.missing)blocked.push({code:'raw',text:'Для этой партии нужно еще '+inlet.missing+' л молока'})
+  if(s.cash<r.fee)blocked.push({code:'cash',text:'На розлив не хватает '+(r.fee-s.cash)+' ₽'})
+  const why=blocked[0]?.text||''
   const quality=clamp(inlet.quality+tech[0]*3+(t.family==='rich'&&inlet.fat>=4.4?5:0)+s.buildings.lab*2+(select?7:0)+(mods(s).quality||0),0,100)
   const life=t.life+Math.max(s.legacy?.life||0,s.buildings.cold)+tech[2]+(select?1:0)+(mods(s).life||0)
   const minutes=Math.round((12+4*n)*(1-s.buildings.works*.08))
-  return {...r,litres,quality,life,minutes,fat:inlet.fat,max:s.recipes.includes(p)?max:0,why,cost:inlet.cost+r.cost,line,room}
+  return {...r,litres,quality,life,minutes,fat:inlet.fat,max:s.recipes.includes(p)?max:0,why,cost:inlet.cost+r.cost,line,room,blocked,reason:blocked[0]?.code||'',
+    queue,readyAt,busyUntil,total,commit,available,after:available-litres,finish:busyUntil+minutes+10}
  }
  function produce(s,p,n,select=false){
   const a=plan(s,p,n,select)
@@ -161,13 +174,35 @@ const DairyWorks=E=>{
    s.cash<fee?'Не хватает денег':raw(s)<litres?'Для образца нужно '+litres+' л молока':''
   return {p,track,fee,days,litres,why}
  }
- function research(s,p,track=-1,score=0){
+ // Pair a real production quote with an educational brief. If there is
+ // insufficient milk, estimate missing litres from the local supplier,
+ // never silently order anything. No preview draws market randomness.
+ function prototypes(s,p,track=-1){
+  const t=products[p],a=project(s,p,track)
+  if(!t||a.p===undefined)return null
+  const milk=take(s,-1,t.raw),vendor=buyInfo(s,0,'raw',1)
+  const approximate=milk.missing>0,add=Math.round(milk.missing*vendor.unit)
+  const samples=[false,true].map(select=>{
+   const q=plan(s,p,1,select)
+   const base=milk.quality||(vendor.quality||90)
+   const average=Math.round((base*(t.raw-milk.missing)+milk.missing*(vendor.quality||90))/t.raw)
+   const planQuality=clamp(average+s.tech[p][0]*3+(t.family==='rich'&&milk.fat>=4.4?5:0)+s.buildings.lab*2+(select?7:0)+(mods(s).quality||0),0,100)
+   return {select,cost:q.cost+add,quality:approximate?planQuality:q.quality,life:q.life}
+  })
+  const brief=Math.floor(E.roll(s.seed,s.day,p,track+2,8152)*3)
+  const aim=brief===0?'cost':brief===1&&samples[0].quality!==samples[1].quality?'quality':'life'
+  const expected=aim==='cost'?(samples[0].cost===samples[1].cost?-1:0):1
+  const quantity=Math.max(0,E.compete(s,p).buyers)
+  return {a,samples,aim,expected,approximate,quantity,quote:E.quote(s,p)}
+ }
+ function research(s,p,track=-1,score=0,sample){
   const a=project(s,p,track)
-  if(a.why||!E.validScore(score))return false
+  if(a.why||!E.validScore(score)||sample!==undefined&&![0,1].includes(sample))return false
   const cost=take(s,-1,a.litres,true).cost
   book(s,-a.fee,'Исследование · '+products[p].name)
   s.today.extra+=cost+a.fee
   s.research={p,track,start:s.day,ready:s.day+Math.max(1,a.days-(score>=75?1:0)),score}
+  if(sample!==undefined)s.research.sample=sample
   return true
  }
  function launch(s){
@@ -177,6 +212,6 @@ const DairyWorks=E=>{
   else s.tech[a.p][a.track]++
   s.research=null;s.xp+=45;s.total.research++;return true
  }
- return {stock,raw,boxes,tank,space,seats,trips,capacity,reserved,take,supply,buyInfo,buy,suppliesMorning,receive,unitCost,recipe,plan,produce,pack,discard,project,research,launch}
+ return {stock,raw,boxes,tank,space,seats,trips,capacity,reserved,take,supply,buyInfo,buy,suppliesMorning,receive,unitCost,recipe,plan,produce,pack,discard,project,prototypes,research,launch}
 }
 if(typeof module!=='undefined')module.exports=DairyWorks
