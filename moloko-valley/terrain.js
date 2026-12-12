@@ -462,6 +462,12 @@ function paint(s,v){
  if(source)g.drawImage(source,0,0,W,H)
  surface(g,v,season)
  surroundings(g,s,v,season)
+ // After starting the visible scenery, warm up the current building atlases
+ // for a first pan across the valley. Extra detail remains viewport-only.
+ for(const id of ['barn','works','cold','lab','garage']){
+  const sheet=art[stage(s,id).key]?.[0]
+  if(sheet&&!images.has(sheet))getImage(sheet)
+ }
 }
 // Render frame, masonry, crew and the finished structure progressively. No
 // simulation state lives in this layer, including while a save is reloaded.
@@ -762,5 +768,12 @@ function suspend(){
  tiles.clear();images.clear()
  if(canvas)canvas.width=canvas.height=0
 }
-return {paint,attach,ambient,plots,stage,grid,sprite,suspend}
+// HD paintings have their own proportions. Keep the light mask on the same
+// source as sprite(), even on the frame the higher resolution finishes loading.
+function lightKey(key){
+ const sheet=art[key]?.[0]
+ if(sheet==='land-dairy'&&images.get('land-'+key))return key+'HD'
+ return images.get(sheet)?key:null
+}
+return {paint,attach,ambient,plots,stage,grid,sprite,suspend,lightKey}
 })()

@@ -560,6 +560,144 @@ function swallows(g,t,c){
  g.restore()
 }
 
+// Positions measured on the actual sprite bounds, independent of image resolution.
+// Each pane describes its centre, width, height and the vertical slope of the sill.
+// Each bulb is attached to a specific fixture on the selected building level.
+const windows={
+ barn1:{bulbs:[[.37,.52,1.25]],entry:[.61,.65,.36]},
+ barn2:{panes:[[.202,.707,.032,.074,.28],[.284,.735,.034,.074,.28],[.632,.345,.044,.043],[.394,.18,.031,.034],[.469,.18,.045,.038]],bulbs:[[.445,.634,1.2],[.834,.589,1.24],[.56,.618,.68],[.616,.62,.65],[.67,.629,.62]],entry:[.616,.849,.224]},
+ barn3:{panes:[[.1935,.762,.026,.068,.26],[.746,.731,.031,.070,-.11],[.8165,.72,.031,.073,-.11],[.746,.465,.029,.057],[.474,.395,.035,.04],[.375,.232,.03,.039],[.323,.23,.023,.038,.2]],bulbs:[[.31,.688,1.18],[.636,.653,1.2],[.475,.684,.68],[.53,.706,.67],[.563,.713,.64]],entry:[.475,.908,.179]},
+ barn2HD:{panes:[[.445,.19,.031,.032],[.524,.188,.04,.035],[.689,.347,.046,.038],[.24,.7,.03,.069,.26],[.314,.72,.032,.064,.26]],bulbs:[[.499,.647,1.2],[.904,.61,1.24],[.645,.62,.68],[.73,.63,.65],[.786,.645,.62]],entry:[.701,.901,.22]},
+ barn3HD:{panes:[[.216,.72,.019,.07,.24],[.268,.749,.019,.062,.24],[.775,.714,.028,.07,-.12],[.842,.697,.03,.073,-.12],[.794,.445,.031,.048],[.445,.221,.034,.029],[.387,.219,.021,.031,.17],[.534,.376,.036,.042]],bulbs:[[.383,.664,1.48],[.683,.635,1.48],[.505,.657,.68],[.56,.663,.64],[.605,.675,.66]],entry:[.548,.901,.179]},
+ coop:{bulbs:[[.496,.34,1.1]],entry:[.6,.565,.42]},
+ works1:{panes:[[.276,.649,.069,.219,.29],[.393,.661,.111,.206,-.07],[.618,.67,.09,.172,-.043],[.848,.616,.122,.205,-.066]],bulbs:[[.516,.627,1.16],[.753,.61,1.16]],entry:[.62,.884,.134]},
+ works2:{panes:[[.192,.68,.04,.165,.39],[.36,.704,.146,.185,-.055],[.812,.573,.043,.042],[.556,.285,.042,.045]],bulbs:[[.489,.702,1.3],[.763,.676,1.28]],entry:[.621,.903,.193]},
+ works1HD:{panes:[[.271,.646,.061,.225,.282],[.386,.656,.111,.231,-.08],[.605,.673,.092,.191,-.045],[.842,.614,.128,.222,-.071]],bulbs:[[.502,.633,1.16],[.736,.619,1.16]],entry:[.612,.919,.13]},
+ works2HD:{panes:[[.194,.675,.045,.168,.407],[.371,.699,.158,.192,-.056],[.854,.569,.042,.041],[.583,.28,.044,.045]],bulbs:[[.51,.699,1.3],[.803,.675,1.28]],entry:[.64,.919,.205]},
+ works3:{panes:[[.237,.602,.009,.052,.31],[.387,.688,.184,.203,-.017],[.628,.299,.038,.047],[.828,.575,.024,.056],[.918,.741,.028,.064]],bulbs:[[.535,.704,1.33],[.792,.689,1.35],[.632,.675,.8],[.697,.667,.78]],entry:[.655,.938,.2]},
+ cold1:{panes:[[.24,.6,.074,.14,.038],[.645,.645,.071,.12,.027],[.791,.602,.038,.127,-.34],[.862,.562,.037,.124,-.33]],bulbs:[[.43,.46,1.01]],entry:[.44,.916,.266]},
+ cold2:{panes:[[.169,.559,.099,.11,.035],[.666,.602,.04,.071],[.786,.575,.038,.115,-.41],[.838,.536,.037,.119,-.41],[.886,.498,.034,.117,-.41]],bulbs:[[.248,.48,1.04],[.642,.522,1.04]],entry:[.457,.867,.273]},
+ cold3:{panes:[[.119,.593,.065,.18],[.864,.595,.067,.18]],bulbs:[[.284,.39,1.7],[.669,.39,1.7],[.35,.496,.82],[.7,.493,.82]],entry:[.31,.93,.24],entry2:[.655,.93,.25]},
+ garage1:{panes:[[.748,.571,.048,.13,-.23],[.82,.545,.042,.127,-.23]],bulbs:[[.354,.421,1.04]],entry:[.412,.926,.35]},
+ garage2:{panes:[[.469,.211,.021,.045],[.51,.211,.024,.045],[.859,.697,.031,.102,-.25],[.899,.68,.027,.102,-.25]],bulbs:[[.32,.489,1.03],[.67,.494,1.04]],entry:[.336,.917,.23],entry2:[.678,.931,.24]},
+ lab1:{panes:[[.19,.646,.112,.176],[.442,.665,.161,.249],[.694,.658,.109,.174]],bulbs:[[.298,.594,.9],[.565,.602,.9]],cool:true},
+ lab2:{panes:[[.194,.643,.215,.206,.032],[.464,.669,.158,.29],[.739,.683,.203,.223,.051]],bulbs:[[.343,.604,1.04],[.576,.61,1.04]],cool:true}
+}
+function villageLights(s,see){
+ const panes=[],bulbs=[],entries=[]
+ // The countryside shop, private homes and windmill are painted into the terrain.
+ for(const a of [[1335,257,39,27,.025],[1389,263,29,32,0],[1443,263,31,23,.049],[1388,185,30,13,0],[718,96,6,8,0],[719,132,6,7,0],[1096,46,5,7,0],[1147,61,5,7,0]])if(see(a[0]-a[2],a[1]-a[3],2*a[2],2*a[3]))panes.push(a)
+ for(const a of [[1298,243,2.5],[1473,252,2.55],[1094,49,1.4],[1163,56,1.3],[718,155,1.7]])if(see(a[0]-25,a[1]-25,50,50))bulbs.push(a)
+ if(see(1329,292,124,80))entries.push([1389,304,42])
+ if(typeof Terrain!=='undefined'&&s.buildings){
+  for(const id of ['works','barn','garage','lab','cold']){
+   if(s.building?.id===id)continue
+   const b=Terrain.stage(s,id),a=windows[Terrain.lightKey(b.key)],x=b.x-b.w*.5,y=b.y-b.h
+   if(!a||!see(x-35,y-22,b.w+70,b.h+100))continue
+   for(const [u,v,w,h,angle=0] of a.panes||[]){
+    if(b.level===3&&(id==='lab'&&u<.3||id==='garage'&&v<.3))continue
+    panes.push([x+b.w*u,y+b.h*v,w*b.w,h*b.h,angle,a.cool])
+   }
+   const factor=max(1.26,b.w*.00625)
+   for(const [u,v,k] of a.bulbs)bulbs.push([x+b.w*u,y+b.h*v,k*factor])
+   for(const item of [a.entry,a.entry2])if(item)entries.push([x+b.w*item[0],y+b.h*item[1],b.w*item[2]])
+  }
+ }
+ return {panes,bulbs,entries}
+}
+function glazing(g,[x,y,w,h,k]){
+ const v=k*w*.5
+ g.moveTo(x-w/2,y-h/2-v);g.lineTo(x+w/2,y-h/2+v)
+ g.lineTo(x+w/2,y+h/2+v);g.lineTo(x-w/2,y+h/2-v);g.closePath()
+}
+function lightVillage(g,s,c,t,see,dusk){
+ const amount=max(c.night,dusk*.64,c.rain*.37)
+ if(!amount)return
+ const {panes,bulbs,entries}=villageLights(s,see)
+ if(c.night){
+  const shade=g.createLinearGradient(0,0,0,992)
+  shade.addColorStop(0,'rgba(10,22,71,'+c.night*.754+')')
+  shade.addColorStop(1,'rgba(11,35,82,'+c.night*.61+')')
+  // Cut the painted windows out of the shade. Their original frames, shelves
+  // and bottles remain visible. Never clear the foreground or the whole sprite.
+  g.save();g.beginPath();g.rect(0,0,1585,992)
+  for(const a of panes)glazing(g,a)
+  g.clip('evenodd')
+  g.fillStyle=shade;g.fillRect(0,0,1585,992)
+  g.restore()
+ }
+ g.save()
+ for(const a of panes){
+  const [x,y,w,h,,cool]=a
+  g.globalAlpha=amount
+  const tint=g.createLinearGradient(0,y-h*.5,0,y+h*.5)
+  tint.addColorStop(0,cool?'#bcfff879':'#fff6a18a')
+  tint.addColorStop(1,cool?'#7ee9fe29':'#ff970e39')
+  g.beginPath();glazing(g,a);g.fillStyle=tint;g.fill()
+  g.save();g.translate(x,y);g.scale(w*.98,h*.99)
+  glow(g,0,0,1.01,cool?'#6bf7ff34':'#ffc9603c',cool?'#8af9ff00':'#ffb05d00');g.restore()
+ }
+ for(const [x,y,w] of entries){
+  const l=w*.54
+  g.save();g.translate(x,y)
+  g.globalAlpha=amount
+  const light=g.createLinearGradient(0,-l*.08,0,l)
+  light.addColorStop(0,'#ffc3606b');light.addColorStop(.5,'#ffb84631');light.addColorStop(1,'#ffb84100')
+  g.beginPath();g.moveTo(-w*.46,0);g.lineTo(w*.46,-w*.042);g.lineTo(w*.66,l);g.lineTo(-w*.89,l)
+  g.closePath();g.fillStyle=light;g.fill()
+  if(c.rain){
+   g.strokeStyle='#ffdd89b0';g.lineWidth=.68;g.beginPath()
+   for(let i=1;i<8;i++){
+    const f=(sin(i*17+x)*.45+.46)*l,xx=sin(i*11.3+y)*w*.44
+    g.moveTo(xx,f);g.lineTo(xx+4+1.6*sin(t*4+i),f)
+   }
+   g.stroke()
+  }
+  g.restore()
+ }
+ for(const [x,y,r] of bulbs){
+  const pulse=1+.037*sin(2*t+x*.23)+.017*cos(t*5+y)
+  g.globalAlpha=amount
+  glow(g,x,y,r*10*pulse,'#ff9d396c','#ff9d3900')
+  glow(g,x,y,r*4.5*pulse,'#ffe078d1','#ffbe4300')
+  g.fillStyle='#fff4b2';g.beginPath();g.ellipse(x,y,r*.95,r*1.14,0,0,TAU);g.fill()
+ }
+ g.restore()
+}
+// Stable, independently seeded streaks avoid diagonal rows of identical drops.
+// They are purely visual and consume no state from the simulation.
+const drops=(()=>{
+ let state=689001
+ const sample=()=>((state=(Math.imul(1664525,state)+1013904223)>>>0)/4294967296)
+ return [648,312,133].map((count,d)=>Array.from({length:count},()=>({
+  u:sample(),x:sample()*1870,rate:.44+.12*d+sample()*.21,lean:.125+sample()*.074,
+  length:4+4*d+sample()*(5+d*2),side:sample()*TAU
+ })))
+})()
+function rainfall(g,t,c,see){
+ g.save();g.lineCap='round'
+ for(let d=0;d<drops.length;d++){
+  g.strokeStyle=['#dff1ff50','#dfedff83','#f6fcff8f'][d]
+  g.lineWidth=[.75,.89,1.05][d];g.beginPath()
+  const list=drops[d]
+  for(let i=0;i<c.rain*list.length;i++){
+   const a=list[i],v=(a.u+t*a.rate)%1
+   const y=v*1047-31,k=a.lean+.014*c.wind+.012*sin(t*.41)
+   const x=(a.x+1870-k*v*1047+2*sin(t+a.side))%1870-92
+   if(!see(x-7,y,12,25))continue
+   g.moveTo(x,y);g.lineTo(x-a.length*k,y+a.length)
+  }
+  g.stroke()
+ }
+ for(let i=0;i<84*c.rain;i++){
+  const a=drops[0][i],u=(a.u+t*(1.85+a.rate))%1
+  const x=a.x%1585,y=493+drops[1][i].u*484
+  if(!see(x-9,y-4,18,8))continue
+  g.globalAlpha=.53*(1-u);g.strokeStyle='#dcfaff';g.lineWidth=.82
+  g.beginPath();g.ellipse(x,y,1+u*6,.32+u*1.88,0,0,TAU);g.stroke()
+ }
+ g.restore()
+}
 function weather(g,t,c,s,see){
  const sky=g.createLinearGradient(0,0,320,992)
  const dusk=clamp(1-abs(c.hour-([18,19.1,17,16][c.season]??18))/2.3),dawn=clamp((10.5-c.hour)/2.5)
@@ -570,34 +708,7 @@ function weather(g,t,c,s,see){
   g.fillStyle='rgba(29,57,97,'+(.1*c.clouds+.17*c.rain)+')';g.fillRect(0,0,1585,992)
   for(let i=0;i<4;i++)glow(g,(i*579+t*19)%2600-420,200+i*216,436,'#192b4a34','#1d3b6200')
  }
- if(c.night){
-  const sky=g.createLinearGradient(0,0,0,992)
-  sky.addColorStop(0,'rgba(13,22,72,'+c.night*.75+')')
-  sky.addColorStop(1,'rgba(10,32,76,'+c.night*.61+')')
-  g.fillStyle=sky;g.fillRect(0,0,1585,992)
- }
- const lights=max(c.night,dusk*.52,c.rain*.38)
- if(lights>0){
-  g.save();g.globalAlpha=lights;g.globalCompositeOperation='lighter'
-  const lamps=[[1298,240,37],[1471,251,34],[1391,264,58],[1381,317,79],[1095,49,18],[1164,56,19],[719,149,24]]
-  if(s.buildings&&typeof Terrain!=='undefined'){
-   for(const key of ['works','barn','garage','lab','cold']){
-    const p=Terrain.stage(s,key)
-    if(!p.key)continue
-    const {x,y,w,h}=p
-    lamps.push([x,y-h*.17,w*.32],[x+.28*w,y-h*.29,w*.19],[x-.27*w,y-h*.29,w*.2])
-   }
-  }else lamps.push([477,420,57],[664,397,66],[582,440,70],[1052,438,58],[1176,426,56])
-  for(const [x,y,r] of lamps){
-   if(!see(x-r,y-r,r*2,r*2))continue
-   glow(g,x,y,r,'#ff9a3275','#fe701100')
-   glow(g,x,y,r*.24,'#ffcc5167','#ffb22900')
-  }
-  for(const [x,y] of [[1295,244],[1471,253],[1089,63],[1369,275],[719,161]]){
-   glow(g,x,y,9,'#ffcd53c2','#ffb22900')
-  }
-  g.restore()
- }
+ lightVillage(g,s,c,t,see,dusk)
  if(c.fog){
   g.save();g.globalAlpha=c.fog
   const bank=g.createLinearGradient(0,0,0,992)
@@ -621,18 +732,7 @@ function weather(g,t,c,s,see){
    g.fillStyle=['#e7f5ffad','#f7faffda','#ffffffed'][d];g.fill()
   }
  }else if(c.rain){
-  g.strokeStyle='#e3f6ff94';g.lineWidth=1.05;g.beginPath()
-  for(let i=0;i<800*c.rain;i++){
-   const u=(i*.61731+t*(.59+i%3*.065))%1
-   const x=(i*357.774+1810-u*230)%1810,y=u*1020-24
-   g.moveTo(x,y);g.lineTo(x-4,y+18)
-  }
-  g.stroke()
-  for(let i=0;i<42*c.rain;i++){
-   const u=(i*.135+t*2.2)%1
-   g.beginPath();g.ellipse(((i*711)%1585),500+i*91.245%489,u*7,u*2.5,0,0,TAU)
-   g.strokeStyle='rgba(220,249,255,'+.75*(1-u)+')';g.stroke()
-  }
+  rainfall(g,t,c,see)
  }else if(c.season!==3){
   for(let i=0;i<56;i++){
    const x=30+i*353%1520+sin(t*.65+i*77)*33,y=102+i*147%843+cos(t*.66+i)*22
