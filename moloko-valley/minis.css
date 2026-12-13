@@ -189,3 +189,29 @@
  .mini-play .mini-route{padding:8px 7px;gap:5px}
  .mini-play .mini-route .road-pic{width:42px}
 }
+
+/* Large independent left/right actions also support 1, 2 and arrow keys. */
+.milk-options,.two-hands{display:flex;align-items:center;justify-content:center;gap:12px}
+.milk-options{flex-wrap:wrap;gap:0 8px}
+.milk-options .mini-btn{flex:1 0 auto;min-width:0;font-size:.96rem;padding:6px}
+.two-hands{margin:7px 3px}
+.two-hands .squeeze{flex:1 1 0;gap:8px;min-width:0;border-radius:25px;min-height:80px;touch-action:none;transition:box-shadow .15s,background .16s}
+.two-hands .squeeze.live{background:linear-gradient(#e4fbff,#bfeafd);color:#185078;box-shadow:inset 0 2px #fff,0 4px #87c7df;border:2px solid #80c6ec}
+.two-hands .squeeze svg{width:45px;height:49px}
+.two-hands .squeeze.pressed svg{animation:catch-milk .32s both;transform-origin:50% 70%}
+.two-hands .squeeze.glow{background:linear-gradient(#fff8b4,#ffdc5c);box-shadow:0 0 0 5px #ffdf6a55;color:#764413}
+.squeeze.glow svg{filter:hue-rotate(196deg) saturate(1.5)}
+@keyframes catch-milk{to{transform:scaleX(.78) scaleY(.91)}}
+body.reduce .two-hands .squeeze.pressed svg{animation:none}
+@media(prefers-reduced-motion:reduce){.two-hands .squeeze.pressed svg{animation:none}}
+@container(max-width:360px){
+ .milk-options .mini-btn{font-size:.85rem;padding-inline:3px}
+ .two-hands .squeeze svg{width:34px;height:41px}
+ .two-hands .squeeze{padding-inline:6px;gap:4px;min-height:65px}
+}
+
+.mini-fruit{display:inline-block;background-size:400% 400%;background-repeat:no-repeat;background-position:0 0}
+.mini-place .mini-icon.mini-fruit{width:88%;height:88%}
+.mini-carry .mini-icon.mini-fruit{width:100%;height:100%;filter:drop-shadow(0 4px 5px #50321041)}
+.mini-play .mini-food .mini-icon.mini-fruit{width:47px;height:47px;filter:none}
+@media(max-height:700px){.mini-play .mini-food .mini-icon.mini-fruit{width:36px;height:36px}}

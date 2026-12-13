@@ -198,15 +198,36 @@ function sky(g,e,b,t){
    }
   }
  }
- const f=clamp((hr-8)/max(1,set-7))
- const x=228+1134*f,y=-207-147*sin(PI*f)+dusk*15
- g.globalAlpha=(1-dark)*(1-storm*.84)
- wash(g,x,y,318,236,'#fff790ae','#ffe18b43','#ffdc8100')
- wash(g,x,y,76,76,'#fffecd','#fff5c786','#ffffb500')
- dot(g,band(g,y-26,52,'#ffffec','#fff8be','#ffda79'),x,y,24+7*glow)
+ // The sky is many kilometres behind the pasture. This small parallax
+ // keeps the sun over the horizon when the camera is centred on the mill.
+ const f=c.sunPath??clamp((hr-7.7)/max(1,set-7.7))
+ const span=b.right-b.left,mid=(b.right+b.left)*.5
+ const at=u=>mid+min(span,1880)*(u-.5)*.7+(W*.5-mid)*min(.08,span/18500)
+ const x=at(f),hidden=max(0,(c.sunrise??7.7)-hr,hr-set)
+ const y=-218-144*Math.pow(max(0,sin(PI*f)),.72)+min(165,hidden*101)
+ const alpha=(1-dark)*(1-storm*.92)*max(0,1-hidden*.96)
+ const radius=26+9*glow
+ if(alpha>.006&&touches(b,x-400,y-280,800,590)){
+  g.globalAlpha=alpha
+  wash(g,x,y,336,227,'#fff790c9','#ffe18b63','#ffdc8100')
+  g.save();g.translate(x,y);g.rotate(t*.024)
+  for(let i=0;i<16;i++){
+   g.rotate(PI*.125)
+   const end=58+29*(1+cos(i*5.12+t*.29))
+   g.globalAlpha=alpha*(.29+.08*sin(i+t*.52))
+   const sheen=g.createLinearGradient(0,-radius,0,-end)
+   sheen.addColorStop(0,'#fff5a5');sheen.addColorStop(1,'#fff5a500')
+   g.beginPath();g.moveTo(-4,-radius*.88);g.lineTo(0,-end);g.lineTo(4,-radius*.88);g.closePath()
+   g.fillStyle=sheen;g.fill()
+  }
+  g.restore()
+  wash(g,x,y,85,85,'#fffedf','#ffe699bc','#fff68b00')
+  dot(g,band(g,y-radius,radius*2,'#ffffff','#fff7c1','#ffce60'),x,y,radius)
+  dot(g,band(g,y-radius,radius*2,'#ffffee','#fffcea','#fff1a9'),x,y-1,radius*.95)
+ }
  if(dark>.1){
   g.globalAlpha=dark*(1-storm*.7)
-  const mx=411+48*(hr-set),my=-276-12*(hr-set)
+  const mx=at(clamp((hr-set)/10+.16)),my=-242-17*(hr-set)
   wash(g,mx,my,87,87,'#fffbe7a9','#ddeffb58','#cee9ff00')
   dot(g,band(g,my-21,42,'#fffdfa','#e8f2ff','#a4c3e1'),mx,my,21)
   for(let i=0;i<9;i++)dot(g,'#7793b653',mx+13*cos(i*2.62),my+13*sin(i*3.7),1.25+noise(i)*2.22)
@@ -232,7 +253,8 @@ function sky(g,e,b,t){
    const mirror=noise(i,j+63)>.54
    g.save();g.translate(mirror?X+358*k:X,Y)
    g.scale(mirror?-k:k,k*(.83+noise(i,j+56)*.21))
-   g.globalAlpha=far?.44+v*.23+.14*storm:.69+v*.23+.08*storm
+   const veil=showers?1:clamp(abs((X+160*k)-x)/(224*k))
+   g.globalAlpha=(far?.44+v*.23+.14*storm:.65+v*.23+.08*storm)*max(.38,veil)
    brush(g,'cloud'+variant+id,358,119,1.5,a=>cumulus(a,variant,id))
    g.restore()
   }

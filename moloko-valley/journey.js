@@ -388,7 +388,7 @@ function mount(host,o){
   if(!v.stamp||stamp-v.stamp>=32){
    const dt=v.stamp?max(0,min(.14,(stamp-v.stamp)/1000)):0
    v.stamp=stamp;v.time+=dt;v.lerp=sat(v.lerp+dt/.4)
-   v.display=v.opts.preview?sat(v.time/9.5):v.from+v.lerp*(v.opts.progress-v.from)
+   v.display=v.opts.preview?sat(v.time/(v.opts.seconds||9.5)):v.from+v.lerp*(v.opts.progress-v.from)
    draw()
   }
   queue()

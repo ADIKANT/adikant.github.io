@@ -4,7 +4,7 @@ let audioOn=true,ambienceOn=true,coverOverride=null
 const newest=()=>vault.records.map((v,i)=>[i,v?.at||0]).filter(([i])=>vault.records[i]?.state).sort((a,b)=>b[1]-a[1])[0]?.[0]??-1
 function cover(){
  const last=newest(),farm=vault.records[last]?.state
- if(!s&&!window.navigator?.connection?.saveData)Terrain.warm(farm)
+ if(!s&&farm&&!farm.booklet&&!window.navigator?.connection?.saveData)Terrain.warm(farm)
  const greeting=audioOn?btn('speak:startMenu',img('guide','friend')+'<i>'+icon('sound')+'</i>','glass greet',false,'Послушать Аню'):''
  $('#coverTools').innerHTML=greeting+btn('audio',icon(audioOn?'sound':'muted'),'glass',false,audioOn?'Выключить звук':'Включить звук')+btn('about',icon('info'),'glass',false,'Об игре')
  $('#startButtons').innerHTML=(farm?btn('enter:'+last,icon('play')+'<span class="resume-label">Продолжить'+small('<span>'+safe(farm.name)+'</span> · День '+farm.day)+'</span>','sun-btn',false,'Продолжить · '+safe(farm.name)+' · День '+farm.day):'')+
@@ -20,7 +20,7 @@ function butterflies(){
  function fly(ms){
   if(home.hidden)return
   if(!mediaMotion.matches)breeze=requestAnimationFrame(fly)
-  if(document.hidden||ms-last<35)return
+  if(document.hidden||root.open||ms-last<35)return
   last=ms
   const k=Math.min(1.8,devicePixelRatio||1),w=cv.clientWidth,h=cv.clientHeight
   if(cv.width!==Math.round(w*k)||cv.height!==Math.round(h*k)){cv.width=Math.round(w*k);cv.height=Math.round(h*k)}
@@ -56,7 +56,7 @@ function about(){
  return sheet('Молочная долина','cow',
   strip('pasture')+'<h2>От первой коровы до своего завода</h2><p>Ухаживайте за стадом, создавайте новые вкусы и везите свежие продукты в магазины. У каждого покупателя свои привычки, а у каждой коровы свой характер.</p>'+
   tip('Я Аня, ваша соседка. Помогу обустроить ферму и выполнить первый заказ.')+
-  small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.3.0.'),
+  btn('replayIntro',icon('play')+' Путь молока · вступление')+small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.4.0.'),
   btn('river','Испытание «Ливень»')+mainBtn('close','Понятно'))
 }
 function slots({replaceMode}){
@@ -66,7 +66,7 @@ function slots({replaceMode}){
   const v=item?.state
   if(item?.broken)return card(note('Хозяйство № '+(i+1)+' не удалось прочитать. Исходные данные защищены от замены.','warn'),vault.damaged[i]?btn('salvage:'+i,'Скачать исходные данные'):'')
   if(!v)return line('shed','Здесь будет ваша ферма','Хозяйство '+(i+1),mode==='import'?'restore:'+i:'newgame:'+i,flag(mode==='import'?'Выбрать':'Создать'))
-  const desc=(vault.blocked(i)?'Только в памяти вкладки · ':'')+'День '+v.day+' · '+plural(v.cows.length,'корова','коровы','коров')+' · '+rub(v.cash)
+  const desc=(vault.blocked(i)?'Только в памяти вкладки · ':'')+plays[D.style(v)].age+' · День '+v.day+' · '+(v.booklet?plural(D.sum(v.booklet.delivered,n=>n),'наклейка','наклейки','наклеек'):plural(v.cows.length,'корова','коровы','коров')+' · '+rub(v.cash))
   return card(`<div class="slot">${pictureCow({...v.cows[0],id:-1})}<div class="flex">${small('Хозяйство '+(i+1)+(i===currentSlot?' · Открыто':''))}<h2>${safe(v.name)}</h2>${small(desc)}</div></div>`,
    mode?btn(mode==='import'?'restore:'+i:'newgame:'+i,'Заменить это хозяйство'):group(mainBtn('enter:'+i,i===currentSlot?'К игре':'Продолжить'),btn('download:'+i,icon('save'),'plain',false,'Скачать ферму № '+(i+1))),
    !mode&&vault.originals[i]?row(link('original:'+i,'До обновления · день '+vault.originals[i].day),link('oldfile:'+i,'Скачать копию')):'',
@@ -100,6 +100,7 @@ function chooseBreed(b,coat,available,prefix){
    '<p class="breed-info">'+r.about+'</p>'+metrics(['Удой',r.yieldL+' л'],['Жирность',num(r.fat)+'%'],['Корм',r.feed+' кг'])
 }
 function firstCow(){
+ if(draft.play==='junior')previewArt('stickers')
  return sheet('Кто поселится на ферме?','cow',chooseBreed(draft.breed,draft.coat,[0,1,2],'choose')+
  nicknameInput(draft.cow),mainBtn('startFarm','Заселить бесплатно'),'Новая ферма · 2 из 2')
 }
@@ -123,14 +124,22 @@ $('#importFarm').addEventListener('change',async e=>{
 function enterFarm(i,initial=null,replace=false){
  const v=initial||vault.records[i]?.state
  if(!v)return
- closePanel()
+ closePanel(true)
+ resetCues()
  if(s)Valley.suspend?.()
  mapScreen.classList.remove('scenic');currentSlot=i;s=JSON.parse(JSON.stringify(v));draft=pendingFarm=null
+ document.body.classList.toggle('story-open',!!s.booklet)
  home.hidden=true;mapScreen.hidden=false;cancelAnimationFrame(breeze)
  if(coverOverride!==null){s.sound=coverOverride;coverOverride=null}
  else if(initial?.day===1&&!s.total.ship&&!s.migrated){s.sound=audioOn;s.ambient=ambienceOn}
  audioOn=s.sound;ambienceOn=s.ambient
  $('#freight').replaceChildren()
+ if(s.booklet){
+  mapScreen.hidden=true
+  document.body.classList.toggle('reduce',reduced());persist(replace)
+  sound('new')
+  return show('book')
+ }
  hud();Valley.reset();persist(replace);sound('new');GameAudio.environment()
  if(initial?.day===1&&!initial.total.ship)toast('Ваша ферма «'+s.name+'»!','shed')
  else if(s.migrated&&!s.tips.includes('legacy')){s.tips.push('legacy');show('legacy');persist()}
@@ -138,9 +147,9 @@ function enterFarm(i,initial=null,replace=false){
  else if(s.jobs.length)toast('Продолжаем. Грузы в пути.','truck')
 }
 function leaveFarm(){
- persist();closePanel();Valley.suspend?.();mapScreen.hidden=true;home.hidden=false
+ persist();closePanel(true);resetCues();Valley.suspend?.();mapScreen.hidden=true;home.hidden=false
  audioOn=s.sound;ambienceOn=s.ambient
- document.body.classList.remove('reduce');s=null;currentSlot=-1;cover();butterflies();GameAudio.environment()
+ document.body.classList.remove('reduce','story-open');s=null;currentSlot=-1;cover();butterflies();GameAudio.environment()
 }
 
 function textFarm({slot}){

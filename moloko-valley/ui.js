@@ -131,12 +131,21 @@ function toast(message,pic='',isWarning=false){
  noticeTimer=setTimeout(()=>parent.replaceChildren(),isWarning?5500:3150)
 }
 function voiceKey(id=view.id,ref){
+ if(id===view.id){
+  const k=openingVoice()||pageCue()?.voice
+  if(k)return k
+ }
  if(id==='mini'){
   const a=activity
   if(a?.kind==='lab')return 'work'
-  if(a?.kind==='milk')return a.context.teachMilk?'cleanMilk':a.context.machine?'machine':reduced()?'easyRhythm':'rhythm'
+  if(a?.kind==='milk')return a.context.teachMilk?'cleanMilk':a.context.machine?'machine':a.context.untimed?'handsLeft':reduced()?'easyRhythm':'rhythm'
   return a?.kind
  }
+ if(id==='kitchen'&&id===view.id)return kitchenVoice()
+ if(id==='sampleOffer'&&view.id===id)return letters[D.edition(s,view.p)?.aim]?.[2]
+ if(id==='lab'&&s?.buildings.lab&&!s.research&&!D.edition(s,view.p)?.current&&id===view.id)return 'labBrief'
+ if(id==='factory'&&D.edition(s,view.p??0)?.current&&!D.edition(s,view.p??0).made&&id===view.id)return 'labLaunch'
+ if(id==='power')return view.key==='roof'?'lightShift':'solarChoice'
  if(id==='yard'&&!D.litter(s).some(a=>!a.found))return 'yardClean'
  if(id==='tasting')return 'tasting'
  if(id==='reviewPlan'&&view.hasDelay)return 'later'
@@ -184,7 +193,7 @@ function sheet(title,pic,body,buttons='',caption=''){
 }
 let focusReturn=null
 function render(keep=false){
- GameAudio.stopVoice()
+ if(!keep||view.id==='mini')GameAudio.stopVoice()
  const scroll=keep?panel.querySelector('.content')?.scrollTop||0:0
  const current=keep?document.activeElement?.dataset?.act:null
  stopScenes()
@@ -192,6 +201,7 @@ function render(keep=false){
  if(!fn)throw Error('Unknown view '+view.id)
  root.dataset.view=view.id
  panel.innerHTML=fn(view)
+ if(keep)GameAudio.syncVoice(panel.querySelector('.head .voice-control')?.dataset.act)
  panel.classList.toggle('transit',!keep)
  if(!root.open)root.showModal()
  panel.querySelector('.content').scrollTop=scroll
@@ -201,6 +211,7 @@ function render(keep=false){
  portraits()
  if(view.id==='mini')playRound()
  GameAudio.environment()
+ markSheet(keep)
 }
 function show(id,args={},replace=false){
  if(!root.open){historyStack=[];focusReturn=document.activeElement}
@@ -211,15 +222,18 @@ function show(id,args={},replace=false){
 function back(){
  if(view.id==='mini')activity=null
  if(!historyStack.length)return closePanel()
- view=historyStack.pop();render()
+ view=historyStack.pop();if(s&&!newVisit())audioOn=s.sound;render()
 }
-function closePanel(){
+function closePanel(force=false){
+ if(!force&&s&&newVisit())audioOn=s.sound
+ if(!force&&s?.booklet)return returnToBook()
  GameAudio.stopVoice()
  stopScenes();cancelAnimationFrame(previewFrame)
  if(root.open)root.close()
  $('#flash').replaceChildren()
  view={id:''};historyStack=[];activity=null;GameAudio.environment()
  if(focusReturn?.isConnected)focusReturn.focus({preventScroll:true})
+ if(!force&&s&&!s.booklet)markMap()
 }
 function persist(replace=false){
  if(!s||currentSlot<0)return

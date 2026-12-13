@@ -15,6 +15,7 @@ function lineParams(j,p){
 }
 let dismissMorning=null
 function stopScenes(){
+ forgetPreview()
  dismissMorning?.();dismissMorning=null
  MiniScenes.destroy()
  Encounter.destroy()
@@ -24,13 +25,18 @@ function stopScenes(){
 }
 function startScenes(){
  if(!canDrawScenes())return
+ if(view.id==='book')return bookScene()
  if(view.id==='result'&&currentResult?.ending){
   const m=currentResult.ending
   MiniScenes.mount($('#playEnding'),m.kind,m.c,null,m)
  }
  if(view.id==='yard')YardArt.mount($('#paddock'),{src:asset('yard-seasons'),cows:s.cows,level:s.buildings.barn,day:s.day,calf:!!s.calf,reduce:reduced(),sky:t=>D.sky(s,t),pet:strokeYard})
- if(view.id==='morning')dismissMorning=Terrain.postcard($('#farmPostcard'),s,D.sky(s),reduced())
+ if(['morning','end','weather'].includes(view.id)){
+  const current=view
+  dismissMorning=Terrain.postcard($('#farmPostcard'),s,D.sky(s),reduced(),current.id,()=>current.minute)
+ }
  if(view.id==='cow'){
+  if(D.junior(s)||isFirst())previewArt('stickers')
   const host=$('#encounter'),c=D.cow(s,view.cowId)
   if(host&&c){
    host.replaceChildren()

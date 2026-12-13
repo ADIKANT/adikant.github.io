@@ -1,6 +1,6 @@
 // Browser controller. Only this layer connects player input and the simulation clock.
 'use strict'
-const pages={cupPlan,tasting,roadmap,workshop,eveChoice,yard,surplus,neighborsPage,weekResult,tour,ride,cherry,buyers,showcase,reviewPlan,team,outing,showWinner,textFarm,lineView,about,river:riverPage,village,slots,confirmSlot,restore,setup,firstCow,legacy,shop,farm,cow:cowPage,skills,renameCow:renamePage,
+const pages={sampleOffer:pickupPage,discoveries:discoveryPage,kitchen:kitchenPage,power:powerPage,book,parents,stickers,styles,intro,tinyPick,cupPlan,tasting,roadmap,workshop,eveChoice,yard,surplus,neighborsPage,weekResult,tour,ride,cherry,buyers,showcase,reviewPlan,team,outing,showWinner,textFarm,lineView,about,river:riverPage,village,slots,confirmSlot,restore,setup,firstCow,legacy,shop,farm,cow:cowPage,skills,renameCow:renamePage,
  field,mill:millPage,upgrades,build:buildPage,factory,warehouse,lot:lotPage,lab:labPage,staff:staffPage,buy:supplies,
  orders,order:orderPage,logistics,garage,planner,market,competition,cup,spot,fair,contract:contractPage,negotiate,
  mini:miniPage,result:resultPage,weather:weatherPage,event:eventPage,end:endPage,morning,finance,loan,profile,journal,manual,settings,map:directory}
@@ -23,8 +23,10 @@ function updateClock(){
  }else{delete el.dataset.flight;el.replaceChildren()}
 }
 function hud(){
+ if(s.booklet){document.body.classList.toggle('reduce',reduced());return}
  const e=experience(),g=guideStep()
  mapScreen.classList.toggle('reduce',reduced())
+ mapScreen.classList.toggle('guided-start',D.junior(s)&&s.day===1&&s.guide)
  document.body.classList.toggle('reduce',reduced())
  const item=(a,pic,label,title)=>btn(a,img(pic,'')+'<span>'+label+'</span>','stat',false,title)
  $('#stats').innerHTML=item('finance','coin',rub(s.cash),'Финансы · '+rub(s.cash))+item('warehouse','milk',num(D.raw(s))+' л','Молоко · '+D.raw(s)+' л')+
@@ -46,6 +48,7 @@ function hud(){
  $('#speed').setAttribute('aria-label',s.speed?'Скорость ×'+s.speed:'Время на паузе')
  if(journey)journeyBadge()
  Valley.render(s,journey?'':advice?g.site:'')
+ markMap(g)
 }
 function followTime(minutes,manual=false){
  if(!s)return
@@ -80,6 +83,7 @@ function advanceNext(){
  followTime(Math.max(1,next-D.now(s)),true)
 }
 function tick(){
+ if(s?.booklet)return
  if(journey)return journeyTick()
  if(s&&root.open&&!document.hidden&&lineClock())return lineStep()
  if(!s||root.open||document.hidden||!s.speed||s.today.minutes>=839||Valley.arriving())return
@@ -120,6 +124,16 @@ function act(action){
   if(!['plus','minus','view','center'].includes(id))clearJourney()
  }
  switch(id){
+ case 'touch':return bookTouch(a,b)
+ case 'stickers':return openAlbum(k)
+ case 'parents':if(s?.booklet)return show('parents',{},true);return
+ case 'returnBook':return returnToBook()
+ case 'pickMode':case 'introDone':case 'introVoice':case 'replayIntro':case 'slide':return introAction(id,a)
+ case 'tinyCow':{
+  if(view.id!=='tinyPick'||draft?.play!=='little'||![0,1,2].includes(k))return
+  const animal=D.nickname({seed:draft.seed,cows:[]},1)
+  return enterFarm(draft.slot,D.create(draft.seed,{...draft,cow:animal,breed:k,coat:k,name:'Дворик · '+animal}),true)
+ }
  case 'gotIt':
   if(view.id===a&&!s.tips.includes('help:'+a)){s.tips.push('help:'+a);persist();render(true)}
   return
@@ -145,7 +159,7 @@ function act(action){
  case 'setup':{
   const seed=randSeed()
   draft={name:['Ромашково','Луговая','Тихий берег'][k],seed,roll:0,cow:D.nickname({seed,cows:[]},1),breed:0,coat:0,slot:k}
-  return show('setup')
+  return show('styles')
  }
  case 'renameRandom':{
   const shop=view.id==='shop',v=shop?view:draft
@@ -269,6 +283,7 @@ function act(action){
   s.speed=a===undefined?({0:1,1:3,3:0})[s.speed]:k
   refresh(s.speed?'Скорость ×'+s.speed:'Время на паузе','sun');GameAudio.environment();return
  case 'skip':closePanel();followTime(k-s.today.minutes,true);return
+ case 'peekNext':if(smallJob?.id===k)return act('guide');return
  case 'fast':advanceNext();return
  case 'guide':{
   const g=guideStep()
@@ -283,8 +298,18 @@ function act(action){
   if(g.site)Valley.center(g.site)
   return act(g.action)
  }
+ case 'discoveries':if(D.junior(s))return show('discoveries',{index:Number.isInteger(k)?k:null});return
+ case 'stamp':
+  if(view.id==='discoveries'&&discoveryTopics[k]){
+   sound('page');return update({index:k})
+  }
+  return
+ case 'fullDetails':return update({full:!view.full},false)
  case 'toggle':
-  if(a==='motion'){s.reduce=!reduced();s.animationChoice=true}
+  if(a==='narrate'||a==='spotlight'){
+   s[a]=!(a==='narrate'?D.narrates(s):D.pointsOut(s))
+   if(s[a]&&a==='narrate'&&!audioOn)s.sound=true
+  }else if(a==='motion'){s.reduce=!reduced();s.animationChoice=true}
   else if(['guide','ambient','sound'].includes(a))s[a]=!s[a]
   audioOn=s.sound;ambienceOn=s.ambient
   if(audioOn)GameAudio.unlock()
@@ -325,6 +350,8 @@ function act(action){
   if(success(D.purchase(s,view.breed,name,view.coat),name+' в стаде!','cow','farm','+1'))Valley.focusCow(s.cows.at(-1).id)
   return
  }
+ case 'sampleOffer':case 'sampleSend':case 'kitchen':case 'mixPart':case 'toggleSeries':case 'benchStep':case 'sampleEdit':case 'sampleReview':case 'sampleSave':case 'sampleFund':
+  return kitchenAction(id,a,b)
  case 'workshop':return workshopStart(Number.isInteger(k)?k:p)
  case 'curd':return workshopStart(7,true)
  case 'watchTasting':
@@ -354,8 +381,13 @@ function act(action){
   return success(D.milk(s),'Молоковоз везет '+q+' л на завод.','milk','farm','+'+q+' л')
  }
  case 'buildNow':
-  if(success(D.build(s,a),'Бригада начала работу.','tools'))Valley.center(atSite[a],true)
+  if(success(D.build(s,a),'Бригада начала работу.','tools')){Valley.center(atSite[a],true);sound('wood')}
   return
+ case 'dryHay':{
+  const info=D.dryHayInfo(s)
+  return success(D.harvest(s,0,true),'Сено сохнет. Привезем через '+info.time+' мин. Качество '+info.quality+' из 100.','hay','field','+'+s.today.harvested+' кг')
+ }
+ case 'power':case 'tariff':case 'gridTime':case 'gridSelect':case 'waitGrid':case 'saveGrid':return powerAction(id,a)
  case 'harvest':return success(D.harvest(s),'Трактор везет сено в коровник.','hay','field','+'+s.today.harvested+' кг')
  case 'less':case 'more':case 'max':return update({n:id==='max'?k:Math.max(1,n+(id==='less'?-1:1))})
  case 'makeChoice':return update({p:k,n:1})
@@ -447,13 +479,15 @@ document.addEventListener('click',e=>{
  const button=e.target.closest?.('button[data-act]')
  if(!button||button.disabled||e.defaultPrevented)return
  GameAudio.unlock()
- if(button.dataset.act!=='audio'&&!button.dataset.act.startsWith('speak'))sound('click')
+ const key=button.dataset.act.split(':')[0]
+ if(!['audio','speak','speakTask','touch','slide','pickMode','mixPart','stickers','toggleSeries','sampleSave','sampleFund'].includes(key))sound('click')
  act(button.dataset.act==='build'&&button.dataset.building?'build:'+button.dataset.building:button.dataset.act)
 })
 root.addEventListener('cancel',e=>{e.preventDefault();closePanel()})
 root.addEventListener('click',e=>{if(e.target===root)closePanel()})
 root.addEventListener('change',e=>{if(e.target.dataset?.volume)persist();if(e.target.id==='rawVolume')update({n:+e.target.value})})
 root.addEventListener('input',e=>{
+ if(e.target.id==='lookHour')return exploreHour(e.target)
  const control=e.target.dataset?.volume
  if(control&&Object.hasOwn(GameAudio.presets,control)&&s){
   const value=D.clamp(Number(e.target.value),0,100)
@@ -485,7 +519,7 @@ document.addEventListener('keydown',e=>{
   }
   return
  }
- if(!s)return
+ if(!s||s.booklet)return
  if(e.key==='Escape'&&journey)return clearJourney('План остановлен.')
  if(e.key==='Escape')mapScreen.classList.remove('scenic')
  if(e.key==='+'||e.key==='=')act('plus')

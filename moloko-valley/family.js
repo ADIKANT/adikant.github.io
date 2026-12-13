@@ -12,14 +12,15 @@ const breedStories=[
 ]
 function speakerOptions(){
  return details('Громкость и голос Ани',
-  small('Голос звучит только по кнопке с динамиком. Нажмите еще раз, чтобы остановить.'),
+  small('Динамик повторяет подсказку. Нажмите еще раз, чтобы остановить голос.'),
   ...Object.entries({music:'Музыка',nature:'Природа',fx:'Действия',voice:'Голос Ани'}).map(([k,title])=>{
    const val=s.mix?.[k]??GameAudio.presets[k]
    return '<label class="volume-row"><span>'+title+'</span><input type="range" min="0" max="100" data-volume="'+k+'" value="'+val+'"><output>'+val+'%</output></label>'
   }),btn('speak:welcome',icon('sound')+' Послушать Аню','quiet demo-voice'))
 }
 function speakMission(){
- const g=guideStep(),cmd=g.action.split(':')[0]
+ const g=guideStep(),cmd=g.action.split(':')[0],spoken=mapCue(g)
+ if(spoken)return GameAudio.speak(spoken,'','speakTask')
  let key=voiceKey(cmd,g.action.split(':')[1])
  if(cmd==='cow')key=D.cow(s,+g.action.split(':')[1])?.lastFeed===s.day?s.buildings.barn>=2?'machine':'milk':'feed'
  if(!Object.hasOwn(AnyaLines,key))key=({plant:'factory',factory:'factory',orders:'orders',farm:'farm',warehouse:'warehouse',field:'field',lab:'lab'})[g.site]||'morning'

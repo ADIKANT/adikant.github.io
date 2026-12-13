@@ -124,6 +124,7 @@ const DairyDispatch=E=>{
    s.rep=min(100,s.rep+(o.store>1?4:2));s.total.deals++
    if(o.series)s.total.series++
   }
+  if(batch.edition)E.tasteSeries(s,p,batch)
   s.market[p].filled+=qty
   E.note(s,name+' · '+(lag?'получим '+value+' ₽ в день '+(s.day+lag):'получено '+value+' ₽'),'coin')
  }
@@ -171,6 +172,34 @@ const DairyDispatch=E=>{
   s.today.spot.push(p);s.today.openVolume[p]+=a.n
   return send(s,'sale','Оптовый рынок',p,a.n,{...a,minutes:15,mode:'pickup',route:'short',lag:0,freight:0},batch)
  }
+ // A buyer from the test kitchen only accepts the trial blend. Hide
+ // ordinary lots from take(), and keep all boxes pledged to other shops.
+ function pickupInfo(s,p){
+  const e=E.edition(s,p)
+  if(!Number.isInteger(p)||!e?.bid||!e.current||e.pickup)return {why:'Предложение закрыто'}
+  const keep=new Map(),minutes=[16,22,38][e.aim]
+  const end=E.now(s)+minutes,arrival=floor(end/840)+1
+  const name=E.briefShops[e.aim]
+  for(const row of E.promises(s,p))for(const a of row.parts)keep.set(a.id,(keep.get(a.id)||0)+a.qty)
+  let ready=0
+  for(const l of s.lots)if(l.p===p){
+   if(l.edition!==e.first)keep.set(l.id,l.qty)
+   else ready+=l.qty
+  }
+  const lot=take(s,p,1,false,0,keep,arrival)
+  const why=arrival>e.until?'Покупатель не успеет забрать ящик до конца серии':
+   !ready?s.jobs.some(j=>j.lot?.p===p&&j.lot.edition===e.first)?'Дождитесь ящиков из цеха':'Нужен ящик своего рецепта':
+   !stock(s,p,0,keep)?'Ящики серии отложены для заказов':
+   lot.missing?'К приемке срок годности истечет':''
+  return {name,minutes,end,arrival,keep,why,lotId:lot.origin[0],value:e.bid,quality:lot.quality,cost:lot.cost,net:e.bid-lot.cost}
+ }
+ function pickupSeries(s,p){
+  const a=pickupInfo(s,p)
+  if(a.why)return false
+  const batch=take(s,p,1,true,0,a.keep,a.arrival)
+  s.editions[p].pickup=s.day
+  return send(s,'sale',a.name,p,1,{...a,mode:'pickup',route:'short',lag:0,freight:0},batch)
+ }
  function fairInfo(s,p,n=1,release=false){
   const c=E.climate(s),hall=E.district(s,3)
   const reduction=(c.rain?.38:c.snow?.25:0)*(1-hall/3)
@@ -209,6 +238,6 @@ const DairyDispatch=E=>{
   s.trading.unshift({day:s.day,sales})
   if(s.trading.length>7)s.trading.length=7
  }
- return {roadImpact,freight,onRoad,cooling,bestMode,loadFor,shipInfo,delivery,prepare,ship,arrive,appetite,priceOptions,spotInfo,spot,fairInfo,fair,missingOrders,penalty,closeCompetition}
+ return {roadImpact,freight,onRoad,cooling,bestMode,loadFor,shipInfo,delivery,prepare,ship,arrive,appetite,priceOptions,spotInfo,spot,pickupInfo,pickupSeries,fairInfo,fair,missingOrders,penalty,closeCompetition}
 }
 if(typeof module!=='undefined')module.exports=DairyDispatch

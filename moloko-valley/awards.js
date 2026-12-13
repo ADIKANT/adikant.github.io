@@ -27,6 +27,7 @@ const achievements=[
  ['trophy','Золотая ложка','Собрать в Книге вкусов все оценки от 92',D.products.length,s=>Object.values(s.reviews||{}).filter(r=>r.quality>=92).length]
 ]
 function collectHonors(s){
+ D.collectDiscoveries(s)
  const earned=[]
  for(let i=0;i<achievements.length;i++){
   const item=achievements[i]

@@ -41,6 +41,15 @@ const DairyCalendar=E=>{
  ].map(([name,info,choice,cost,basic,active,season],id)=>({id,name,info,choice,cost,basic,active,season,group:['Природа','Стадо','Дороги','Покупатели','Конкуренты','Наука'][Math.floor(id/6)]}))
  const seasonFor=day=>Math.floor((day-1)/14)%4
  function mods(s){const a=s.story;return !a?{}:a.chosen===1?events[a.id].active:events[a.id].basic}
+ function sunlight(hour,season,clouds=0,rain=0,snow=0,fog=0){
+  const sunset=[18,19.1,17,16][season],sunrise=[7.7,6.75,7.94,8.37][season]
+  // One solar clock for the landscape, the hay loft and the electricity bill.
+  // Cosmetic rain pulses in sky() do not alter the quote.
+  const sunPath=clamp((hour-sunrise)/(sunset-sunrise),0,1)
+  const altitude=Math.sin(Math.PI*sunPath)
+  const light=clamp(Math.round(100*altitude*(1-clouds*.51-rain*.32-snow*.29-fog*.45)*[1,1,.94,.83][season]),0,100)
+  return {sunset,sunrise,sunPath,light,night:clamp((hour-sunset)/2.4,0,1)}
+ }
  function climate(s,minutes=s.today.minutes,day=s.day){
   const m=clamp(minutes,0,839),hour=8+m/60,slot=hour<12?0:hour<17?1:hour<20?2:3
   const season=seasonFor(day),r=roll(s.seed,day,179,Math.floor(slot/2)),v=roll(s.seed,day,182,slot)
@@ -51,8 +60,7 @@ const DairyCalendar=E=>{
   const clouds=rain||snow?1:day>2&&r<.58?.72:0
   const temp=Math.round((e.hot?31:[14,24,10,-8][season])+[0,5,1,-4][slot]+(v-.5)*6-rain*3)
   const name=snow?'Снег':rain>.8?'Ливень':rain?'Дождь':fog?'Туман':temp>=30?'Жара':temp<=-11?'Мороз':clouds?'Облачно':'Ясно'
-  const sunset=[18,19.1,17,16][season]
-  return {hour,slot,season,sunset,phase:['Утро','День','Вечер','Ночь'][slot],rain,snow,fog,clouds,temp,wind:.5+v+.6*(rain+snow),night:clamp((hour-sunset)/2.4,0,1),name}
+  return {hour,slot,season,...sunlight(hour,season,clouds,rain,snow,fog),phase:['Утро','День','Вечер','Ночь'][slot],rain,snow,fog,clouds,temp,wind:.5+v+.6*(rain+snow),name}
  }
  // Changes within a shower are visual/audio only. Freight quotes remain firm for the time slot.
  function sky(s,t=0){
@@ -108,6 +116,6 @@ const DairyCalendar=E=>{
    const calf=E.makeCow(s,3);s.cows.push(calf);s.calf=null;E.note(s,calf.name+' подросла и присоединилась к стаду.')
   }
  }
- return {climate,sky,mods,events,seasonFor,schedule,morningStory,decide}
+ return {climate,sunlight,sky,mods,events,seasonFor,schedule,morningStory,decide}
 }
 if(typeof module!=='undefined')module.exports=DairyCalendar

@@ -131,6 +131,15 @@ const DairyCalendar=E=>{
  ].map(([name,info,choice,cost,basic,active,season],id)=>({id,name,info,choice,cost,basic,active,season,group:['Природа','Стадо','Дороги','Покупатели','Конкуренты','Наука'][Math.floor(id/6)]}))
  const seasonFor=day=>Math.floor((day-1)/14)%4
  function mods(s){const a=s.story;return !a?{}:a.chosen===1?events[a.id].active:events[a.id].basic}
+ function sunlight(hour,season,clouds=0,rain=0,snow=0,fog=0){
+  const sunset=[18,19.1,17,16][season],sunrise=[7.7,6.75,7.94,8.37][season]
+  // One solar clock for the landscape, the hay loft and the electricity bill.
+  // Cosmetic rain pulses in sky() do not alter the quote.
+  const sunPath=clamp((hour-sunrise)/(sunset-sunrise),0,1)
+  const altitude=Math.sin(Math.PI*sunPath)
+  const light=clamp(Math.round(100*altitude*(1-clouds*.51-rain*.32-snow*.29-fog*.45)*[1,1,.94,.83][season]),0,100)
+  return {sunset,sunrise,sunPath,light,night:clamp((hour-sunset)/2.4,0,1)}
+ }
  function climate(s,minutes=s.today.minutes,day=s.day){
   const m=clamp(minutes,0,839),hour=8+m/60,slot=hour<12?0:hour<17?1:hour<20?2:3
   const season=seasonFor(day),r=roll(s.seed,day,179,Math.floor(slot/2)),v=roll(s.seed,day,182,slot)
@@ -141,8 +150,7 @@ const DairyCalendar=E=>{
   const clouds=rain||snow?1:day>2&&r<.58?.72:0
   const temp=Math.round((e.hot?31:[14,24,10,-8][season])+[0,5,1,-4][slot]+(v-.5)*6-rain*3)
   const name=snow?'Снег':rain>.8?'Ливень':rain?'Дождь':fog?'Туман':temp>=30?'Жара':temp<=-11?'Мороз':clouds?'Облачно':'Ясно'
-  const sunset=[18,19.1,17,16][season]
-  return {hour,slot,season,sunset,phase:['Утро','День','Вечер','Ночь'][slot],rain,snow,fog,clouds,temp,wind:.5+v+.6*(rain+snow),night:clamp((hour-sunset)/2.4,0,1),name}
+  return {hour,slot,season,...sunlight(hour,season,clouds,rain,snow,fog),phase:['Утро','День','Вечер','Ночь'][slot],rain,snow,fog,clouds,temp,wind:.5+v+.6*(rain+snow),name}
  }
  // Changes within a shower are visual/audio only. Freight quotes remain firm for the time slot.
  function sky(s,t=0){
@@ -198,7 +206,7 @@ const DairyCalendar=E=>{
    const calf=E.makeCow(s,3);s.cows.push(calf);s.calf=null;E.note(s,calf.name+' подросла и присоединилась к стаду.')
   }
  }
- return {climate,sky,mods,events,seasonFor,schedule,morningStory,decide}
+ return {climate,sunlight,sky,mods,events,seasonFor,schedule,morningStory,decide}
 }
 if(typeof module!=='undefined')module.exports=DairyCalendar
 ;
@@ -418,12 +426,12 @@ const DairyHerd=E=>{
     field:field<3?compare('field',evaluate(field,mill,0),evaluate(field+1,mill,0)):null,
     mill:mill<3?compare('mill',evaluate(Math.max(1,field),mill,100),evaluate(Math.max(1,field),mill+1,100)):null}
  }
- function harvest(s,score=0){
-  if(!validScore(score))return false
-  const a=harvestInfo(s,score)
-  if(a.why)return false
+ function harvest(s,score=0,dry=false){
+  if(!validScore(score)||typeof dry!=='boolean')return false
+  const a=harvestInfo(s,score),sun=dry?E.dryHayInfo(s):null
+  if(a.why||sun?.why)return false
   book(s,-a.cost,'Заготовка корма');s.today.cut=true;s.today.harvested=a.qty;s.total.supply++;s.xp+=8+Math.round(score/20)
-  E.job(s,'feed',a.qty+' кг с поля',22,{kind:'feed',qty:a.qty,cost:a.cost,quality:94,origin:'field'})
+  E.job(s,'feed',a.qty+(dry?' кг · сушка':' кг с поля'),sun?.time??22,{kind:'feed',qty:a.qty,cost:a.cost,quality:sun?.quality??94,origin:'field'})
   return true
  }
  return {walkInfo,stroll,showCandidate,walkNames,herd,beds,cow,cowLevel,points,makeCow,purchaseInfo,purchase,skill,pet,rest,feedNeed,unmilked,feedCow,milkFactors,milkInfo,milk,herdNight,buildInfo,build,finishBuild,harvestInfo,forageBudget,harvest,validScore}
@@ -450,19 +458,25 @@ const DairyWorks=E=>{
  // Compute a split directly from the original lot to avoid rounding twice.
  function take(s,p,qty,consume=false,min=0,keep,day=0){
   const lots=s.lots.filter(l=>l.p===p&&l.quality>=min&&!(l.end<day)&&unlocked(l,keep)>0).sort((a,b)=>a.end-b.end||a.id-b.id)
-  let left=qty,cost=0,q=0,fat=0
+  let left=qty,cost=0,q=0,fat=0,edition=0,seriesQty=0,seriesPoints=0
   const origin=[],sources=[]
   for(const l of lots){
    if(left<=0)break
    const n=Math.min(unlocked(l,keep),left),value=Math.round(l.cost*n/l.qty)
    cost+=value;q+=l.quality*n;fat+=(l.fat||0)*n;origin.push(l.id)
    sources.push(...(l.sources||[]))
+   // Mixed loads retain their contract grade. A recipe review only
+   // measures boxes from the latest trial in that load.
+   if(l.edition&&l.edition>=edition){
+    if(l.edition>edition){edition=l.edition;seriesQty=seriesPoints=0}
+    seriesQty+=n;seriesPoints+=l.quality*n
+   }
    if(consume){l.qty-=n;l.cost-=value}
    left-=n
   }
   if(consume)s.lots=s.lots.filter(l=>l.qty>0)
   const used=Math.max(1,qty-left)
-  return {cost,quality:Math.round(q/used),fat:Math.round(fat*10/used)/10,missing:left,origin,sources:[...new Set(sources)].slice(0,20)}
+  return {cost,quality:Math.round(q/used),fat:Math.round(fat*10/used)/10,missing:left,origin,...(edition?{edition,seriesQty,seriesGrade:Math.round(seriesPoints/seriesQty)}:{}),sources:[...new Set(sources)].slice(0,20)}
  }
  // Suppliers sell from a daily allocation. The morning's weather and
  // commitments are deterministic. Multiple smaller calls cannot restock it.
@@ -539,15 +553,16 @@ const DairyWorks=E=>{
  function unitCost(s,p,select=false){
   const t=products[p],tech=s.tech[p]
   const rate=(s.buildings.works===0?120:0)+t.cost*(1-.075*tech[1])*(mods(s).processing||1)*(1-E.district(s,2)*.04)+(select?125:0)
-  return Math.round(rate)
+  return Math.round(rate)+(s.editions?E.activeBlend(s,p)?.change||0:0)
  }
  function recipe(s,p,n,select=false){
   const ingredients=products[p].needs.map(kind=>{
    const a=s.supplies[kind],qty=Math.min(n,a.qty)
    return {kind,qty,cost:Math.round(a.cost*qty/Math.max(a.qty,1)),saved:materials[kind].credit*qty}
   })
-  const fee=Math.max(n*35,unitCost(s,p,select)*n-sum(ingredients,x=>x.saved))
-  return {ingredients,fee,cost:fee+sum(ingredients,x=>x.cost)}
+  const grid=E.expert(s)?E.tariffInfo(s,s.today.grid||'flat',p,n,select):null
+  const fee=grid?.fee??Math.max(n*35,unitCost(s,p,select)*n-sum(ingredients,x=>x.saved))
+  return {ingredients,fee,cost:fee+sum(ingredients,x=>x.cost),...(grid?{grid}:{})}
  }
  function plan(s,p,n=1,select=false){
   if(!Number.isInteger(p)||!products[p]||!Number.isInteger(n)||n<1||n>100)return {why:'Уточните размер партии',max:0}
@@ -570,10 +585,11 @@ const DairyWorks=E=>{
   if(inlet.missing)blocked.push({code:'raw',text:'Для этой партии нужно еще '+inlet.missing+' л молока'})
   if(s.cash<r.fee)blocked.push({code:'cash',text:'На розлив не хватает '+(r.fee-s.cash)+' ₽'})
   const why=blocked[0]?.text||''
-  const quality=clamp(inlet.quality+tech[0]*3+(t.family==='rich'&&inlet.fat>=4.4?5:0)+s.buildings.lab*2+(select?7:0)+(mods(s).quality||0),0,100)
-  const life=t.life+Math.max(s.legacy?.life||0,s.buildings.cold)+tech[2]+(select?1:0)+(mods(s).life||0)
+  const blend=s.editions?E.activeBlend(s,p):null
+  const quality=clamp((blend?.quality||0)+inlet.quality+tech[0]*3+(t.family==='rich'&&inlet.fat>=4.4?5:0)+s.buildings.lab*2+(select?7:0)+(mods(s).quality||0),0,100)
+  const life=(blend?.life||0)+t.life+Math.max(s.legacy?.life||0,s.buildings.cold)+tech[2]+(select?1:0)+(mods(s).life||0)
   const minutes=Math.round((12+4*n)*(1-s.buildings.works*.08))
-  return {...r,litres,quality,life,minutes,fat:inlet.fat,max:s.recipes.includes(p)?max:0,why,cost:inlet.cost+r.cost,line,room,blocked,reason:blocked[0]?.code||'',
+  return {...r,...(blend?{blend}:{}),litres,quality,life,minutes,fat:inlet.fat,max:s.recipes.includes(p)?max:0,why,cost:inlet.cost+r.cost,line,room,blocked,reason:blocked[0]?.code||'',
     queue,readyAt,busyUntil,total,commit,available,after:available-litres,finish:busyUntil+minutes+10}
  }
  function produce(s,p,n,select=false){
@@ -582,7 +598,9 @@ const DairyWorks=E=>{
   const base=take(s,-1,a.litres,true)
   for(const x of a.ingredients){const m=s.supplies[x.kind];m.qty-=x.qty;m.cost-=x.cost}
   book(s,-a.fee,'Розлив · '+products[p].name)
+  if(a.grid)s.today.energyDelta=(s.today.energyDelta||0)+a.grid.delta
   const lot={p,qty:n,cost:a.cost,quality:a.quality,fat:a.fat,life:a.life,origin:base.origin,sources:base.sources}
+  if(a.blend){lot.edition=s.editions[p].first;lot.blendCode=s.editions[p].code;s.editions[p].made+=n}
   const start=s.jobs.filter(j=>j.type==='make').reduce((b,j)=>Math.max(j.end,b),E.now(s))
   E.job(s,'make',products[p].name+' · '+n+' ящ.',a.minutes,{kind:'boxes',qty:n,lot},start)
   s.today.made+=n;s.total.made+=n;s.xp+=4*n
@@ -622,7 +640,7 @@ const DairyWorks=E=>{
    const q=plan(s,p,1,select)
    const base=milk.quality||(vendor.quality||90)
    const average=Math.round((base*(t.raw-milk.missing)+milk.missing*(vendor.quality||90))/t.raw)
-   const planQuality=clamp(average+s.tech[p][0]*3+(t.family==='rich'&&milk.fat>=4.4?5:0)+s.buildings.lab*2+(select?7:0)+(mods(s).quality||0),0,100)
+   const planQuality=clamp((q.blend?.quality||0)+average+s.tech[p][0]*3+(t.family==='rich'&&milk.fat>=4.4?5:0)+s.buildings.lab*2+(select?7:0)+(mods(s).quality||0),0,100)
    return {select,cost:q.cost+add,quality:approximate?planQuality:q.quality,life:q.life}
   })
   const brief=Math.floor(E.roll(s.seed,s.day,p,track+2,8152)*3)
@@ -646,6 +664,7 @@ const DairyWorks=E=>{
   if(!a||a.ready>s.day)return false
   if(a.track<0){s.recipes.push(a.p);s.taste[a.p]=a.score>=70?1.15:1.03;E.sample(s,a.p)}
   else s.tech[a.p][a.track]++
+  if(a.pilot)E.addEdition(s,a.p,a.pilot)
   s.research=null;s.xp+=45;s.total.research++;return true
  }
  return {unlocked,stock,raw,boxes,tank,space,seats,trips,capacity,reserved,take,supply,buyInfo,buy,suppliesMorning,receive,unitCost,recipe,plan,produce,pack,discard,project,prototypes,research,launch}
@@ -1002,6 +1021,7 @@ const DairyDispatch=E=>{
    s.rep=min(100,s.rep+(o.store>1?4:2));s.total.deals++
    if(o.series)s.total.series++
   }
+  if(batch.edition)E.tasteSeries(s,p,batch)
   s.market[p].filled+=qty
   E.note(s,name+' · '+(lag?'получим '+value+' ₽ в день '+(s.day+lag):'получено '+value+' ₽'),'coin')
  }
@@ -1049,6 +1069,34 @@ const DairyDispatch=E=>{
   s.today.spot.push(p);s.today.openVolume[p]+=a.n
   return send(s,'sale','Оптовый рынок',p,a.n,{...a,minutes:15,mode:'pickup',route:'short',lag:0,freight:0},batch)
  }
+ // A buyer from the test kitchen only accepts the trial blend. Hide
+ // ordinary lots from take(), and keep all boxes pledged to other shops.
+ function pickupInfo(s,p){
+  const e=E.edition(s,p)
+  if(!Number.isInteger(p)||!e?.bid||!e.current||e.pickup)return {why:'Предложение закрыто'}
+  const keep=new Map(),minutes=[16,22,38][e.aim]
+  const end=E.now(s)+minutes,arrival=floor(end/840)+1
+  const name=E.briefShops[e.aim]
+  for(const row of E.promises(s,p))for(const a of row.parts)keep.set(a.id,(keep.get(a.id)||0)+a.qty)
+  let ready=0
+  for(const l of s.lots)if(l.p===p){
+   if(l.edition!==e.first)keep.set(l.id,l.qty)
+   else ready+=l.qty
+  }
+  const lot=take(s,p,1,false,0,keep,arrival)
+  const why=arrival>e.until?'Покупатель не успеет забрать ящик до конца серии':
+   !ready?s.jobs.some(j=>j.lot?.p===p&&j.lot.edition===e.first)?'Дождитесь ящиков из цеха':'Нужен ящик своего рецепта':
+   !stock(s,p,0,keep)?'Ящики серии отложены для заказов':
+   lot.missing?'К приемке срок годности истечет':''
+  return {name,minutes,end,arrival,keep,why,lotId:lot.origin[0],value:e.bid,quality:lot.quality,cost:lot.cost,net:e.bid-lot.cost}
+ }
+ function pickupSeries(s,p){
+  const a=pickupInfo(s,p)
+  if(a.why)return false
+  const batch=take(s,p,1,true,0,a.keep,a.arrival)
+  s.editions[p].pickup=s.day
+  return send(s,'sale',a.name,p,1,{...a,mode:'pickup',route:'short',lag:0,freight:0},batch)
+ }
  function fairInfo(s,p,n=1,release=false){
   const c=E.climate(s),hall=E.district(s,3)
   const reduction=(c.rain?.38:c.snow?.25:0)*(1-hall/3)
@@ -1087,7 +1135,7 @@ const DairyDispatch=E=>{
   s.trading.unshift({day:s.day,sales})
   if(s.trading.length>7)s.trading.length=7
  }
- return {roadImpact,freight,onRoad,cooling,bestMode,loadFor,shipInfo,delivery,prepare,ship,arrive,appetite,priceOptions,spotInfo,spot,fairInfo,fair,missingOrders,penalty,closeCompetition}
+ return {roadImpact,freight,onRoad,cooling,bestMode,loadFor,shipInfo,delivery,prepare,ship,arrive,appetite,priceOptions,spotInfo,spot,pickupInfo,pickupSeries,fairInfo,fair,missingOrders,penalty,closeCompetition}
 }
 if(typeof module!=='undefined')module.exports=DairyDispatch
 ;
@@ -1323,6 +1371,7 @@ const achievements=[
  ['trophy','Золотая ложка','Собрать в Книге вкусов все оценки от 92',D.products.length,s=>Object.values(s.reviews||{}).filter(r=>r.quality>=92).length]
 ]
 function collectHonors(s){
+ D.collectDiscoveries(s)
  const earned=[]
  for(let i=0;i<achievements.length;i++){
   const item=achievements[i]
@@ -2003,14 +2052,296 @@ const DairyHome=D=>{
 }
 if(typeof module!=='undefined')module.exports=DairyHome
 ;
+/* modes.js */
+// Play style belongs to a single farm. Nothing here infers or stores the player's age.
+function DairyModes(D){
+ 'use strict'
+ const styles=['little','junior','classic','expert']
+ const style=s=>s?.play||'classic'
+ const tracks=[0,1,10,11]
+ const pages=['stroke','hay','treat','wash','milk','berry','fill','pack','ride','shop','star','recipe']
+ const times=[0,46,86,112,157,281,346,437,493,578,654,0]
+ const junior=s=>style(s)==='junior'
+ const young=s=>junior(s)||style(s)==='little'
+ const narrates=s=>s?.narrate??young(s)
+ const pointsOut=s=>s?.spotlight??young(s)
+ function preparePlay(s,mode){
+  if(!styles.includes(mode))return
+  s.play=mode
+  if(young(s))s.speed=0
+  if(mode==='little'){
+   s.booklet={page:'stroke',n:0,p:0,delivered:[0,0,0,0]}
+   // Here the shop is a friend. No commercial orders, bills, spoilage or deadlines.
+   s.orders=[];s.guide=false
+  }
+ }
+ const tinyRecipes=s=>tracks.slice(0,Math.min(4,s.day))
+ function littleChoice(s){
+  const a=s.booklet
+  switch(a.page){
+   case 'treat':return (D.roll(s.seed,570)<.5)===!!(s.day%2)?'apple':'carrot'
+   case 'berry':return ({1:'strawberry',10:'peach',11:'cherry'})[a.p]
+   case 'milk':case 'fill':return (a.page==='milk'?'drop':'cup')+[0,1,2].find(i=>!(a.touched&1<<i))
+   default:return a.page
+  }
+ }
+ function littleDeck(s,values,salt){
+  // Rotate the correct answer to a different position from yesterday.
+  const key=littleChoice(s),rest=values.filter(v=>v!==key)
+  if(D.roll(s.seed,s.day,salt,497)>.5)rest.reverse()
+  rest.splice((Math.floor(D.roll(s.seed,salt)*values.length)+s.day)%values.length,0,key)
+  return rest
+ }
+ function littleAction(s,key){
+  if(style(s)!=='little'||!s.booklet)return false
+  const c=s.cows[0],a=s.booklet,was=a.page
+  const to=page=>{a.page=page;a.n=0;delete a.touched;s.today.minutes=times[pages.indexOf(page)];return true}
+  if(was==='recipe'){
+   if(!tinyRecipes(s).includes(key))return false
+   a.p=key
+   return to('stroke')
+  }
+  if(was==='milk'||was==='fill'){
+   const i=[0,1,2].find(i=>key===(was==='milk'?'drop':'cup')+i)
+   if(i===undefined||a.touched&1<<i)return false
+   a.touched=(a.touched||0)|1<<i
+  }else if(key!==littleChoice(s))return false
+  switch(was){
+   case 'stroke':
+    c.lastCare=s.day;c.trust=Math.min(100,c.trust+4)
+    return to('hay')
+   case 'hay':return to('treat')
+   case 'treat':c.mood=100;c.lastFeed=s.day;return to('wash')
+   case 'wash':return to('milk')
+   case 'milk':
+    if(++a.n<3)return true
+    c.lastMilk=s.day
+    return to(a.p===0?'fill':'berry')
+   case 'berry':return to('fill')
+   case 'fill':return ++a.n<3||to('pack')
+   case 'pack':return to('ride')
+   case 'ride':return to('shop')
+   case 'shop':
+    a.delivered[tracks.indexOf(a.p)]++
+    return to('star')
+   case 'star':
+    if(s.day>=9999999)return false
+    s.day++;s.nextStory.day=s.day+4
+    return to('recipe')
+   default:return false
+  }
+ }
+ // Each stamp records the day on which a real action was completed. A
+ // neighbour can adopt a cow later without taking a sticker back.
+ function discoveries(s){
+  const done=[s.total.deals>=1,s.cows.length>=2,s.today.cut,s.total.ship>=3,s.buildings.works>0,s.buildings.lab>0,s.recipes.length>1]
+  return done.map((ok,i)=>s.discovery?.[i]||(ok?s.day:0))
+ }
+ function collectDiscoveries(s){
+  if(!junior(s))return
+  const marks=discoveries(s)
+  if(marks.some(Boolean))s.discovery=marks
+ }
+ return {discoveries,collectDiscoveries,styles,style,young,junior,narrates,pointsOut,preparePlay,tinyTracks:tracks,tinyPages:pages,tinyTimes:times,tinyRecipes,littleChoice,littleDeck,littleAction}
+}
+if(typeof module!=='undefined')module.exports=DairyModes
+;
+/* power.js */
+// Optional day-ahead energy planning. The agreed processing charge belongs
+// to the batch and is never repriced in transit, on screen refresh or at midnight.
+function DairyPower(D){
+ 'use strict'
+ const tariffs=['flat','market','roof']
+ const expert=s=>D.style(s)==='expert'
+ function queueMinute(s){
+  // Supplier fixes the tariff at booking if the queue crosses closing time.
+  const start=s.jobs.reduce((a,j)=>j.type==='make'?Math.max(a,j.end):a,D.now(s))
+  return Math.min(839,start-(s.day-1)*840)
+ }
+ function tariffQuote(s,key,minutes=queueMinute(s),day=s.day){
+  const c=D.climate(s,minutes,day),open=!!s.buildings.works
+  const spot=Math.round([12,-23,43,6][c.slot]+(D.roll(s.seed,day,2607,c.slot)-.52)*77+
+   (c.temp>=28||c.temp<=-9?16:0)-(c.light/5))
+  const solar=key==='roof'
+  const change=solar?10-Math.round(c.light*1.25):key==='market'?spot:0
+  return {key,change,light:c.light,rent:solar&&(day!==s.day||!s.today.made)?92:0,
+   why:!expert(s)||!tariffs.includes(key)?'Только в режиме «Эксперт»':solar&&!open?'Сначала постройте свой цех':''}
+ }
+ function tariffInfo(s,key,p,n,select=false){
+  const unit=D.unitCost(s,p,select)
+  const minute=queueMinute(s),z=tariffQuote(s,key,minute)
+  const stock=D.sum(D.products[p].needs,k=>Math.min(n,s.supplies[k].qty)*D.materials[k].credit)
+  const regular=Math.max(35*n,unit*n-stock)
+  const fee=z.why?regular:Math.max(35*n,(unit+z.change)*n-stock)+z.rent
+  return {...z,fee,regular,minute,delta:fee-regular}
+ }
+ function setGrid(s,key,later=false){
+  if(!expert(s)||!tariffs.includes(key)||!later&&s.today.made)return false
+  const q=tariffQuote(s,key)
+  if(q.why)return false
+  if(later)s.nextGrid=key
+  else s.today.grid=key
+  return true
+ }
+ // Project pending work, construction and helpers on a private copy. A real
+ // wait uses exactly the same clock and never orders a new batch itself.
+ function gridAhead(s,key,p,n,select,minute){
+  if(!expert(s)||!tariffs.includes(key)||!Number.isInteger(minute)||minute<=s.today.minutes||minute>839||
+     s.today.made&&key!==(s.today.grid||'flat')||tariffQuote(s,key).why)return null
+  const future=JSON.parse(JSON.stringify(s))
+  if(!future.today.made)setGrid(future,key)
+  const done=future.today.made
+  if(!D.advance(future,minute-future.today.minutes))return null
+  const plan=D.plan(future,p,n,select)
+  if(!plan.grid)return null
+  return {grid:plan.grid,why:plan.why,finish:plan.finish,auto:future.today.made-done,cash:future.cash,pending:s.jobs.length+Number(!!s.building)}
+ }
+ function waitGrid(s,key,p,n,select,minute){
+  const q=gridAhead(s,key,p,n,select,minute)
+  if(!q||q.why)return false
+  if(!s.today.made&&!setGrid(s,key))return false
+  return D.advance(s,minute-s.today.minutes)
+ }
+ function dryHayInfo(s){
+  const time=82,end=s.today.minutes+time
+  const sun=D.climate(s),after=D.climate(s,end)
+  const peak=Math.min(sun.light,after.light)
+  const why=!s.buildings.field?'Нужно свое поле':sun.season===3?'Зимой сено сушим под крышей':
+   end>839?'Сегодня уже не успеть':sun.rain||after.rain?'На поле мокро':peak<36?'Слишком мало солнца':''
+  return {why,time,quality:why?94:94+Math.ceil(peak*.06)}
+ }
+ return {tariffs,expert,tariffInfo,tariffQuote,setGrid,gridAhead,waitGrid,dryHayInfo}
+}
+if(typeof module!=='undefined')module.exports=DairyPower
+;
+/* kitchen.js */
+// The test kitchen encodes a blend as three base-3 digits. Drafts cannot spend
+// stock, advance a random stream or reprice boxes that have left the line.
+function DairyKitchen(D){
+ 'use strict'
+ const briefShops=['У дома','Семейное кафе','Дальняя лавка']
+ // The writer buys one case. Its offer is fixed when the player funds
+ // the recipe, including when the lab still needs a few days to finish.
+ function briefPrice(s,p){
+  const {aim}=shopBrief(s,p)
+  return Math.round(D.quote(s,p)*[1.04,1.12,1.09][aim]/10)*10
+ }
+ const validBlend=code=>Number.isInteger(code)&&code>=0&&code<27
+ function blendParts(code){return [code%3,Math.floor(code/3)%3,Math.floor(code/9)]}
+ function mixPart(code,i,v){
+  if(!validBlend(code)||![0,1,2].includes(i)||![0,1,2].includes(v))return code
+  return code+(v-blendParts(code)[i])*3**i
+ }
+ // Every invitation can be satisfied exactly. Varying only the date and
+ // product is deliberate. Leaving the lab cannot reroll a hard brief.
+ function shopBrief(s,p,day=s.day){
+  const pick=n=>Math.floor(D.roll(s.seed,day,p,n,90615)*3)
+  const aim=pick(2),target=pick(0)+3*pick(1)+9*aim
+  return {aim,target,parts:blendParts(target),day}
+ }
+ function blendStats(s,p,code,day=s.day){
+  if(!D.products[p]||!validBlend(code))return null
+  const b=shopBrief(s,p,day),parts=blendParts(code),[x,y,z]=parts
+  const diff=parts.map((v,i)=>v-b.parts[i])
+  const exact=diff.every(n=>n===0)
+  const rating=100-Math.abs(diff[0])*17-Math.abs(diff[1])*14-Number(!!diff[2])*34
+  const quality=(z===1?2:0)+Number(exact)*2,life=Number(z===2)
+  // A lighter pack saves on material. Rich mixes cost more. Protective
+  // packs extend the simulation's lifetime only for newly produced lots.
+  const change=x*12+y*8+[-38,22,57][z]
+  const acceptable=exact||!D.expert(s)&&rating>=80&&(b.aim!==0||change<=b.parts[0]*12+b.parts[1]*8-38)
+  return {...b,parts,diff,rating,quality,life,change,exact,acceptable}
+ }
+ function recipeNotes(s,p){
+  const data=s.bench?.[p]
+  return data?.day===s.day?data.codes:[]
+ }
+ function saveSample(s,p,code,index){
+  if(!Number.isInteger(p)||!D.products[p]||!validBlend(code)||s.booklet)return false
+  const codes=recipeNotes(s,p).slice()
+  if(codes.includes(code)||![0,1].includes(index)||index>codes.length)return false
+  codes[index]=code
+  ;(s.bench??={})[p]={day:s.day,codes}
+  return true
+ }
+ function edition(s,p){
+  const e=s.editions?.[p]
+  if(!e)return null
+  return {...e,...blendStats(s,p,e.code,e.request),until:e.first+3,current:s.day<=e.first+3}
+ }
+ function activeBlend(s,p){
+  const e=s.editions?.[p]
+  if(!e||!e.enabled||e.first+3<s.day)return null
+  return blendStats(s,p,e.code,e.request)
+ }
+ function chooseSeries(s,p,active){
+  const e=edition(s,p)
+  if(!e?.current||typeof active!=='boolean'||active===e.enabled)return false
+  s.editions[p].enabled=active
+  return true
+ }
+ function seriesOffer(s,p,code){
+  const b=blendStats(s,p,code)
+  if(!b||!Number.isInteger(p)||s.booklet)return {why:'Выберите образец'}
+  const t=D.products[p],open=s.recipes.includes(p),record=recipeNotes(s,p)
+  const a=D.project(s,p,-1)
+  const fee=open?120+t.lab*60:a.fee,litres=open?2+t.lab:a.litres
+  const time=open?0:Math.max(1,a.days-1)
+  const reserve=D.rawHold(s)
+  const why=!record.includes(code)?'Сначала сохраните образец':
+   D.expert(s)&&record.length<2?'Сравните два разных образца':
+   !b.acceptable?'Магазин просит изменить рецепт':
+   edition(s,p)?.current?'Такая серия уже идет':
+   !open?a.why:s.research?'Лаборатория занята':
+   s.buildings.lab<Math.max(1,t.lab)?'Нужна лаборатория уровня '+Math.max(1,t.lab):
+   s.cash<fee?'Не хватает '+(fee-s.cash)+' ₽':
+   D.raw(s)<litres?'Для пробы нужно '+litres+' л молока':''
+  return {...b,open,fee,litres,time,bid:briefPrice(s,p),why:why||(D.raw(s)-litres<reserve?'Оставьте '+reserve+' л для заказов. Купите молоко или сначала подготовьте ящики.':'')}
+ }
+ function addEdition(s,p,pilot){
+  ;(s.editions??={})[p]={...pilot,first:s.day,enabled:true,made:0}
+  D.note(s,'Новая серия · '+D.products[p].name+'. Четыре дня можно выпускать по своему рецепту.','p'+p)
+ }
+ function fundBlend(s,p,code){
+  const a=seriesOffer(s,p,code)
+  if(a.why)return false
+  const pilot={code,request:s.day,bid:a.bid}
+  if(!a.open){
+   if(!D.research(s,p,-1,a.rating))return false
+   s.research.pilot=pilot
+  }else{
+   const cost=D.take(s,-1,a.litres,true).cost
+   D.book(s,-a.fee,'Пробная кухня · '+D.products[p].name)
+   s.today.extra+=cost+a.fee
+   addEdition(s,p,pilot)
+  }
+  delete s.bench[p]
+  return true
+ }
+ function tasteSeries(s,p,batch){
+  const e=s.editions?.[p]
+  if(!e||e.review||batch.edition!==e.first)return
+  const a=blendStats(s,p,e.code,e.request)
+  const quality=batch.seriesGrade===undefined?batch.quality:Math.max(0,batch.seriesGrade-(batch.loss||0))
+  const gain=(a.exact?5:2)+(quality>=92?3:0)
+  const old=s.taste[p]
+  s.taste[p]=Math.min(1.35,old+gain/100)
+  const boost=Math.round((s.taste[p]-old)*100)
+  e.review={day:s.day,quality,boost}
+  D.note(s,'Пробная кухня · '+D.products[p].name+'. '+(a.exact?'Вкус точно по заказу! ':'Удачная проба. ')+(boost?'Интерес +'+boost+' п.':'Интерес уже на высоте.'),'p'+p)
+ }
+ return {briefShops,briefPrice,validBlend,blendParts,mixPart,shopBrief,blendStats,recipeNotes,saveSample,edition,activeBlend,chooseSeries,seriesOffer,addEdition,fundBlend,tasteSeries}
+}
+if(typeof module!=='undefined')module.exports=DairyKitchen
+;
 /* sim.js */
 // Domain composition. No DOM, animation frame or wall clock drives a transaction.
 const Dairy=(()=>{
 'use strict'
 const server=typeof module!=='undefined'&&module.exports
 const data=server?require('./content.js'):MilkBook
-const mixins=server?['calendar','herd','works','market','dispatch','fleet','village','awards','neighbors','strategy','homestead'].map(name=>require('./'+name+'.js')):
- [DairyCalendar,DairyHerd,DairyWorks,DairyMarket,DairyDispatch,DairyFleet,DairyVillage,DairyAwards,DairyNeighbors,DairyStrategy,DairyHome]
+const mixins=server?['calendar','herd','works','market','dispatch','fleet','village','awards','neighbors','strategy','homestead','modes','power','kitchen'].map(name=>require('./'+name+'.js')):
+ [DairyCalendar,DairyHerd,DairyWorks,DairyMarket,DairyDispatch,DairyFleet,DairyVillage,DairyAwards,DairyNeighbors,DairyStrategy,DairyHome,DairyModes,DairyPower,DairyKitchen]
 const {products,buildings,staff,levels}=data
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x))
 const sum=(a,f)=>a.reduce((r,x)=>r+f(x),0)
@@ -2060,8 +2391,10 @@ function create(seed=Date.now(),options={}){
   market:products.map(()=>({shelf:0,loyal:1,buyers:9,filled:0,lastSold:0,rivalSales:0})),rivals:D.initRivals(),recipes:[0],research:null,contract:null,
   today:today(),total:{ship:0,qty:0,milk:0,made:0,deals:0,supply:0,brands:[],profit:0,waste:0,fairs:0,series:0,research:0},badges:[],lessons:[],tips:[],seasonGoal:20}
  s.cows.push(D.makeCow(s,[0,1,2].includes(options.breed)?options.breed:0,options.cow,[0,1,2,3].includes(options.coat)?options.coat:0))
- if(options.build){s.buildings.barn=0;D.build(s,'barn')}
+ if(options.build&&options.play!=='little'){s.buildings.barn=0;D.build(s,'barn')}
  s.orders=D.orders(s);s.nextStory=D.schedule(s,4+Math.floor(rand(s,'story')*3))
+ D.preparePlay(s,options.play)
+ if(typeof options.narrate==='boolean')s.narrate=options.narrate
  s.base=assetValue(s);return s
 }
 function assetValue(s){
@@ -2071,7 +2404,8 @@ function assetValue(s){
 }
 function overhead(s){
  const b=s.buildings
- return 78+42*s.cows.length+48*b.works+32*b.cold+34*b.garage+24*b.lab+10*b.mill+D.wages(s)
+ const upkeep=78+42*s.cows.length+48*b.works+32*b.cold+34*b.garage+24*b.lab+10*b.mill
+ return (D.junior(s)&&s.day<=7?upkeep/2:upkeep)+D.wages(s)
 }
 function credit(s,pay=false){
  if(pay){
@@ -2110,7 +2444,7 @@ function process(s,j){
  D.milestone(s,j)
 }
 function advance(s,minutes){
- if(!Number.isSafeInteger(minutes)||minutes<=0||s.today.minutes>=maxMinutes)return false
+ if(s.booklet||!Number.isSafeInteger(minutes)||minutes<=0||s.today.minutes>=maxMinutes)return false
  const target=Math.min(maxMinutes,s.today.minutes+minutes),base=now(s)-s.today.minutes
  while(nextAt(s)<=base+target){
   const t=nextAt(s)
@@ -2146,6 +2480,7 @@ function forecast(s,complete=true){
  return {receipts:t.in,rev:t.rev,bonus:t.bonus,cogs:t.cogs,freight:t.freight,extra:t.extra,expire,waste,costs,fines,interest,profit,overhead:fixed,cash:s.cash-costs}
 }
 function closeDay(s){
+ if(s.booklet)return false
  advance(s,maxMinutes)
  if(s.story?.chosen===null)D.decide(s,0)
  const a=forecast(s,false),t=s.today
@@ -2158,8 +2493,10 @@ function closeDay(s){
  s.streak=t.done.length&&!a.fines?s.streak+1:0;s.bestStreak=Math.max(s.streak,s.bestStreak)
  const record={...a,rainEnd:D.climate(s,839).rain,expire:a.expire.length,day:s.day,quotes:products.map((_,i)=>D.quote(s,i)),event:s.story?.id??-1,
   sent:t.sent,litres:t.litres,made:t.made,cash:s.cash}
+ if(D.expert(s))record.power={grid:t.grid||'flat',delta:t.energyDelta||0}
  s.history.unshift(record);s.history.length=Math.min(30,s.history.length)
  s.day++;s.today=today()
+ if(s.nextGrid){s.today.grid=s.nextGrid;delete s.nextGrid}
  D.moveMorning(s);D.morningStory(s);D.nextMarket(s,t);D.nextVisit(s)
  for(const d of s.due.filter(d=>d.day<=s.day)){
   book(s,d.value,'Поступление · '+d.name);note(s,d.name+' · получена оплата '+d.value+' ₽','coin')
@@ -2531,6 +2868,24 @@ function validate(s){
  ensure(num(s.cash,-1e12)&&num(s.feed,0,2400)&&num(s.feedValue)&&num(s.loan)&&num(s.invested)&&num(s.xp)&&num(s.rep,0,100))
  ensure(num(s.today.minutes,0,839)&&[0,1,3].includes(s.speed)&&range(s.feedIdx,.3,2)&&range(s.rawIdx,.3,2))
  ensure(num(s.budget,0,20000)&&num(s.seasonGoal,1)&&num(s.base,-1e12)&&num(s.streak)&&num(s.bestStreak))
+ if(s.play!==undefined)ensure(D.styles.includes(s.play))
+ if(s.discovery!==undefined)ensure(D.junior(s)&&exact(s.discovery,7)&&s.discovery.every(x=>num(x,0,s.day)))
+ for(const key of ['narrate','spotlight'])if(s[key]!==undefined)ensure(typeof s[key]==='boolean')
+ for(const grid of [s.today.grid,s.nextGrid])if(grid!==undefined)
+  ensure(D.expert(s)&&D.tariffs.includes(grid)&&(grid!=='roof'||s.buildings.works>0))
+ if(s.today.energyDelta!==undefined)ensure(D.expert(s)&&num(s.today.energyDelta,-1000000,1000000))
+ if(D.style(s)==='little'){
+  const a=s.booklet
+  ensure(a&&typeof a==='object'&&!Array.isArray(a)&&D.tinyPages.includes(a.page)&&D.tinyRecipes(s).includes(a.p))
+  ensure(num(a.n,0,['milk','fill'].includes(a.page)?2:0)&&s.today.minutes===D.tinyTimes[D.tinyPages.indexOf(a.page)])
+  ensure(a.n===0?a.touched===undefined:num(a.touched,1,6)&&[1,2,4].filter(v=>v&a.touched).length===a.n)
+  ensure(a.page!=='berry'||a.p!==0)
+  ensure(a.page!=='recipe'||s.day>=2)
+  ensure(exact(a.delivered,4)&&a.delivered.every((v,i)=>num(v,0,Math.max(0,s.day-i))))
+  ensure(D.sum(a.delivered,v=>v)===s.day-(a.page==='star'?0:1))
+  ensure(a.page!=='star'||a.delivered[D.tinyTracks.indexOf(a.p)]>0)
+  ensure(s.cows.length===1&&s.speed===0&&!s.jobs.length&&!s.orders.length&&!s.building)
+ }else ensure(s.booklet===undefined)
  ensure(typeof s.guide==='boolean'&&typeof s.sound==='boolean'&&typeof s.ambient==='boolean')
  ensure(Object.values(s.streams).every(n=>num(n)))
  if(s.mix!==undefined)ensure(s.mix&&!Array.isArray(s.mix)&&typeof s.mix==='object'&&Object.entries(s.mix).every(([k,v])=>['music','nature','fx','voice'].includes(k)&&num(v,0,100)))
@@ -2675,7 +3030,8 @@ function validate(s){
   ensure(num(a.won)&&exact(a.rates,size)&&a.rates.every(v=>range(v,.2,3)))
   for(const x of [a.stock,a.sold])ensure(exact(x,size)&&x.every(v=>num(v,0,10000)))
  }
- const lot=l=>ensure(num(l.p,-1,size-1)&&num(l.qty,1,2400)&&num(l.cost)&&num(l.quality,0,100)&&range(l.fat,0,12)&&arr(l.sources,24)&&l.sources.every(x=>str(x)))
+ const lot=l=>ensure((l.edition===undefined||l.p>=0&&num(l.edition,1,s.day))&&
+  (l.blendCode===undefined||l.edition&&D.validBlend(l.blendCode))&&num(l.p,-1,size-1)&&num(l.qty,1,2400)&&num(l.cost)&&num(l.quality,0,100)&&range(l.fat,0,12)&&arr(l.sources,24)&&l.sources.every(x=>str(x)))
  const order=o=>{
   ensure(num(o.id,1,s.seq-1)&&pid(o.p)&&num(o.q,1,60)&&num(o.store,0,D.shops.length-1)&&num(o.unit,1,1e6)&&typeof o.accepted==='boolean'&&num(o.until,1))
   ensure(o.lag===undefined||num(o.lag,0,2))
@@ -2696,6 +3052,29 @@ function validate(s){
  if(s.reviews!==undefined){
   ensure(s.reviews&&typeof s.reviews==='object'&&!Array.isArray(s.reviews))
   for(const [i,r] of Object.entries(s.reviews))ensure(pid(Number(i))&&String(Number(i))===i&&s.recipes.includes(Number(i))&&num(r.day,1,s.day)&&num(r.quality,0,100)&&num(r.boost,0,9))
+ }
+ for(const key of ['bench','editions']){
+  if(s[key]===undefined)continue
+  const index=s[key]
+  ensure(index&&typeof index==='object'&&!Array.isArray(index))
+  for(const [i,x] of Object.entries(index)){
+   const p=Number(i)
+   ensure(pid(p)&&String(p)===i&&x&&!s.booklet)
+   if(key==='bench'){
+    ensure(num(x.day,1,s.day)&&arr(x.codes,2)&&x.codes.length&&unique(x.codes)&&x.codes.every(D.validBlend))
+   }else{
+    ensure(s.recipes.includes(p)&&num(x.first,1,s.day)&&num(x.request,1,x.first)&&D.validBlend(x.code))
+    ensure(typeof x.enabled==='boolean'&&num(x.made,0,2000))
+    if(x.bid!==undefined)ensure(num(x.bid,1,1e6))
+    if(x.pickup!==undefined)ensure(x.bid&&x.made&&num(x.pickup,x.first,Math.min(s.day,x.first+3)))
+    if(x.review!==undefined)ensure(x.review&&x.made&&num(x.review.day,x.first,s.day)&&num(x.review.quality,0,100)&&num(x.review.boost,0,8))
+   }
+  }
+ }
+ if(s.research?.pilot!==undefined){
+  const a=s.research
+  if(a.pilot?.bid!==undefined)ensure(num(a.pilot.bid,1,1e6))
+  ensure(a.pilot&&a.track===-1&&a.pilot.request===a.start&&num(a.start,1,s.day)&&D.validBlend(a.pilot.code))
  }
  if(s.research?.sample!==undefined)ensure([0,1].includes(s.research.sample))
  if(s.research)ensure(pid(s.research.p)&&num(s.research.track,-1,2)&&num(s.research.ready,1)&&num(s.research.score,0,100))
@@ -2736,6 +3115,9 @@ function validate(s){
   }else if(['order','sale'].includes(j.type)){
    if(j.type==='order'){order(j.order);ensure(j.order.q===j.qty&&j.p===j.order.p&&j.value===j.order.q*j.order.unit)}
    ensure(['own','hire','pool','stall','pickup'].includes(j.mode)&&num(j.batch.quality,0,100)&&j.batch.missing===0)
+   ensure(j.batch.edition===undefined||num(j.batch.edition,1,s.day))
+   if(j.batch.seriesQty!==undefined||j.batch.seriesGrade!==undefined)
+    ensure(j.batch.edition&&num(j.batch.seriesQty,1,j.qty)&&num(j.batch.seriesGrade,0,100))
    ensure(j.batch.loss===undefined||num(j.batch.loss,0,8))
    ensure(str(j.name)&&pid(j.p)&&num(j.value)&&num(j.freight)&&num(j.lag,0,5)&&num(j.batch.cost))
   }else{
@@ -2749,6 +3131,7 @@ function validate(s){
  ensure(D.raw(s)+D.reserved(s,'raw')<=D.tank(s)&&D.boxes(s)+D.reserved(s,'boxes')<=D.space(s)&&s.feed+D.reserved(s,'feed')<=2400)
  ensure(arr(s.log,240)&&arr(s.history,30)&&arr(s.journal,70))
  for(const a of s.log)ensure(num(a.amount,-1e12)&&str(a.name)&&num(a.day,1))
+ for(const r of s.history)if(r.power!==undefined)ensure(r.power&&D.tariffs.includes(r.power.grid)&&num(r.power.delta,-1000000,1000000))
  for(const r of s.history)ensure((r.rainEnd===undefined||range(r.rainEnd,0,1))&&num(r.day,1)&&num(r.profit,-1e12)&&arr(r.quotes,size)&&r.quotes.every(x=>num(x)))
  for(const a of s.journal)ensure(str(a.text,300)&&str(a.pic)&&/^[\w-]+$/.test(a.pic)&&num(a.day,1))
  const t=s.today
@@ -8450,7 +8833,7 @@ function mount(host,o){
   if(!v.stamp||stamp-v.stamp>=32){
    const dt=v.stamp?max(0,min(.14,(stamp-v.stamp)/1000)):0
    v.stamp=stamp;v.time+=dt;v.lerp=sat(v.lerp+dt/.4)
-   v.display=v.opts.preview?sat(v.time/9.5):v.from+v.lerp*(v.opts.progress-v.from)
+   v.display=v.opts.preview?sat(v.time/(v.opts.seconds||9.5)):v.from+v.lerp*(v.opts.progress-v.from)
    draw()
   }
   queue()
@@ -9981,7 +10364,7 @@ const art={
  // one sprite must never expose part of a neighbouring building.
  shed:['land-starter',23,1,589,442], barn1:['land-shelter',0,0,1402,1122],
  barn2:['land-dairy',134,15,528,492], barn3:['land-dairy',815,2,697,502],
- coop:['land-starter',24,456,576,387], tent:['land-starter',638,17,585,416],
+ coop:['land-cooperative',0,0,1536,1024], tent:['land-starter',638,17,585,416],
  works1:['land-dairy',102,555,565,437], works2:['land-dairy',798,518,695,485],
  works3:['land-industrial',17,0,1218,600],
  cold1:['land-services',32,52,509,344], cold2:['land-services',569,27,663,363],
@@ -9993,7 +10376,7 @@ const art={
 }
 const plots={
  barn:  {x:493,y:533,w:[250,287,365,473],a:'farm'},
- works: {x:1091,y:500,w:[190,271,342,413],a:'factory'},
+ works: {x:1091,y:500,w:[226,271,342,413],a:'factory'},
  cold:  {x:1294,y:704,w:[185,240,322,390],a:'warehouse'},
  garage:{x:967,y:704,w:[122,153,179,192],a:'garage'},
  lab:   {x:790,y:378,w:[138,144,183,201],a:'lab'},
@@ -10018,7 +10401,7 @@ function attach(element,onChange) {
  element.classList.add('landscape')
  refresh=onChange
 }
-const compactFiles={'land-shelter':'shelter-small','land-starter':'starter-small'}
+const compactFiles={'land-cooperative':'cooperative-small','land-shelter':'shelter-small','land-starter':'starter-small'}
 function getImage(id,priority='auto'){
  if(images.has(id))return images.get(id)
  const img=new Image()
@@ -10041,6 +10424,7 @@ function getImage(id,priority='auto'){
 // starts a fresh attempt. HD tiles never keep the player waiting.
 function backdrop(index){
  const base=typeof document!=='undefined'?document.querySelector?.('#valley'):null
+ if(base&&base.loading==='lazy')base.loading='eager'
  if(base&&base.dataset?.season!==String(index)){
   base.dataset.season=String(index)
   base.fetchPriority='high'
@@ -10057,7 +10441,7 @@ function warm(s,full=false){
  backdrop(index)
  const next=new Set([season])
  if(full){
-  if(!s){next.add('land-starter');next.add('land-shelter')}
+  if(!s){next.add('land-starter');next.add('land-shelter');next.add('land-cooperative')}
   else{
    for(const id of ['barn','works','cold','lab','garage']){
     const sheet=art[stage(s,id).key]?.[0]
@@ -10098,17 +10482,28 @@ function sprite(g,id,x,y,w,alpha=1){
  const h=w*sh/sw
  g.save()
  g.globalAlpha*=alpha
- // Contact shadow under the footprint, independent of the atlas' alpha.
+ // The painted sprites already have turf and stones at their base. Keep
+ // occlusion within their footprint, off the road and between the posts.
  g.translate(x,y)
- if(id!=='tractor'){
-  g.save();g.translate(-.02*w,-.065*h);g.scale(w*.60,w*.14)
-  const shadow=g.createRadialGradient(0,0,0,0,0,1)
-  shadow.addColorStop(0,'#28190cc9');shadow.addColorStop(.7,'#27201061');shadow.addColorStop(1,'#15270e00')
-  g.beginPath();g.ellipse(0,0,1,1,0,0,TAU);g.fillStyle=shadow;g.fill();g.restore()
+ if(!['tractor','tools'].includes(id)){
+  const base=(u,v,a,b,alpha)=>{
+   g.save();g.translate(u*w,v*h);g.scale(a*w,b*w)
+   const dark=g.createRadialGradient(0,0,0,0,0,1)
+   dark.addColorStop(0,'#39270c'+alpha);dark.addColorStop(.57,'#49320f48');dark.addColorStop(1,'#36280800')
+   ellipse(g,dark,0,0,1,1);g.restore()
+  }
+  if(id==='barn1'||id==='shed'){
+   base(-.20,-.092,.30,.079,'a3')
+   base(.015,-.032,.32,.044,'8c')
+   base(.27,-.066,.22,.051,'86')
+  }else{
+   base(.005,-.058,.505,.069,'aa')
+   base(-.15,-.047,.36,.038,'92')
+  }
  }
  if(high)g.drawImage(img,-w/2,-h,w,h)
  else{
-  const scale=original?1:sheet==='land-starter'?774/1254:sheet==='land-shelter'?428/1402:1
+  const scale=original?1:sheet==='land-cooperative'?444/1536:sheet==='land-starter'?774/1254:sheet==='land-shelter'?428/1402:1
   g.drawImage(img,sx*scale,sy*scale,sw*scale,sh*scale,-w/2,-h,w,h)
  }
  g.restore()
@@ -10389,6 +10784,60 @@ function surface(g,v,season){
   requestBake()
  }
 }
+// Shared threshing and loading aprons. Fan the compacted dirt out into
+// the wheel tracks. A hard line across the main road looks like a speed bump.
+function loadingBay(g,cx,cy,width,depth,winter,stone){
+ g.save()
+ g.translate(cx,cy);g.scale(width/124,depth/42)
+ const earth=new Path2D('M-64 -7Q-48 0 -42 14C-37 29 -65 33 -85 41L-54 44Q-5 36 63 36C51 29 40 26 39 11Q42 1 58 -10Z')
+ const wash=g.createLinearGradient(0,-12,3,38)
+ const tint=winter?['#beb9a5','#e7d5b7','#e1ccad']:['#c8864f','#e4a468','#ffcc85']
+ wash.addColorStop(0,tint[0]);wash.addColorStop(.37,tint[1])
+ wash.addColorStop(.7,tint[2]+'ed');wash.addColorStop(1,tint[2]+'00')
+ g.fillStyle=wash;g.fill(earth)
+ g.save();g.clip(earth)
+ for(const dx of [-1,1]){
+  const d=new Path2D('M'+(23*dx)+' -6C'+(23*dx)+' 19 '+(17*dx)+' 30 '+(14*dx-51)+' '+(39+dx*4))
+  for(const [color,thick] of [['#b9672e',9],['#fff2ca',6],['#f0aa5d',3]]){
+   const z=g.createLinearGradient(0,-2,0,39)
+   z.addColorStop(0,color+'46');z.addColorStop(.55,color+'82');z.addColorStop(1,color+'00')
+   g.strokeStyle=z;g.lineWidth=thick;g.stroke(d)
+  }
+ }
+ for(let j=0;j<197;j++){
+  const y=hash(j,219)*42-4,x=(hash(27,j)-.5)*102
+  g.globalAlpha=(.38+.46*hash(j,48))*min(1,(39-y)/21)
+  ellipse(g,hash(j,118)>.49?'#ffe6b2':'#b47239',x,y,.3+hash(j,609)*1.27,.21+hash(146,j)*.45)
+ }
+ g.restore()
+ if(stone){
+  for(let row=0;row<3;row++){
+   for(let j=-3;j<=2;j++){
+    const seed=hash(j+13,row+15),x=j*17.8+(row%2?5:-2),y=row*6.1-8
+    g.fillStyle='#96693c';g.beginPath();g.roundRect(x,y+.7,17.8,6.3,1.6);g.fill()
+    g.fillStyle=['#e3bf8e','#efcea4','#dfb98a','#efc795'][floor(seed*4)]
+    g.beginPath();g.roundRect(x+.22,y,17.39,5.84,1.46);g.fill()
+    g.fillStyle='#ffedcfa6';g.fillRect(x+1,y+.83,14.25,.81)
+    ellipse(g,'#af73414a',x+4+seed*9,y+3.6,seed*1.7+.35,.53)
+   }
+  }
+ }
+ // Grass clumps, stones and edge flowers interrupt the artificial symmetry.
+ for(const side of [-1,1])for(let i=0;i<22;i++){
+  const h=hash(i+56,32+side),y=i*1.25+1,x=side*((stone&&i<9?57:42)+h*16+max(0,y-17)*.82)
+  if(winter){
+   ellipse(g,'#a0b5c9',x,y,5.1,2.2);ellipse(g,'#fafdff',x,y-.8,4.7,2.1)
+  }else{
+   ellipse(g,'#614d1573',x,y,4.4,1.15)
+   for(let k=0;k<4;k++)ellipse(g,['#758c16','#92af15','#c9db33','#e5ed58'][k],x+k-1,y-1.5,.89,1.5+hash(k,i)*2.65,.34*(k-1))
+   if(h>.8){
+    for(let k=0;k<5;k++)ellipse(g,'#fffce8',x+cos(k*1.26)*1.56,y-4+sin(k*1.26)*1.45,1.08,1.14)
+    ellipse(g,'#eda128',x,y-4,1.1,1.02)
+   }
+  }
+ }
+ g.restore()
+}
 function serviceYard(g,s){
  const b=s.buildings,fast=s.total?.ship||s.jobs?.some(j=>j.route==='fast')
  const field=b.field||s.jobs?.some(j=>j.origin==='field')
@@ -10429,16 +10878,12 @@ function serviceYard(g,s){
   }
  }
  path([[989,778],[1043,768],[1103,760],[1157,754],[1221,751],[1295,743],[1336,735]],32,true)
- // A short spur ends at the loading apron, clear of the through road.
- path([[1272,745],[1283,731],[1291,714],[1294,698]],27)
  g.globalAlpha=1
- ellipse(g,'#948361',1294,697,94,15)
- ellipse(g,'#d3c1a0',1294,695,92,14)
- for(let n=-2;n<=2;n++){
-  g.fillStyle='#eee3c8';g.fillRect(1294+n*26,697,16,3)
- }
- path([[1090,531],[1104,518],[1111,501],[1111,485]],27)
- if(b.garage)path([[971,776],[965,752],[962,732],[963,711],[969,690]],25)
+ const winter=Dairy.climate(s).season===3
+ // The warehouse pad tucks under the actual building, leaving the thru lane open.
+ loadingBay(g,1291,700,108,50,winter,!!b.cold)
+ loadingBay(g,b.works?1106:1128,493,b.works?143:111,35,winter,true)
+  if(b.garage)path([[971,776],[965,752],[962,732],[963,711],[969,690]],25)
  if(b.lab)path([[798,578],[804,554],[800,517],[790,482],[788,442],[792,401],[799,362]],19)
  if(typeof Landscape!=='undefined'){
   if(fast)path(Landscape.routes.fast.points.filter(p=>p.y>=446).map(p=>[p.x,p.y]),29,true)
@@ -10466,7 +10911,7 @@ const eaves={
  barn1:[[363,397,425,397],[389,380,447,375],[418,359,492,349],[444,344,597,309]],
  barn2:[[383,387,444,399],[425,299,497,312],[436,278,516,291],[455,239,519,239],[385,377,449,389]],
  barn3:[[339,397,394,409],[355,388,414,399],[401,310,449,318],[394,285,463,295],[606,395,706,383],[619,382,690,372]],
- coop:[[1038,388,1132,387]],
+ coop:[[992,414,1058,409],[1062,409,1131,357],[1131,357,1192,407],[1082,417,1179,417]],
  works1:[[1014,326,1043,326],[1073,326,1109,324],[1130,325,1173,321],[1044,376,1071,375],[1168,370,1204,369]],
  works2:[[989,354,1072,347],[1013,383,1081,379],[1079,286,1114,298],[1158,338,1204,334],[1193,373,1233,372]],
  works3:[[975,396,1090,396],[999,378,1083,377],[1122,325,1159,336],[1188,364,1227,365],[1218,389,1245,387]],
@@ -10568,7 +11013,7 @@ function surroundings(g,s,v,season){
 }
 // Cache the illustrated ground separately. Only the small live layer needs
 // a frame, and the dialog closes its loop on every exit or view change.
-function postcard(el,s,c,still=false){
+function postcard(el,s,c,still=false,kind='morning',moment){
  if(!el)return
  const g=el.getContext('2d')
  if(!g)return
@@ -10577,13 +11022,37 @@ function postcard(el,s,c,still=false){
  const ctx=ground.getContext('2d'),season=c.season
  const scene=typeof Landscape==='undefined'?null:Landscape.morningScene()
  const box={left:0,top:0,right:W,bottom:820,pixelWidth:el.width}
+ const rim=typeof Outskirts!=='undefined'?Outskirts:null
+ const view={...box,top:-447}
+ const scale=el.width/W
+ ground.height=Math.ceil(820*scale)
+ const started=performance.now()
+ const copy={...s,today:{...s.today}}
+ // A preview uses its own time of day. Orders and animal state stay exactly
+ // where they were, including if the player closes the card mid-transition.
+ function lightAt(ms,t){
+  const preview=moment?.()
+  const elapsed=still?100:Math.max(0,(ms-started)*.001)
+  let minute=preview??s.today.minutes
+  if(kind==='end'&&preview===undefined){
+   const u=Math.min(1,elapsed/8)
+   minute=minute+(838-minute)*u*u*(3-2*u)
+  }
+  copy.today.minutes=Math.round(minute)
+  const a=Dairy.sky(copy,t)
+  if(kind==='morning'&&!still&&elapsed<4.7&&Dairy.sunlight){
+   const u=elapsed/4.7,hr=a.sunrise-.42+Math.max(0,a.hour-a.sunrise+.42)*(1-(1-u)**2)
+   return {...a,...Dairy.sunlight(hr,a.season,a.clouds,a.rain,a.snow,a.fog),hour:hr}
+  }
+  return a
+ }
  const backdrop=document.querySelector('#valley')
- let closed=false,frameId=0,prior=-500,baked=-1
- const queue=()=>{if(!closed&&!frameId&&!document.hidden)frameId=requestAnimationFrame(render)}
+ let closed=false,frameId=0,prior=-500,baked=-1,inView=true,observer
+ const queue=()=>{if(!closed&&inView&&!frameId&&!document.hidden)frameId=requestAnimationFrame(render)}
  const bake=()=>{
   const source=getImage(seasons[season])||(backdrop?.complete&&backdrop.naturalWidth&&backdrop.dataset.season===String(season)?backdrop:null)
   if(!source)return false
-  ctx.setTransform(el.width/W,0,0,el.height/820,0,0)
+  ctx.setTransform(scale,0,0,scale,0,0)
   ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high'
   ctx.drawImage(source,0,0,W,H)
   surroundings(ctx,s,box,season)
@@ -10597,19 +11066,32 @@ function postcard(el,s,c,still=false){
   if(ms-prior<70&&!still)return
   if(baked!==revision&&!bake())return
   prior=ms
-  g.setTransform(1,0,0,1,0,0)
-  g.drawImage(ground,0,0)
-  if(scene){
-   g.setTransform(el.width/W,0,0,el.height/820,0,0)
-   const t=still?0:ms*.001
-   scene(g,s,still?c:Dairy.sky(s,t),t,still)
-  }
+  // The first RAF timestamp can predate the click that opened this card
+  // when the landscape finishes decoding between two tasks in one frame.
+  const t=still?0:Math.max(0,(ms-started)*.001)
+  const climate=lightAt(ms,t)
+  g.setTransform(scale,0,0,scale,0,Math.round(447*scale))
+  g.drawImage(ground,0,0,W,820)
+  if(rim)rim.paint(g,{s,c:climate,t,reduce:still,bounds:view})
+  if(scene)scene(g,s,climate,t,still)
+  if(kind==='end'&&climate.night>.98&&frameId){cancelAnimationFrame(frameId);frameId=0}
  }
  render(performance.now())
+ if(typeof IntersectionObserver!=='undefined'&&!still){
+  observer=new IntersectionObserver(([entry])=>{
+   inView=!!entry?.isIntersecting
+   if(!inView&&frameId){cancelAnimationFrame(frameId);frameId=0}
+   else if(inView)queue()
+  })
+  observer.observe(el)
+ }
  const images=[...downloads.values(),backdrop].filter(Boolean)
  if(still)for(const image of images)image.addEventListener?.('load',queue)
  document.addEventListener('visibilitychange',queue)
+ el.repaint=queue
  return ()=>{
+  el.repaint=null
+  observer?.disconnect()
   closed=true
   if(frameId)cancelAnimationFrame(frameId)
   for(const image of images)image.removeEventListener?.('load',queue)
@@ -11168,15 +11650,36 @@ function sky(g,e,b,t){
    }
   }
  }
- const f=clamp((hr-8)/max(1,set-7))
- const x=228+1134*f,y=-207-147*sin(PI*f)+dusk*15
- g.globalAlpha=(1-dark)*(1-storm*.84)
- wash(g,x,y,318,236,'#fff790ae','#ffe18b43','#ffdc8100')
- wash(g,x,y,76,76,'#fffecd','#fff5c786','#ffffb500')
- dot(g,band(g,y-26,52,'#ffffec','#fff8be','#ffda79'),x,y,24+7*glow)
+ // The sky is many kilometres behind the pasture. This small parallax
+ // keeps the sun over the horizon when the camera is centred on the mill.
+ const f=c.sunPath??clamp((hr-7.7)/max(1,set-7.7))
+ const span=b.right-b.left,mid=(b.right+b.left)*.5
+ const at=u=>mid+min(span,1880)*(u-.5)*.7+(W*.5-mid)*min(.08,span/18500)
+ const x=at(f),hidden=max(0,(c.sunrise??7.7)-hr,hr-set)
+ const y=-218-144*Math.pow(max(0,sin(PI*f)),.72)+min(165,hidden*101)
+ const alpha=(1-dark)*(1-storm*.92)*max(0,1-hidden*.96)
+ const radius=26+9*glow
+ if(alpha>.006&&touches(b,x-400,y-280,800,590)){
+  g.globalAlpha=alpha
+  wash(g,x,y,336,227,'#fff790c9','#ffe18b63','#ffdc8100')
+  g.save();g.translate(x,y);g.rotate(t*.024)
+  for(let i=0;i<16;i++){
+   g.rotate(PI*.125)
+   const end=58+29*(1+cos(i*5.12+t*.29))
+   g.globalAlpha=alpha*(.29+.08*sin(i+t*.52))
+   const sheen=g.createLinearGradient(0,-radius,0,-end)
+   sheen.addColorStop(0,'#fff5a5');sheen.addColorStop(1,'#fff5a500')
+   g.beginPath();g.moveTo(-4,-radius*.88);g.lineTo(0,-end);g.lineTo(4,-radius*.88);g.closePath()
+   g.fillStyle=sheen;g.fill()
+  }
+  g.restore()
+  wash(g,x,y,85,85,'#fffedf','#ffe699bc','#fff68b00')
+  dot(g,band(g,y-radius,radius*2,'#ffffff','#fff7c1','#ffce60'),x,y,radius)
+  dot(g,band(g,y-radius,radius*2,'#ffffee','#fffcea','#fff1a9'),x,y-1,radius*.95)
+ }
  if(dark>.1){
   g.globalAlpha=dark*(1-storm*.7)
-  const mx=411+48*(hr-set),my=-276-12*(hr-set)
+  const mx=at(clamp((hr-set)/10+.16)),my=-242-17*(hr-set)
   wash(g,mx,my,87,87,'#fffbe7a9','#ddeffb58','#cee9ff00')
   dot(g,band(g,my-21,42,'#fffdfa','#e8f2ff','#a4c3e1'),mx,my,21)
   for(let i=0;i<9;i++)dot(g,'#7793b653',mx+13*cos(i*2.62),my+13*sin(i*3.7),1.25+noise(i)*2.22)
@@ -11202,7 +11705,8 @@ function sky(g,e,b,t){
    const mirror=noise(i,j+63)>.54
    g.save();g.translate(mirror?X+358*k:X,Y)
    g.scale(mirror?-k:k,k*(.83+noise(i,j+56)*.21))
-   g.globalAlpha=far?.44+v*.23+.14*storm:.69+v*.23+.08*storm
+   const veil=showers?1:clamp(abs((X+160*k)-x)/(224*k))
+   g.globalAlpha=(far?.44+v*.23+.14*storm:.65+v*.23+.08*storm)*max(.38,veil)
    brush(g,'cloud'+variant+id,358,119,1.5,a=>cumulus(a,variant,id))
    g.restore()
   }
@@ -12790,7 +13294,7 @@ const pasture=makeHerd()
 
 const inbound=[[412,1232],[450,1140],[535,1040],[628,910],[745,809],[814,737],[809,652],[794,593]]
 const barn=[[794,593],[681,555],[558,522]]
-const plant=[[794,593],[912,551],[1057,526],[1117,501]]
+const plant=[[794,593],[912,551],[1057,526],[1100,519],[1120,511],[1127,501]]
 const depot=[[794,593],[810,672],[841,757],[970,774],[1146,755],[1235,748]]
 const town=[[794,593],[877,558],[1108,526],[1285,491],[1346,453],[1316,384],[1375,326]]
 const field=[[862,157],[876,229],[879,327],[869,421],[851,512],[799,579],[681,555],[558,522]]
@@ -12994,6 +13498,7 @@ function nameplates(g,labels,v){
  g.restore()
 }
 function river(g,t,c){
+ t=max(0,t)
  const sections=[
   [[166,107,7],[191,119,18],[227,136,23],[239,159,16],[218,190,33],[194,217,37],[178,248,32],[142,283,53]],
   [[118,342,17],[114,373,45],[102,400,68],[114,423,45],[124,448,31],[72,483,44],[26,507,26],[25,542,30],[69,571,20],[25,628,22],[10,672,10]]
@@ -13178,7 +13683,7 @@ const windows={
  barn3:{panes:[[.1935,.762,.026,.068,.26],[.746,.731,.031,.070,-.11],[.8165,.72,.031,.073,-.11],[.746,.465,.029,.057],[.474,.395,.035,.04],[.375,.232,.03,.039],[.323,.23,.023,.038,.2]],bulbs:[[.31,.688,1.18],[.636,.653,1.2],[.475,.684,.68],[.53,.706,.67],[.563,.713,.64]],entry:[.475,.908,.179]},
  barn2HD:{panes:[[.445,.19,.031,.032],[.524,.188,.04,.035],[.689,.347,.046,.038],[.24,.7,.03,.069,.26],[.314,.72,.032,.064,.26]],bulbs:[[.499,.647,1.2],[.904,.61,1.24],[.645,.62,.68],[.73,.63,.65],[.786,.645,.62]],entry:[.701,.901,.22]},
  barn3HD:{panes:[[.216,.72,.019,.07,.24],[.268,.749,.019,.062,.24],[.775,.714,.028,.07,-.12],[.842,.697,.03,.073,-.12],[.794,.445,.031,.048],[.445,.221,.034,.029],[.387,.219,.021,.031,.17],[.534,.376,.036,.042]],bulbs:[[.383,.664,1.48],[.683,.635,1.48],[.505,.657,.68],[.56,.663,.64],[.605,.675,.66]],entry:[.548,.901,.179]},
- coop:{bulbs:[[.496,.34,1.1]],entry:[.6,.565,.42]},
+ coop:{panes:[[.337,.652,.09,.119]],bulbs:[[.422,.55,1.05]],entry:[.674,.708,.23]},
  works1:{panes:[[.276,.649,.069,.219,.29],[.393,.661,.111,.206,-.07],[.618,.67,.09,.172,-.043],[.848,.616,.122,.205,-.066]],bulbs:[[.516,.627,1.16],[.753,.61,1.16]],entry:[.62,.884,.134]},
  works2:{panes:[[.192,.68,.04,.165,.39],[.36,.704,.146,.185,-.055],[.812,.573,.043,.042],[.556,.285,.042,.045]],bulbs:[[.489,.702,1.3],[.763,.676,1.28]],entry:[.621,.903,.193]},
  works1HD:{panes:[[.271,.646,.061,.225,.282],[.386,.656,.111,.231,-.08],[.605,.673,.092,.191,-.045],[.842,.614,.128,.222,-.071]],bulbs:[[.502,.633,1.16],[.736,.619,1.16]],entry:[.612,.919,.13]},
@@ -14275,9 +14780,10 @@ function create(kind,c={}){
   break
  }
  case 'milk':
-  m.manual=Boolean(c.reduced)
+  m.manual=Boolean(c.reduced||c.untimed)
   m.trust=clamp(int(m.cow.trust,50),0,100)
   m.hand=50;m.machine=!!c.machine;m.gold=0;m.cups=0;m.held=false
+  m.hands=!!c.untimed&&!m.machine;m.strokeTime=0;m.lockedPress=null
   m.training=c.teachMilk?1:m.machine?3:0
   m.rhythm=Array.from({length:milkSteps},(_,i)=>i%2?70+rng(9):22+rng(9))
   break
@@ -14374,13 +14880,19 @@ function press(m,action){
    }
    return
   }
+  if(action==='hands'&&!m.machine){
+   m.hands=!m.hands;m.held=false;m.grip=null;m.strokeTime=0;m.feedback=''
+   return
+  }
   if(action==='mode'&&!m.c.reduced){
    m.manual=!m.manual
    m.hand=50
    return
   }
   if(!confirm)return
-  const diff=abs((m.grip??milkPosition(m,m.t))-milkGoal(m))
+  // In the hand game a tap always works. A comfortable squeeze earns
+  // the same optional gold bonus as a precise stop on the slider.
+  const diff=m.hands?(m.c.reduced||m.strokeTime>=.32?0:8):abs((m.grip??milkPosition(m,m.t))-milkGoal(m))
   m.grip=null
   const score=percent(100-3*max(0,diff-milkWidth(m)))
   scores.push(score)
@@ -14489,7 +15001,8 @@ const shapes={
  box:'<path fill="#edb75a" d="M3 12L23 5 45 12V36L23 44 3 36Z"/><path d="M23 20 45 12V36L23 44Z" fill="#b4703b"/><path d="M3 12L23 5 45 12 23 20Z" fill="#ffdc83"/><path d="M13 9 34 16V26" stroke="#fff0b8" fill="none" stroke-width="5"/>'
 }
 const foodIcons=['hay','carrot','apple']
-const icon=k=>'<svg aria-hidden="true" class="mini-icon" viewBox="0 0 48 48">'+shapes[k]+'</svg>'
+const icon=k=>foodIcons.includes(k)&&typeof asset==='function'&&!document.body?.classList?.contains?.('missing-toys')?
+ '<span class="mini-icon mini-fruit" aria-hidden="true" style="background-position:'+({hay:0,apple:100/3,carrot:200/3})[k]+'% 0"></span>':'<svg aria-hidden="true" class="mini-icon" viewBox="0 0 48 48">'+shapes[k]+'</svg>'
 function button(key,body,cls='',disabled=false,aria='',picked){
  return '<button type="button" data-mini="'+key+'" class="mini-btn '+cls+'"'+
   (disabled?' disabled':'')+(aria?' aria-label="'+text(aria)+'"':'')+(picked==null?'':' aria-pressed="'+picked+'"')+'>'+body+'</button>'
@@ -14560,12 +15073,23 @@ function milkPanel(m){
   button('prepare',m.machine?'Установить аппарат':'Начать дойку','mini-main')+smallSkip
  if(m.training===3)return label('Закрепите четыре стакана')+row([0,1,2,3].map(i=>button('pick'+i,(m.cups&1<<i)?'✓':String(i+1),'mini-cup',!!(m.cups&1<<i),'Стакан '+(i+1))))+smallSkip
  const hand=m.scores.length%2?'Правая':'Левая'
+ if(m.hands){
+  const keys=['Левая','Правая'].map((name,i)=>{
+   const active=i===m.scores.length%2
+   return button(active?'next':'rest',icon('drop')+'<span>'+name+'</span>','squeeze'+(active?' live':''),!active,name+' рука')
+  }).join('')
+  return progress(m,'Капля',milkSteps)+prompt('Руки работают по очереди. Сожмите и отпустите каплю.')+
+   '<div class="two-hands">'+keys+'</div>'+
+   note(m,m.c.reduced?'Нажимайте на активную каплю.':'Удерживайте до золотого блеска, и молока будет чуть больше.')+
+   pair(button('explain','Как доить?','mini-text'),button('hands','Со шкалой','mini-text'))
+ }
  return progress(m,m.machine?'Пульс':'Такт',milkSteps)+prompt(m.manual?'Передвиньте каплю в зеленую полоску. Затем нажмите кнопку.':m.machine?'Включайте импульс, когда капля в зеленой полоске.':'Нажмите, когда капля в зеленой полоске. Сожмите и отпустите.')+
  '<div class="mini-sync">'+gauge(from,d*2,milkPosition(m,m.t),m.manual,true)+
  (m.manual?line('<span>Цель '+from+'–'+to+'</span><output data-read="hand">'+m.hand+'</output>'):'')+
  '</div>'+note(m,'Желтая серединка дает до 3% молока сверху. Чем больше доверие, тем легче попасть.')+
  primary(m.machine?'Дать импульс':hand+' рука · Сжать')+
- pair(button('explain','Как доить?','mini-text'),m.c.reduced?'':button('mode',m.manual?'Вернуть ритм':'Без таймера','mini-text'))
+ '<div class="milk-options">'+button('explain','Как доить?','mini-text')+(m.machine?'':button('hands','Две руки','mini-text'))+
+  (m.c.reduced?'':button('mode',m.manual?'В ритме':'Без таймера','mini-text'))+'</div>'
 }
 function millPanel(m){
  const speed=rpm(m),target=ideal(m)
@@ -14927,74 +15451,196 @@ function glass(g,x,y,scale,level,fill,t,kind){
  }
  g.restore()
 }
-// A magnified teaching view. Fingers close in order, with no downward pulling.
-function milk(g,m,age){
- const t=m.t,n=m.scores.length,show=m.training===2
- const pumping=m.flash==='next'&&n>0&&age<.8,flow=(n-(pumping?1-clamp(age/.58):0))/milkSteps
- const side=m.held?n%2:(n+1)%2,pulse=m.held?clamp((t-m.heldAt)*5):pumping?max(0,1-age*2.2):0
- PastureArt.cow(g,int(m.cow.id),167,184,1.44,t,1,0,0,0,pumping&&m.success,m.cow,'milk')
- g.save();g.translate(386,101)
- oval(g,0,3,106,103,'#40382448')
- oval(g,0,0,104,103,'#fff4cf')
- oval(g,0,0,99,98,grad(g,0,-98,0,94,'#2d6e74','#80b3ae','#ffe0a8'))
- g.beginPath();g.arc(0,0,98,0,2*PI);g.clip()
- const peach=grad(g,-44,0,57,0,'#c15c55','#fdaf8e','#ffd2ad','#ea9276','#c26459')
- const metal=grad(g,-45,0,46,0,'#475f70','#e7fcfc','#84adbc','#b9d6de','#fcfbeb','#578596')
- for(let i=0;i<4;i++){
-  const x=[-41,41,-20,20][i],a=i<2?7:9,y=i<2?-57:-48
-  box(g,x-a,y,a*2,36,a,peach,'#ad5a4b',1.3)
- }
- shape(g,'M-80 -108Q-80 -50 -47 -41Q-34 -38 -25 -43Q-7 -32 10 -42Q34 -35 49 -44Q75 -52 80 -108Z',peach,'#af6052',1.7)
- shape(g,'M-96 -113L-98 -58Q-72 -49 -68 -74Q-38 -83 -18 -73Q18 -62 47 -71Q89 -63 89 -54L106 -112Z','#fff7df')
- shape(g,'M-68 -107L-37 -76Q-14 -66 13 -79Q36 -83 57 -76L74 -105Z','#51443d')
- if(m.training===1){
-  g.save();g.translate(46*sin(3*t),-25+4*cos(4*t));g.rotate(.21)
-  box(g,-24,-17,48,34,6,'#ebfbff','#6599b1',2)
-  for(let y=5;y<14;y+=4)stroke(g,-22,y,22,y,'#41a0c3',2)
+// Milk is drawn from live joint positions. All contours are local to a single
+// hand and mirrored, so the thumb meets the top first and the palm never pulls down.
+const easeMilk=x=>clamp(x)**2*(3-2*clamp(x))
+function milkingHand(g,d,close,t){
+ const ink='#28596c',c=easeMilk(close),open=1-c
+ g.save();g.scale(d,1)
+ g.translate(28+open*8,68+open*(1.35*sin(t*2.1+d)))
+ const glove=grad(g,0,-24,-1,33,'#e7ffff','#9edee6','#61b9ce','#3392b2','#2e718b')
+ // Sleeve, placket, folded cuff and palm behind the fingers.
+ shape(g,'M49 2 C79 -1 112 14 169 47 L166 102 Q127 75 92 56 Q59 39 37 36 Z',grad(g,67,3,50,50,'#ffed9d','#ffbc44','#de7620','#a95322'),'#99441f',1.8)
+ shape(g,'M104 19Q92 34 95 54M119 27Q107 39 109 64M66 28Q98 31 154 73',null,'#8d391c44',3)
+ shape(g,'M114 32Q141 41 160 56M88 17Q79 18 80 39',null,'#fff7b36c',3)
+ shape(g,'M-4 -15 Q9 -30 32 -14 Q44 -6 69 -5 Q81 -1 76 14 L65 40 Q60 46 38 32 Q24 30 7 26 Q-9 19 -16 -2 Q-16 -12 -4 -15Z',glove,ink,2)
+ shape(g,'M49 0Q58 2 58 9M48 5Q49 8 49 11M35 26Q45 22 51 24',null,'#3486a37f',1.6)
+ shape(g,'M72 -8 Q80 -7 88 -1 Q94 4 85 23 Q81 40 70 49 Q59 45 54 40 Q65 27 66 10Q67 -4 72 -8Z',glove,ink,1.7)
+ shape(g,'M75 -4Q83 -2 85 2Q82 18 73 30',null,'#e6ffff',1.6)
+ // Four individually hinged fingers. Tip overlap hides the teat in a full grip.
+ for(let i=3;i>=0;i--){
+  const bend=easeMilk((close-i*.125)*1.9)
+  const x=-4+7*i/3+(1-bend)*(7+i*2)-5*bend
+  g.save();g.translate(x,-12+i*11.2);g.rotate(-.06+(.19-.095*i)*(1-bend)-bend*.065)
+  g.scale((i===3?.77:1)*(.86+.12*bend),i===3?.91:1)
+  shape(g,'M37 3Q36 -5 28 -6Q18 -8 4 -6C-5 -5 -8 1 -5 6Q-2 11 7 10L25 11Q36 11 37 3Z',
+   grad(g,0,-7,0,11,'#edffff','#b9eef3','#81cfde','#469bb8','#347998'),ink,1.4)
+  shape(g,'M0 -2Q5 -4 16 -3',null,'#fff9',1.7)
+  shape(g,'M16 9Q18 6 16 2M21 8L21 5',null,'#318aa77d',1.3)
   g.restore()
  }
- // The visible opening rises as milk accumulates in the pail.
- shape(g,'M-47 45L-37 89Q0 100 37 89L47 45Z',metal,'#415d71',2)
- oval(g,0,45,47,13,'#e8f7f0');oval(g,0,45,43,10,'#466474')
- if(flow||pumping)oval(g,0,50-flow*5,30+12*flow,5+4*flow,'#fff9e9')
- stroke(g,-37,78,37,78,'#557286',2)
- if(m.machine&&m.training!==1){
-  for(let i=0;i<4;i++){
-   const x=[-41,41,-20,20][i],engaged=m.training!==3||!!(m.cups&(1<<i))
-   const y=(i<2?-45:-35)+(engaged?0:19)
-   stroke(g,x,y+20,x*.3,29,'#345d6b',7)
-   stroke(g,x,y+20,x*.3,29,pumping?'#f7fef3':'#74a4b7',4)
-   box(g,x-8,y,16,29,6,grad(g,x-8,0,x+8,0,'#5a7187','#fff','#81969f'),'#344858',1.5)
-   box(g,x-9,y-2,18,7,3,!engaged?'#ffb53d':pulse>.2?'#52e897':'#223f4e')
-  }
-  box(g,-18,23,36,13,6,metal,'#4f6770')
+ // The thumb lies obliquely over the index finger.
+ g.save();g.translate(6-10*easeMilk(close*2.2),-19)
+ g.rotate(-.49*.5+c*.23)
+ shape(g,'M32 16 Q27 11 22 9L5 6C-5 5 -7 -5 0 -9Q7 -12 22 -6Q37 -3 42 9 Q47 24 39 26Z',glove,ink,1.5)
+ shape(g,'M1 -5 Q8 -8 21 -2',null,'#f4ffffbb',2.5)
+ shape(g,'M15 4 Q17 1 15 -3',null,'#3595a775',1.4)
+ g.restore();g.restore()
+}
+function dairyPail(g,level,t,impact,showCup){
+ const top=showCup?134:147
+ const metal=grad(g,-73,0,73,0,'#29495f','#a5beca','#ecf7fc','#7598b1','#e4f5f4','#8ea8b8','#fffefa','#537184','#324b62')
+ g.save();g.translate(0,top)
+ if(showCup)g.scale(.64,.86)
+ shadow(g,0,48,88,13)
+ shape(g,'M-67 -1L-54 44 C-49 58 49 58 54 44L67 -1Z',metal,'#294a5a',2.2)
+ shape(g,'M-56 39Q-8 55 55 39M-59 28Q-7 43 59 28',null,'#28475e75',2)
+ shape(g,'M-56 41Q-8 57 55 41M-59 30Q-7 45 59 30',null,'#f8ffffb3',1.5)
+ for(const d of [-1,1]){
+  oval(g,61*d,16,6,8,'#243f53')
+  oval(g,61*d,14,4,6,metal)
  }
- if(!m.machine&&m.training!==1){
-  for(const d of [-1,1]){
-   const hand=Number(d>0),closing=show?max(0,sin(t*3.3+d*PI*.5)):hand===side?pulse:0
-   const gloved=grad(g,0,-38,0,4,'#e0fcff','#8bd3e0','#378ea2')
-   g.save();g.scale(d,1)
-   box(g,51,-20,59,27,9,'#ffa536','#905324',2)
-   box(g,30,-34,48,36,14,gloved,'#2d7a8b',1.6)
-   for(let i=0;i<4;i++){
-    const x=23-clamp(closing*1.6-.18*i)*12+i*1.4
-    box(g,x,-37+8*i,50-x,10,5,gloved,'#2d7a8b',1.2)
-   }
-   box(g,40,-41,14,25,6,gloved,'#2d7a8b',1.2)
-   g.restore()
+ oval(g,0,.5,68,15.8,'#375065');oval(g,0,0,67,14,metal)
+ oval(g,0,0,62,11.1,grad(g,-59,0,59,0,'#486878','#1f374b','#67808b'))
+ g.save();g.beginPath();g.ellipse(0,0,61.8,11,0,0,PI*2);g.clip()
+ const y=(1-level)*11+1
+ if(level>0||impact>.1){
+  oval(g,0,y,51+10*level,7+3.1*level,'#fdf7dc')
+  oval(g,0,y-.65,49+7*level,5+3*level,'#fffef8')
+  for(let k=0;k<9;k++){
+   const a=k*2.36,b=sin(t*3+k)
+   oval(g,(26+k*3)*cos(a),y+sin(a)*(4.5+b),1.6+b*.5,.95,'#8aa2b75e')
   }
- }
- if(pumping||show){
-  const stream=m.machine?0:20*((show?cos(t*3.3)>0:side)?1:-1)
-  const u=m.machine?32:-9,v=show?1:clamp(age*6)
-  if(show||age<.44)stroke(g,stream,u,stream*.5,u+(45-u)*v,'#fffef7',4)
-  if(v>=1)for(let i=0;i<6;i++){
-   const q=((show?t:age)*2.6+i*.17)%1
-   oval(g,stream*.5+(i%2?1:-1)*(7+3*i)*q,45-11*sin(PI*q),1.7,2.1,'#fff')
+  if(impact){
+   g.strokeStyle='#afcfdb9c';g.lineWidth=1.25
+   g.beginPath();g.ellipse(0,y,12+(t*24%24),2.3+(t*8%4),0,0,PI*2);g.stroke()
   }
  }
  g.restore()
- if(m.gold&&pumping)shine(g,446,139,7)
+ // The handle sits in front, held by rivets at both sides.
+ shape(g,'M-61 16 C-47 51 47 51 61 16',null,'#365468',3.9)
+ shape(g,'M-61 15 C-47 49 47 49 61 15',null,'#eeffff',1.7)
+ shape(g,'M-18 41Q0 45 18 41',null,'#774225',8.8)
+ shape(g,'M-17 40Q0 43 17 40',null,'#d6883c',6.3)
+ shape(g,'M-14 39Q0 41 14 39',null,'#ffd38c',1.8)
+ g.restore()
+}
+function jet(g,from,x,y,pressure,clock){
+ if(pressure<=0)return
+ // Front and tail travel with a short delay. Falling milk gathers speed.
+ const end=clamp(clock/.155),tail=clamp((clock-.33)/.19)
+ if(tail>=end)return
+ const sx=q=>x*(1-.54*q)+.53*sin(q*6+clock*11)
+ const sy=q=>from+(y-from)*(.39*q+.61*q*q)
+ const w=(1+pressure*3.1)*(.85+.15*sin(clock*11))
+ for(let k=0;k<7;k++){
+  const f=tail+(end-tail)*k/7,l=tail+(end-tail)*(k+1)/7
+  stroke(g,sx(f),sy(f),sx(l),sy(l),'#fdf9ec',w*(1-.38*f))
+ }
+ if(clock<.13)return
+ for(let i=0;i<10;i++){
+  const a=clamp((clock-.13-i*.017)/(.21+.055*(i%4)))
+  if(a===0||a===1)continue
+  const u=sx(1)+(i%2?-1:1)*(7+2.7*i)*a,v=y-(9+i*1.62)*sin(PI*a)
+  oval(g,u,v,1.32,2.8-a,'#fffef5',(i%2?1:-1)*a*.64)
+ }
+}
+function milk(g,m,age){
+ const t=m.t,n=m.scores.length,clean=m.training===1,tutor=m.training===2,small=m.c.tiny
+ const goal=small?3:milkSteps
+ const press=m.flash==='next'&&n>0&&age<.69
+ const side=m.held?n%2:Math.max(0,n-1)%2
+ const duration=m.strokeTime||0
+ const preview=t%2.32
+ function squeeze(hand){
+  if(m.c.reduced)return m.held&&hand===side?1:.07
+  if(tutor||!n&&!m.held&&small){
+   const beat=preview-hand*1.16
+   return easeMilk(beat/.42)*(1-easeMilk((beat-.54)/.38))
+  }
+  if(hand!==side)return 0
+  if(m.held)return easeMilk((t-m.heldAt)/.35)
+  if(!press)return 0
+  return easeMilk((age+duration)/.16)*(1-easeMilk((age-.2)/.36))
+ }
+ const wet=clean&&(t%3.6)>2.24
+ const flow=press?(n-1+easeMilk((age-.075)/.42))/goal:n/goal
+ const beat=tutor||!n&&small?preview%1.16-.26:wet?t%3.6-2.43:press?age-.02:-1
+ const action=beat>=0&&beat<.66&&!m.c.reduced
+ const hit=action&&beat>.13
+ PastureArt.cow(g,int(m.cow.id),99,184,1.38,t,1,0,0,0,press&&m.success,m.cow,'milk')
+ // The close-up has its own light but shares the barn's time and weather.
+ g.save();g.translate(368,2)
+ box(g,-165,3,335,204,25,'#3c281d59')
+ box(g,-166,0,334,204,24,grad(g,0,0,0,204,'#fffdf0','#efd29b'),'#7b5428',1)
+ g.beginPath();g.roundRect(-161,5,324,194,20);g.clip()
+ const dim=(m.weather.night||0)>.5
+ box(g,-164,3,332,203,0,grad(g,0,0,0,201,dim?'#355577':'#56a9b1','#c6e3ce','#f3dc9c','#936138'))
+ for(let i=0;i<7;i++){
+  const x=-165+i*49
+  box(g,x,5,6,131,2,'#14496518')
+  stroke(g,x+3,139,x-14,201,'#8151214d',3)
+ }
+ stroke(g,-178,130,178,130,'#c38f53',9)
+ stroke(g,-178,132,178,132,'#88562b',3)
+ // Fur, quarters and four separate teats. The far pair is in half shade.
+ const peach=grad(g,0,6,0,62,'#d08960','#ffbe87','#ffcca1','#faac86','#db725e')
+ const steel=grad(g,-14,0,14,0,'#38566d','#c9ebf4','#fff','#6292a6','#385369')
+ shape(g,'M-148 -13Q-118 31 -89 42L-106 151Q-98 166 -76 153L-55 53 65 54 80 145Q94 160 108 148L91 34 147 -14Z',
+  grad(g,-90,26,-63,68,'#cba174','#fff5dc','#ecd5b3','#baa07a'),'#9e6d4b',1.3)
+ for(const d of [-1,1]){
+  g.save();g.scale(d,1)
+  box(g,50,31,18,47,10,grad(g,49,0,68,0,'#a54e49','#ec8d76','#c2564d'),'#a45e4c',1.5)
+  g.restore()
+ }
+ shape(g,'M-98 -4 C-95 25 -73 45 -58 47 Q-30 61 -5 53 Q10 63 46 50 Q85 48 99 -6Z',peach,'#b46854',1.6)
+ shape(g,'M-117 -10Q-105 23 -62 25L-69 20Q-38 31 -12 16Q9 8 35 16 Q82 40 107 -9Z',grad(g,0,4,0,26,'#fff9ed','#f4e3bc','#d89661'))
+ shape(g,'M-15 -7Q-17 14 0 13Q23 8 41 18Q66 24 75 -3Z',m.cow.breed===1?'#926141':m.cow.breed===2?'#a45c36':'#473734')
+ for(let i=0;i<2;i++){
+  const d=i?1:-1,pressure=clean||m.machine?0:squeeze(i)
+  g.save();g.translate(d*28,49);g.scale(1-.14*pressure,1)
+  shape(g,'M-20 -7 C-6 3 -16 39 -11 46 Q-6 55 3 52 Q12 51 12 40 C11 15 8 1 20 -7',
+   grad(g,-15,0,15,0,'#d26e5a','#ffb68f','#ffbc96','#f5947a','#c35b56'),'#c57362',1.35)
+  oval(g,-3,41,4.5,5,'#fff4db68')
+  g.restore()
+ }
+ dairyPail(g,clean?.42:tutor?.58:flow,t,hit,clean)
+ if(clean&&!wet){
+  g.save();g.translate(sin(t*3.5)*47,70+8*cos(t*7));g.rotate(.16*cos(t*3.5))
+  box(g,-48,-26,96,51,11,grad(g,0,-25,0,22,'#fff','#d4f8fb','#a7d6ef'),'#468c9e',2)
+  for(let i=0;i<3;i++)stroke(g,-44,10+i*4,44,10+i*4,'#40a8c8',2)
+  for(let i=0;i<2;i++)shine(g,54+i*9,-20+i*14,5+cos(6*t+i))
+  g.restore()
+ }else if(m.machine){
+  for(let i=0;i<4;i++){
+   const d=i%2?1:-1,x=d*(i<2?59:28),attached=m.training!==3||!!(m.cups&1<<i)
+   const y=(i<2?47:64)+(attached?0:21)
+   g.save();g.translate(x,y)
+   const tube='M0 31Q0 '+(i<2?70:52)+' '+(-x)+' '+(i<2?78:61)
+   shape(g,tube,null,'#234451',10);shape(g,tube,null,press?'#fffcec':'#8bbdc3',5.7)
+   box(g,-12,1,24,35,7,steel,'#1c4754',1.6)
+   box(g,-13,0,26,10,4,attached?squeeze(d===1?1:0)>.45?'#47e29c':'#275866':'#f8af3a','#27424d',1.4)
+   if(!attached){
+    g.fillStyle='#2a4156';g.font='bold 14px sans-serif';g.textAlign='center';g.fillText(String(i+1),0,25)
+   }
+   g.restore()
+  }
+  box(g,-22,116,44,15,7,steel,'#2b4950',1.6)
+ }else{
+  milkingHand(g,-1,wet?.82:squeeze(0),t)
+  milkingHand(g,1,squeeze(1),t)
+ }
+ const stream=m.machine?0:(wet?-1:tutor||!n&&small?preview>1.16?1:-1:side?1:-1)*28
+ if(action)jet(g,m.machine?131:100,stream,clean?136:150+(1-flow)*6,1,beat)
+ if(m.gold&&press)shine(g,63,150,9*(1-age/.69))
+ // The progress column is outside the pail, so the metal itself remains opaque.
+ if(!m.training){
+  box(g,127,119,21,69,9,'#255464c2','#ffffe8',1.7)
+  const q=clamp(flow)*60
+  if(q)box(g,131,184-q,13,q,min(5,q/2),m.gold===n&&n?'#ffd54a':'#fffdee')
+  for(let j=1;j<goal;j++)stroke(g,128,184-60*j/goal,134,184-60*j/goal,'#81bac7',1)
+ }
+ g.restore()
 }
 function mill(g,m,age){
  const t=m.t
@@ -15384,6 +16030,10 @@ function mount(host,kind,context={},finish,ending=null){
  function shift(){
   if(pointer)pointer.style.left=(m.grip??milkPosition(m,m.t))+'%'
   if(beatButton){
+   if(m.hands){
+    if(m.held&&!m.c.reduced)beatButton.classList.toggle('glow',m.t-m.heldAt>=.32)
+    return
+   }
    const hold=!m.manual&&m.flash==='next'&&m.t-m.fx<.4
    if(hold!==beatButton.disabled){
     beatButton.disabled=hold
@@ -15432,7 +16082,17 @@ function mount(host,kind,context={},finish,ending=null){
    speech.textContent=offerText(m)
   }
   form.innerHTML=views[kind](m)
-  if(kind==='milk')context.guideVoice?.(m.training===1?'cleanMilk':m.training?m.machine?'machine':'milk':m.manual?'easyRhythm':m.machine?'machine':'rhythm')
+  if(kind==='milk')context.guideVoice?.(m.training===1?'cleanMilk':m.training?m.machine?'machine':'handsDemo':m.hands?m.scores.length%2?'handsRight':'handsLeft':m.manual?'easyRhythm':m.machine?'machine':'rhythm')
+  if(context.point){
+   let target=''
+   if(kind==='feed'){
+    const want=m.recipes[m.scores.length]
+    target=m.picks.some((x,i)=>want[i]!==x)?'undo':m.picks.length===want.length?'next':'pick'+want[m.picks.length]
+    if(target!=='undo')context.guideVoice?.(target==='next'?'juniorYes':'nextFood')
+   }
+   if(kind==='milk')target=m.training===1?'clean':m.training===2?'prepare':m.training===3?'pick'+[0,1,2,3].find(i=>!(m.cups&1<<i)):'next'
+   if(target)get('[data-mini="'+target+'"]')?.classList?.add('take-step')
+  }
   if(kind==='drive')context.guideVoice?.(m.started?'drivePractice':'drive')
   const noteEl=get('.mini-note')
   const detail=kind==='feed'?m.picks.map(i=>names[i]).join(', '):
@@ -15451,7 +16111,7 @@ function mount(host,kind,context={},finish,ending=null){
    next.focus({preventScroll:true})
   }
   pointer=kind==='milk'?get('.mini-pointer'):null
-  beatButton=pointer?get('[data-mini="next"]'):null
+  beatButton=pointer||kind==='milk'&&m.hands?get('[data-mini="next"]'):null
   shift();draw()
  }
  function move(e){
@@ -15471,7 +16131,11 @@ function mount(host,kind,context={},finish,ending=null){
  }
  function take(key){
   if(stopped)return
-  if(kind==='milk'&&key==='next'&&!m.manual&&m.flash==='next'&&m.t-m.fx<.4)return
+  if(kind==='milk'&&key==='next'&&!m.hands&&!m.manual&&m.flash==='next'&&m.t-m.fx<.4)return
+  if(kind==='milk'){
+   m.strokeTime=key==='next'?m.lockedPress??0:0
+   m.lockedPress=null
+  }
   const result=press(m,key)
   if(kind==='drive'&&m.started&&key.startsWith('pick')&&!m.c.reduced)context.motor?.(m.motion)
   if(result){
@@ -15479,7 +16143,10 @@ function mount(host,kind,context={},finish,ending=null){
    finish(result,['feed','milk','drive','load'].includes(kind)?m:null)
    return
   }
-  context.sound?.(key==='next'?kind==='milk'?'milk':kind==='feed'?'chew':m.success?'success':'tick':kind==='load'?'crate':'tick')
+  const fx=key==='next'?kind==='milk'?'milk':kind==='feed'?'chew':m.success?'success':'tick':
+   key==='clean'?'wash':key==='prepare'?'bell':kind==='load'?'crate':kind==='lab'?'bubble':kind==='feed'?'pop':'tick'
+  context.sound?.(fx)
+  if(kind==='milk'&&key==='next'&&m.feedback.startsWith('Золотая'))context.sound?.('gold')
   render()
  }
  // Capture the position on first contact. Players may hold the button without losing their mark.
@@ -15492,7 +16159,8 @@ function mount(host,kind,context={},finish,ending=null){
    b.setPointerCapture?.(e.pointerId)
    return
   }
-  if(kind!=='milk'||!beatButton||beatButton.disabled||e.target.closest?.('[data-mini="next"]')!==beatButton||m.held)return
+  if(kind!=='milk'||e.isPrimary===false||e.button>0||!beatButton||beatButton.disabled||e.target.closest?.('[data-mini="next"]')!==beatButton||m.held)return
+  m.heldStamp=e.timeStamp;m.contact=e.pointerId;m.lockedPress=null
   m.grip=milkPosition(m,m.t);m.held=true;m.heldAt=m.t
   beatButton.setPointerCapture?.(e.pointerId);beatButton.classList.add('pressed')
  }
@@ -15504,7 +16172,7 @@ function mount(host,kind,context={},finish,ending=null){
   if(!drag.ghost){
    const ghost=doc.createElement('span')
    ghost.className='mini-carry';ghost.setAttribute('aria-hidden','true')
-   ghost.innerHTML=drag.b.querySelector('svg').outerHTML
+   ghost.innerHTML=drag.b.querySelector('.mini-icon').outerHTML
    drag.ghost=ghost
    root.append(ghost)
   }
@@ -15528,9 +16196,10 @@ function mount(host,kind,context={},finish,ending=null){
    }
    return
   }
-  if(!m.held)return
-  m.held=false;beatButton?.classList.remove('pressed')
-  if(e.type==='pointercancel')m.grip=null
+  if(!m.held||e.pointerId!==m.contact)return
+  m.held=false;beatButton?.classList.remove('pressed','glow')
+  if(e.type==='pointercancel'){m.grip=null;m.lockedPress=null}
+  else m.lockedPress=clamp(((e.timeStamp-m.heldStamp)||0)/1000,0,3)
  }
  function click(e){
   if(skipClick&&e.detail){skipClick=false;return}
@@ -15545,7 +16214,9 @@ function mount(host,kind,context={},finish,ending=null){
    target.dataset?.slide==='ask'&&e.key==='Enter'
   if(!submit&&target.matches?.('input,textarea,[contenteditable="true"]'))return
   const hotkey=['Digit1','Digit2','Digit3','Digit4','Digit5','Digit6'].indexOf(e.code)
-  const key=submit?'next':hotkey>=0?'pick'+hotkey:e.key==='Backspace'?'undo':
+  const handKey=m.hands&&!m.training&&['Digit1','Digit2','ArrowLeft','ArrowRight'].includes(e.code)
+  const isNext=handKey&&Number(['Digit2','ArrowRight'].includes(e.code))===m.scores.length%2
+  const key=submit||isNext?'next':hotkey>=0?'pick'+hotkey:e.key==='Backspace'?'undo':
    e.code==='Space'&&kind==='milk'&&target.dataset?.mini!=='mode'?'next':
    e.key==='Enter'&&target===root?'next':''
   if(!key){
@@ -15594,7 +16265,12 @@ function mount(host,kind,context={},finish,ending=null){
 }
 if(typeof module!=='undefined'&&module.exports)module.exports={create,press,input,views,paint,backdrop,mount,destroy,
  tripFrame,qualities,limit,milkGoal,milkWidth,milkPosition,rpm,ideal,askUnit,sets}
-return {mount,destroy,backdrop}
+function visitMilk(host,c,n){
+ const m=create('milk',c)
+ m.training=0;m.scores=Array(n).fill(100)
+ mount(host,'milk',c,null,m)
+}
+return {mount,destroy,backdrop,visitMilk}
 })()
 ;
 /* voice-lines.js */
@@ -15726,7 +16402,101 @@ const AnyaLines={
  "event32": "Производитель меняет детали линии. Часть оборудования простаивает.",
  "event33": "На подстанции меняют трансформатор. Розлив замедлился.",
  "event34": "Новый поставщик предлагает первую партию плотного картона.",
- "event35": "Студенты предлагают помочь с исследованиями и сбором отзывов."
+ "event35": "Студенты предлагают помочь с исследованиями и сбором отзывов.",
+ "choosePlay": "Привет! Я Аня. Построим ферму и отвезем молоко в магазин. Как будем играть?",
+ "firstMorning": "Утро в долине! Коровка ждет нас на лугу. Погладим ее, покормим и соберем молоко.",
+ "firstDairy": "Куда едет молоко? В молочный цех! Там его нагреют, быстро охладят и разольют по чистым бутылкам.",
+ "firstTrip": "В магазине нас ждут! Отвезем первый ящик, а потом научимся делать йогурт с ягодами.",
+ "newLand": "Вот наша полянка! Нажми на зеленую кнопку, чтобы поставить коровник.",
+ "newFriend": "Кто будет жить на ферме? Выбери коровку на картинке и нажми на зеленую кнопку.",
+ "newBarn": "Коровник уже строят! Нажми на мою картинку внизу карты, и мы увидим, что получилось.",
+ "newFeed": "Коровка проголодалась. Коснись моей картинки внизу, чтобы заглянуть к ней.",
+ "newPat": "Проведи пальчиком по спинке коровки. Слышишь, как она мычит?",
+ "newBreakfast": "Время завтрака! Нажми на подсвеченную кнопку, чтобы угостить коровку.",
+ "newMilk": "Отлично! Теперь можно доить. Я покажу, как это делается.",
+ "newVan": "Молоко в пути. Нажми на мою картинку, и мы встретим машину.",
+ "newPour": "Молоко в цехе! Нажми на мою картинку.",
+ "newBottle": "Нам нужен один ящик. Нажми на зеленую кнопку внизу.",
+ "newLine": "Смотри, как наполняются бутылки. Нажми на мою картинку, и мы получим первый ящик.",
+ "newRoad": "Заказ готов! Коснись моей картинки. Пора выбрать дорогу до магазина.",
+ "newShip": "Можно сразу отправить машину. Нажми на зеленую кнопку или попробуй сам погрузить ящик.",
+ "newDrive": "Машина уже едет! Нажми на мою картинку, чтобы встретить ее у магазина.",
+ "newWin": "Ура! Мы выполнили первый заказ! Нажми на мою картинку и узнаешь, как прошел день.",
+ "newNight": "Пора отдыхать. Нажми на зеленую кнопку, чтобы начать новый день.",
+ "newFast": "Здорово! Нажми на зеленую кнопку внизу.",
+ "tinyPick": "Выбери себе подружку. Нажми на коровку!",
+ "tinyHay": "Коровка голодна! Давай покормим ее. Где пучок сухой травы?",
+ "tinyApple": "Пора угостить коровку яблоком. Найди красный фрукт!",
+ "tinyCarrot": "Найди морковку с зеленым хвостиком!",
+ "tinyWash": "Перед дойкой все должно быть чистым. Нажми на капельку воды, помоем руки!",
+ "tinyMilk": "Кап-кап! Нажми на капельку. Видишь, как прибавляется молоко?",
+ "tinyBottle": "Молоко уже проверили, нагрели и охладили. Нажми на бутылочки, чтобы их наполнить.",
+ "tinyStrawberry": "Из молока и закваски получился йогурт. Добавим клубнику! Где красная ягодка?",
+ "tinyPeach": "У нас йогурт с персиком. Где персик?",
+ "tinyCherry": "Добавим в творог вишню. Где у нас вишня?",
+ "tinyCup": "Нажми на стаканчики, чтобы их наполнить!",
+ "tinyTruck": "Би-би! Поставь ящик в машину. Для этого нажми на него.",
+ "tinyGo": "Машина готова! Нажми на грузовичок, и мы поедем в магазин.",
+ "tinyShop": "Грузовик едет в магазин. Покажи водителю домик с красной крышей!",
+ "tinyStar": "Ура! Первая наклейка! Нажми на солнышко, чтобы поиграть еще.",
+ "tinyThanks": "Спасибо за помощь! Лови наклейку. Хочешь поиграть еще? Нажми на солнышко!",
+ "tinyAlbum": "Вот твои наклейки. Коснись любой, чтобы послушать ее историю.",
+ "tinyWrong": "Почти! Посмотри, что светится. Попробуем еще раз?",
+ "tinyMenu": "Можно поиграть еще или отдохнуть. Я запомнила, на чем мы остановились.",
+ "tinyShelf": "Что отвезем в магазин? Нажми на любимое угощение.",
+ "lightShift": "Посмотри, как высоко солнце. Чем светлее день, тем больше энергии дают солнечные панели на крыше.",
+ "labBrief": "Нам пришло письмо из магазина. Давай сделаем пробный образец для покупателей.",
+ "labTry": "Сравни свой образец с пожеланиями магазина. Попробуй изменить один шаг и посмотри, что получится.",
+ "labTaste": "Сравни два образца. Какой подойдет магазину? Выбери один и отправь его на пробу.",
+ "labGood": "Получилось! Этот образец понравился магазину. Сохраним рецепт и проверим, как встретят первую партию.",
+ "labMore": "Давай попробуем еще раз. Посмотри, что стоит изменить. В пробной кухне можно экспериментировать бесплатно.",
+ "labLaunch": "Рецепт готов. Сделай первый ящик. Покупатели попробуют новинку и расскажут, что им понравилось.",
+ "newBoxRide": "Отправим ящик на склад! Нажми на мою картинку.",
+ "littleFriend": "Коровка узнает тебя и радуется, когда ты ее гладишь.",
+ "littleShed": "В коровнике сухо и уютно. Здесь коровка отдыхает после прогулки.",
+ "littleHay": "На лугу растет трава. Ее косят и сушат на солнце. Так получается сено.",
+ "littleMilk": "Молоко надо хранить в холоде. Слышишь, как оно плещется?",
+ "littlePlant": "Молоко приехало на завод. Здесь из него сделают кефир, творог и йогурт.",
+ "littleMill": "Ветер крутит крылья мельницы. Внутри зерно превращается в муку.",
+ "littleSun": "Теплое солнце и дождик помогают траве расти.",
+ "littleBerry": "В саду поспела клубника. Если добавить ее в йогурт, он станет розовым.",
+ "littleVan": "Грузовичок везет молоко в магазин. В кузове прохладно, как в холодильнике.",
+ "littleMarket": "Магазин открылся! На полках уже стоит свежее молоко.",
+ "littleLab": "В лаборатории придумывают новые вкусы. Какой фрукт ты любишь?",
+ "littleCase": "Бутылки едут рядом в ящике. Так их удобно нести!",
+ "youngOrder": "Магазин ждет один ящик молока. Нажми на мой портрет внизу, и мы подготовим заказ вместе.",
+ "handsDemo": "Смотри, пальцы сжимаются по очереди. Мягко сжали, отпустили. Теперь меняем руку.",
+ "handsLeft": "Нажми на левую каплю. Мягко сожми пальцы и отпусти.",
+ "handsRight": "А теперь правая рука. Сожми и отпусти!",
+ "handsGold": "Точно в серединку! Молока будет чуть больше.",
+ "youngGate": "Ты уже знаешь, как доставить молоко. Теперь можно заглянуть на ярмарку и выбрать вторую корову.",
+ "solarChoice": "Сравни цены на электричество. Когда на крыше солнечно, выгоднее включать линию днем.",
+ "experiments": "Теперь ты в пробной кухне. Попробуй изменить рецепт, а я помогу узнать, что получилось.",
+ "sampleBudget": "Покупатели просят недорогой продукт. Сколько будет стоить один ящик?",
+ "sampleLife": "До магазина далеко. Важно, чтобы продукты доехали свежими.",
+ "sampleTaste": "У нас семейное кафе. Подберите вкус, как на картинке!",
+ "sampleColor": "Слева — просьба магазина, справа — твой образец. Нажимай на ингредиенты и сравнивай полоски.",
+ "sampleAgain": "С первого раза получилось не все. Можно поменять один шаг. Оставим хороший вкус и исправим остальное.",
+ "sampleGood": "Отлично! Выбирай, какой рецепт запустить в работу. После первой продажи узнаем мнение покупателей.",
+ "nextFood": "Загляни в миску. Нажми на угощение, которое светится.",
+ "juniorYes": "Завтрак готов! Нажми на зеленую кнопку и угости коровку.",
+ "pilotCost": "Новая идея для магазина! Можно оставить привычный рецепт или сделать пробную партию на заказ.",
+ "weekPath": "Смотри, это наши первые открытия. Коснись картинки, и я расскажу, как получить новую наклейку.",
+ "weekFriends": "На ярмарке можно выбрать вторую коровку. Сколько сена понадобится на завтрак?",
+ "weekHarvest": "Соберем сено для коров. На общем лугу соседи поделятся травой.",
+ "weekTrip": "Магазины ждут нас! Выполним три доставки. Тогда можно будет построить свой цех.",
+ "weekPlant": "В своем цехе мы наполним больше ящиков за день. Давай узнаем, сколько стоит стройка.",
+ "weekStudy": "Пора заглянуть в лабораторию! Здесь мы узнаем, как из молока получается кефир.",
+ "weekRecipe": "Давай откроем новый рецепт. Проведем опыт, а когда он будет готов, запустим новинку.",
+ "weekDone": "Мы собрали все наклейки! Теперь загляни в книгу вкусов. Там нас ждут новые открытия.",
+ "weekHerd": "Коровок стало больше! Можно поиграть с каждой или собрать все молоко одной кнопкой.",
+ "weekGo": "На ферме кипит работа! Нажми на мою картинку, чтобы увидеть результат.",
+ "weekBoxes": "Сколько ящиков ждет магазин? Выбери количество и проверь, хватит ли молока.",
+ "weekGoodnight": "Скоро вечер. Давай проверим, что мы успели сделать. Нажми на кнопку, когда пора отдыхать.",
+ "weekPlan": "Здесь можно проверить сразу несколько заказов. Посмотри, сколько денег останется после доставки.",
+ "weekReserve": "После покупки оставь немного денег на корм и дорогу. Можно пока вернуться на ферму.",
+ "weekBreak": "На ферме можно отдохнуть. Все твои открытия сохранятся, и завтра мы продолжим!",
+ "weekSpot": "Есть лишние ящики? На рынке можно найти покупателя. Посмотри, какая цена ему подойдет."
 }
 ;
 /* sound.js */
@@ -15840,15 +16610,91 @@ const GameAudio=(()=>{
   g.gain.exponentialRampToValueAtTime(.00001,t+dur)
   o.connect(g).connect(channels.fx);o.start(t);o.stop(t+dur+.01)
  }
+ // Short foley uses one reusable grain, resonant filters and gently detuned
+ // partials. No extra audio file, game state or gameplay RNG is involved.
+ let grain=null
+ function rustle(start,end,length,amount,delay=0,pan=0,resonance=1.35){
+  if(!ac.createBuffer||!ac.createBiquadFilter)return
+  if(!grain){
+   grain=ac.createBuffer(1,Math.ceil(ac.sampleRate*.58),ac.sampleRate)
+   const a=grain.getChannelData(0)
+   for(let i=0;i<a.length;i++)a[i]=Math.random()*2-1
+  }
+  const t=ac.currentTime+.003+delay,source=ac.createBufferSource(),filter=ac.createBiquadFilter(),g=ac.createGain()
+  const pos=ac.createStereoPanner?.()
+  source.buffer=grain;filter.type='bandpass'
+  filter.frequency.setValueAtTime(start,t);filter.frequency.exponentialRampToValueAtTime(end,t+length)
+  filter.Q.value=resonance
+  g.gain.setValueAtTime(.0001,t);g.gain.linearRampToValueAtTime(amount,t+Math.min(.058,length*.29))
+  g.gain.exponentialRampToValueAtTime(.0001,t+length)
+  source.connect(filter);filter.connect(g)
+  if(pos){pos.pan.value=pan;g.connect(pos);pos.connect(channels.fx)}
+  else g.connect(channels.fx)
+  source.start(t,Math.random()*.041,length)
+ }
+ function clink(hz,level=.061,at=0,dur=.57){
+  for(const [ratio,amount,decay] of [[1,1,1],[2.012,.29,.55],[3.78,.076,.24]]){
+   key(hz*ratio,hz*ratio*.999,dur*decay,level*amount,at)
+  }
+ }
+ function glug(hz,level,offset){
+  key(hz,hz*2.36,.131,level,offset)
+  key(hz*1.91,hz*3.52,.091,level*.27,offset)
+ }
+ function foley(id){
+  const r=.94+Math.random()*.12
+  switch(id){
+   case 'page':
+    rustle(1140,3840,.182,.108,0,-.23)
+    rustle(2480,615,.282,.136,.095,.26)
+    key(228,141,.127,.036,.178,'triangle');break
+   case 'wash':
+    rustle(3650,2410,.506,.107,0,-.19,.63);rustle(1800,3614,.373,.083,.21,.19,.64)
+    for(let i=0;i<6;i++)glug((275+Math.random()*330)*r,.026,i*.097)
+    break
+   case 'bubble':glug(348*r,.074,0);glug(503*r,.048,.084);break
+   case 'pop':glug(296*r,.074,0);break
+   case 'gold':clink(1318,.044,0,.62);clink(1760,.034,.067,.51);break
+   case 'bell':clink(880*r,.069,.02,.88);clink(884*r,.022,.018,.86);break
+   case 'chime':
+    ;[587,740,880,1175].forEach((n,i)=>clink(n,.063,i*.092,.84));break
+   case 'try':key(392,348,.21,.063);key(330,392,.29,.053,.104);break
+   case 'bottle':
+    glug(235*r,.066,0);rustle(1536,880,.24,.115,.022,.13)
+    clink(1035*r,.042,.123,.54);clink(1540*r,.024,.154,.47);break
+   case 'shop':clink(1046.5,.062,0,.62);clink(783.99,.064,.187,.89);break
+   case 'turn':
+    for(let i=0;i<3;i++){
+     rustle(515,740,.235,.113,.18*i,-.24+.22*i)
+     key(175+8*i,96,.21,.048,i*.18,'triangle')
+    }
+    break
+   case 'beep':
+    for(const offset of [0,.183])for(const hz of [392,493.88])key(hz*.976,hz,.27,.044,offset,'triangle')
+    break
+   case 'brush':
+    rustle(1300,543,.32,.123,.03,-.12)
+    rustle(910,1360,.212,.082,.18,.21);break
+   case 'tap':case 'click':key(463*r,252*r,.081,.042);break
+   case 'wood':
+    for(const i of [0,1,2]){
+     key(232+i*42,131,.125,.067,.161*i,'triangle');rustle(940,620,.103,.211,.161*i)
+    }
+    break
+   default:return false
+  }
+  return true
+ }
  function effect(id,cow=0){
   if(!audioOn||document.hidden)return
   if(!ac)unlock()
   if(!ac||!volume('fx'))return
+  if(foley(id))return
   let sample='',amount=.41
   switch(id){
    case 'moo':
     if(ac.currentTime-lastMoo<(priorCow===cow?2.1:.72))return
-    lastMoo=ac.currentTime;priorCow=cow
+    lastMoo=ac.currentTime;priorCow=cow;foley('brush')
     moo=moo?(moo+Math.floor(Math.random()*3))%4+1:1+Math.floor(Math.random()*4)
     sample='moo-'+moo;amount=moo===3?.49:.56;break
    case 'new':case 'success':case 'sell':
@@ -15962,7 +16808,7 @@ const GameAudio=(()=>{
  }
  // The practice drive has its own clock. Only a rolling truck makes
  // engine noise, including the last stretch on the result card.
- let roll=null
+ let roll=null,bookDrive=null,bookStart=0
  function motor({from,to,duration}){
   if(!ac||!audioOn||document.hidden)return
   roll={from,to,duration,at:performance.now()*.001}
@@ -15986,19 +16832,26 @@ const GameAudio=(()=>{
    playing=true;zero=ac.currentTime;terrainUntil=zero+2
   }
   // Prioritise small effects and speech until the first landscape arrives.
-  const loading=ac.currentTime<terrainUntil&&typeof Terrain!=='undefined'&&!Terrain.ready(s)
+  const loading=!s.booklet&&ac.currentTime<terrainUntil&&typeof Terrain!=='undefined'&&!Terrain.ready(s)
   const t=performance.now()*.001
   const w=D.sky(s,t),dark=w.night>.29,storm=!!(w.rain||w.snow)
-  const inside=['cow','farm','factory','lineView','lab','workshop','warehouse'].includes(view.id)||view.id==='mini'&&['milk','lab','load','trade'].includes(activity?.kind)
+  const page=view.id==='book'?s.booklet?.page:''
+  const inside=['wash','milk','fill','berry','pack'].includes(page)||['cow','farm','factory','lineView','lab','kitchen','workshop','warehouse'].includes(view.id)||view.id==='mini'&&['milk','lab','load','trade'].includes(activity?.kind)
   const p=view.job,openJob=p&&!view.hold&&D.now(s)>=p.start&&D.now(s)<p.end&&s.today.minutes<839
   const live=!root.open&&s.today.minutes<839&&s.speed!==0
   const truck=live&&s.jobs.find(j=>j.start<=D.now(s)&&j.end>D.now(s)&&j.type!=='make')
   if(roll&&(t>=roll.at+roll.duration||view.id!=='mini'&&view.id!=='result'))roll=null
   const rolling=roll&&(view.id==='mini'&&activity?.kind==='drive'||view.id==='result'&&currentResult?.kind==='drive')
-  const engine=rolling||view.id==='ride'&&openJob||truck
+  const inWindow=!root.open&&!!smallJob
+  const story=(page==='shop'||inWindow&&!smallJob.line)&&!reduced()
+  const tripView=inWindow?smallJob:view
+  if(!story)bookDrive=null
+  else if(bookDrive!==tripView){bookDrive=tripView;bookStart=t}
+  const seconds=inWindow?5:4,onRoad=story&&t-bookStart<seconds
+  const engine=onRoad||rolling||view.id==='ride'&&openJob||truck
   const job=view.id==='ride'?p:truck
   const u=rolling?Math.min(1,Math.max(0,(t-roll.at)/roll.duration)):0
-  const position=rolling?(roll.from+(roll.to-roll.from)*u*u*(3-2*u))/540:job?(D.now(s)-job.start)/Math.max(1,job.end-job.start):.5
+  const position=onRoad?(t-bookStart)/seconds:rolling?(roll.from+(roll.to-roll.from)*u*u*(3-2*u))/540:job?(D.now(s)-job.start)/Math.max(1,job.end-job.start):.5
   desired.clear()
   if(!loading){
    const wet=w.rain||0
@@ -16017,14 +16870,15 @@ const GameAudio=(()=>{
     stem('fx-birds','nature',birds*(.94+.24*Math.sin(t*.107)),.971+w.season*.018,.31*Math.sin(t*.095))
    }
   }
-  const near=view.id==='ride'||rolling
-  const speed=rolling?.81+.31*Math.sin(u*Math.PI)/roll.duration:(job?.route==='fast'?1.055:job?.origin==='field'?.855:.946)+.06*Math.sin(position*Math.PI)
+  const near=onRoad||view.id==='ride'||rolling
+  const speed=onRoad?.82+.223*Math.sin(Math.PI*position):rolling?.81+.31*Math.sin(u*Math.PI)/roll.duration:(job?.route==='fast'?1.055:job?.origin==='field'?.855:.946)+.06*Math.sin(position*Math.PI)
   stem('fx-engine','fx',engine?(rolling?.14+.086*Math.sin(u*Math.PI):near?.183:.124):0,speed,near?(position-.5)*.45:.14)
   stem('fx-mill','fx',view.id==='mill'||activity?.kind==='mill'?.22:0,.89+.077*w.wind)
-  stem('fx-pour','fx',view.id==='lineView'&&openJob?.135:0)
+  stem('fx-pour','fx',view.id==='lineView'&&openJob?.135:inWindow&&smallJob.line?.085:0)
   if(volume('fx')){
-   if(['cow','farm','yard'].includes(view.id))for(let i=1;i<=4;i++)buffer('fx-moo-'+i)
-   if(activity?.kind==='milk')buffer('fx-milk')
+   if(['cow','farm','yard'].includes(view.id)||page==='stroke')for(let i=1;i<=4;i++)buffer('fx-moo-'+i)
+   if(activity?.kind==='milk'||['wash','milk'].includes(page))buffer('fx-milk')
+   if(page==='ride'){buffer('fx-start');buffer('fx-engine')}
   }
   for(const [k,loop] of loops){
    if(!loop)continue
@@ -16035,7 +16889,7 @@ const GameAudio=(()=>{
     loops.delete(k);decoded.delete(k)
    }
   }
-  timer=setTimeout(environment,rolling?105:loading?160:w.rain&&ambienceOn&&volume('nature')?288:volume('music')?835:1750)
+  timer=setTimeout(environment,rolling||onRoad?105:loading?160:w.rain&&ambienceOn&&volume('nature')?288:volume('music')?835:1750)
  }
  function speechState(on){
   for(const b of document.querySelectorAll('button[data-act^="speak"]')){
@@ -16088,7 +16942,12 @@ const GameAudio=(()=>{
   narrating.node=node
   node.source.onended=end
  }
- return {unlock,effect,motor,environment,stopVoice,speak,localVoice,presets,mix}
+ function syncVoice(target){
+  if(!narrating)return
+  if(target!==narrating.target)stopVoice()
+  else speechState(true)
+ }
+ return {unlock,effect,motor,environment,stopVoice,speak,localVoice,presets,mix,syncVoice}
 })()
 function sound(name,id){GameAudio.effect(name,id)}
 ;
@@ -16226,12 +17085,21 @@ function toast(message,pic='',isWarning=false){
  noticeTimer=setTimeout(()=>parent.replaceChildren(),isWarning?5500:3150)
 }
 function voiceKey(id=view.id,ref){
+ if(id===view.id){
+  const k=openingVoice()||pageCue()?.voice
+  if(k)return k
+ }
  if(id==='mini'){
   const a=activity
   if(a?.kind==='lab')return 'work'
-  if(a?.kind==='milk')return a.context.teachMilk?'cleanMilk':a.context.machine?'machine':reduced()?'easyRhythm':'rhythm'
+  if(a?.kind==='milk')return a.context.teachMilk?'cleanMilk':a.context.machine?'machine':a.context.untimed?'handsLeft':reduced()?'easyRhythm':'rhythm'
   return a?.kind
  }
+ if(id==='kitchen'&&id===view.id)return kitchenVoice()
+ if(id==='sampleOffer'&&view.id===id)return letters[D.edition(s,view.p)?.aim]?.[2]
+ if(id==='lab'&&s?.buildings.lab&&!s.research&&!D.edition(s,view.p)?.current&&id===view.id)return 'labBrief'
+ if(id==='factory'&&D.edition(s,view.p??0)?.current&&!D.edition(s,view.p??0).made&&id===view.id)return 'labLaunch'
+ if(id==='power')return view.key==='roof'?'lightShift':'solarChoice'
  if(id==='yard'&&!D.litter(s).some(a=>!a.found))return 'yardClean'
  if(id==='tasting')return 'tasting'
  if(id==='reviewPlan'&&view.hasDelay)return 'later'
@@ -16279,7 +17147,7 @@ function sheet(title,pic,body,buttons='',caption=''){
 }
 let focusReturn=null
 function render(keep=false){
- GameAudio.stopVoice()
+ if(!keep||view.id==='mini')GameAudio.stopVoice()
  const scroll=keep?panel.querySelector('.content')?.scrollTop||0:0
  const current=keep?document.activeElement?.dataset?.act:null
  stopScenes()
@@ -16287,6 +17155,7 @@ function render(keep=false){
  if(!fn)throw Error('Unknown view '+view.id)
  root.dataset.view=view.id
  panel.innerHTML=fn(view)
+ if(keep)GameAudio.syncVoice(panel.querySelector('.head .voice-control')?.dataset.act)
  panel.classList.toggle('transit',!keep)
  if(!root.open)root.showModal()
  panel.querySelector('.content').scrollTop=scroll
@@ -16296,6 +17165,7 @@ function render(keep=false){
  portraits()
  if(view.id==='mini')playRound()
  GameAudio.environment()
+ markSheet(keep)
 }
 function show(id,args={},replace=false){
  if(!root.open){historyStack=[];focusReturn=document.activeElement}
@@ -16306,15 +17176,18 @@ function show(id,args={},replace=false){
 function back(){
  if(view.id==='mini')activity=null
  if(!historyStack.length)return closePanel()
- view=historyStack.pop();render()
+ view=historyStack.pop();if(s&&!newVisit())audioOn=s.sound;render()
 }
-function closePanel(){
+function closePanel(force=false){
+ if(!force&&s&&newVisit())audioOn=s.sound
+ if(!force&&s?.booklet)return returnToBook()
  GameAudio.stopVoice()
  stopScenes();cancelAnimationFrame(previewFrame)
  if(root.open)root.close()
  $('#flash').replaceChildren()
  view={id:''};historyStack=[];activity=null;GameAudio.environment()
  if(focusReturn?.isConnected)focusReturn.focus({preventScroll:true})
+ if(!force&&s&&!s.booklet)markMap()
 }
 function persist(replace=false){
  if(!s||currentSlot<0)return
@@ -16356,7 +17229,7 @@ let audioOn=true,ambienceOn=true,coverOverride=null
 const newest=()=>vault.records.map((v,i)=>[i,v?.at||0]).filter(([i])=>vault.records[i]?.state).sort((a,b)=>b[1]-a[1])[0]?.[0]??-1
 function cover(){
  const last=newest(),farm=vault.records[last]?.state
- if(!s&&!window.navigator?.connection?.saveData)Terrain.warm(farm)
+ if(!s&&farm&&!farm.booklet&&!window.navigator?.connection?.saveData)Terrain.warm(farm)
  const greeting=audioOn?btn('speak:startMenu',img('guide','friend')+'<i>'+icon('sound')+'</i>','glass greet',false,'Послушать Аню'):''
  $('#coverTools').innerHTML=greeting+btn('audio',icon(audioOn?'sound':'muted'),'glass',false,audioOn?'Выключить звук':'Включить звук')+btn('about',icon('info'),'glass',false,'Об игре')
  $('#startButtons').innerHTML=(farm?btn('enter:'+last,icon('play')+'<span class="resume-label">Продолжить'+small('<span>'+safe(farm.name)+'</span> · День '+farm.day)+'</span>','sun-btn',false,'Продолжить · '+safe(farm.name)+' · День '+farm.day):'')+
@@ -16372,7 +17245,7 @@ function butterflies(){
  function fly(ms){
   if(home.hidden)return
   if(!mediaMotion.matches)breeze=requestAnimationFrame(fly)
-  if(document.hidden||ms-last<35)return
+  if(document.hidden||root.open||ms-last<35)return
   last=ms
   const k=Math.min(1.8,devicePixelRatio||1),w=cv.clientWidth,h=cv.clientHeight
   if(cv.width!==Math.round(w*k)||cv.height!==Math.round(h*k)){cv.width=Math.round(w*k);cv.height=Math.round(h*k)}
@@ -16408,7 +17281,7 @@ function about(){
  return sheet('Молочная долина','cow',
   strip('pasture')+'<h2>От первой коровы до своего завода</h2><p>Ухаживайте за стадом, создавайте новые вкусы и везите свежие продукты в магазины. У каждого покупателя свои привычки, а у каждой коровы свой характер.</p>'+
   tip('Я Аня, ваша соседка. Помогу обустроить ферму и выполнить первый заказ.')+
-  small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.3.0.'),
+  btn('replayIntro',icon('play')+' Путь молока · вступление')+small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.4.0.'),
   btn('river','Испытание «Ливень»')+mainBtn('close','Понятно'))
 }
 function slots({replaceMode}){
@@ -16418,7 +17291,7 @@ function slots({replaceMode}){
   const v=item?.state
   if(item?.broken)return card(note('Хозяйство № '+(i+1)+' не удалось прочитать. Исходные данные защищены от замены.','warn'),vault.damaged[i]?btn('salvage:'+i,'Скачать исходные данные'):'')
   if(!v)return line('shed','Здесь будет ваша ферма','Хозяйство '+(i+1),mode==='import'?'restore:'+i:'newgame:'+i,flag(mode==='import'?'Выбрать':'Создать'))
-  const desc=(vault.blocked(i)?'Только в памяти вкладки · ':'')+'День '+v.day+' · '+plural(v.cows.length,'корова','коровы','коров')+' · '+rub(v.cash)
+  const desc=(vault.blocked(i)?'Только в памяти вкладки · ':'')+plays[D.style(v)].age+' · День '+v.day+' · '+(v.booklet?plural(D.sum(v.booklet.delivered,n=>n),'наклейка','наклейки','наклеек'):plural(v.cows.length,'корова','коровы','коров')+' · '+rub(v.cash))
   return card(`<div class="slot">${pictureCow({...v.cows[0],id:-1})}<div class="flex">${small('Хозяйство '+(i+1)+(i===currentSlot?' · Открыто':''))}<h2>${safe(v.name)}</h2>${small(desc)}</div></div>`,
    mode?btn(mode==='import'?'restore:'+i:'newgame:'+i,'Заменить это хозяйство'):group(mainBtn('enter:'+i,i===currentSlot?'К игре':'Продолжить'),btn('download:'+i,icon('save'),'plain',false,'Скачать ферму № '+(i+1))),
    !mode&&vault.originals[i]?row(link('original:'+i,'До обновления · день '+vault.originals[i].day),link('oldfile:'+i,'Скачать копию')):'',
@@ -16452,6 +17325,7 @@ function chooseBreed(b,coat,available,prefix){
    '<p class="breed-info">'+r.about+'</p>'+metrics(['Удой',r.yieldL+' л'],['Жирность',num(r.fat)+'%'],['Корм',r.feed+' кг'])
 }
 function firstCow(){
+ if(draft.play==='junior')previewArt('stickers')
  return sheet('Кто поселится на ферме?','cow',chooseBreed(draft.breed,draft.coat,[0,1,2],'choose')+
  nicknameInput(draft.cow),mainBtn('startFarm','Заселить бесплатно'),'Новая ферма · 2 из 2')
 }
@@ -16475,14 +17349,22 @@ $('#importFarm').addEventListener('change',async e=>{
 function enterFarm(i,initial=null,replace=false){
  const v=initial||vault.records[i]?.state
  if(!v)return
- closePanel()
+ closePanel(true)
+ resetCues()
  if(s)Valley.suspend?.()
  mapScreen.classList.remove('scenic');currentSlot=i;s=JSON.parse(JSON.stringify(v));draft=pendingFarm=null
+ document.body.classList.toggle('story-open',!!s.booklet)
  home.hidden=true;mapScreen.hidden=false;cancelAnimationFrame(breeze)
  if(coverOverride!==null){s.sound=coverOverride;coverOverride=null}
  else if(initial?.day===1&&!s.total.ship&&!s.migrated){s.sound=audioOn;s.ambient=ambienceOn}
  audioOn=s.sound;ambienceOn=s.ambient
  $('#freight').replaceChildren()
+ if(s.booklet){
+  mapScreen.hidden=true
+  document.body.classList.toggle('reduce',reduced());persist(replace)
+  sound('new')
+  return show('book')
+ }
  hud();Valley.reset();persist(replace);sound('new');GameAudio.environment()
  if(initial?.day===1&&!initial.total.ship)toast('Ваша ферма «'+s.name+'»!','shed')
  else if(s.migrated&&!s.tips.includes('legacy')){s.tips.push('legacy');show('legacy');persist()}
@@ -16490,9 +17372,9 @@ function enterFarm(i,initial=null,replace=false){
  else if(s.jobs.length)toast('Продолжаем. Грузы в пути.','truck')
 }
 function leaveFarm(){
- persist();closePanel();Valley.suspend?.();mapScreen.hidden=true;home.hidden=false
+ persist();closePanel(true);resetCues();Valley.suspend?.();mapScreen.hidden=true;home.hidden=false
  audioOn=s.sound;ambienceOn=s.ambient
- document.body.classList.remove('reduce');s=null;currentSlot=-1;cover();butterflies();GameAudio.environment()
+ document.body.classList.remove('reduce','story-open');s=null;currentSlot=-1;cover();butterflies();GameAudio.environment()
 }
 
 function textFarm({slot}){
@@ -16608,7 +17490,7 @@ function field(){
  const a=D.harvestInfo(s),b=D.harvestInfo(s,100)
  return sheet(s.buildings.field?'Наше поле':'Общий луг','hay',
   strip('field')+metrics(['Запас',s.feed+' кг'],['Нужно',D.feedNeed(s)+' кг'],['В пути',D.reserved(s,'feed')+' кг'])+
-  feedLesson()+
+  feedLesson()+hayWeather(a)+
   (s.today.cut?note('Собрано '+s.today.harvested+' кг. Трава отрастет к утру.'):
    card(row('<b>Заготовить сено</b>',flag((a.qty===b.qty?a.qty:a.qty+'–'+b.qty)+' кг')),small('Получим корм через 22 минуты игрового времени. Сбор доступен раз в день.'),whyNote(a.why)))+
   line('hay','Купить корм','Поставщик выручит, когда одного сбора мало. Сравните цены и сроки.','buy:feed',flag('Купить'))+
@@ -16672,6 +17554,7 @@ function coopSizes(p,n,select,a){
 function factory({p=0,n=1,select=false,forOrder}){
  const t=pr(p),a=D.plan(s,p,n,select),raw=D.raw(s),need=a.litres>raw
  const stock=D.stock(s,p),pending=a.queue>0
+ if(simpleVisit()&&p===0&&n===1&&!select&&!a.why&&a.max===1&&!stock&&!pending)return firstFill(a)
  const reason=({recipe:'lab:'+p,limit:'end',space:'warehouse',raw:milkReady()?'watch':D.unmilked(s).length?'farm':'buy:raw',cash:'finance'})[a.reason]||'warehouse'
  const why=a.blocked.map(x=>whyNote(x.text)).join('')+(need&&milkReady()?jobLink():'')
  const fitting=a.max>0&&n>a.max
@@ -16690,7 +17573,7 @@ function factory({p=0,n=1,select=false,forOrder}){
   small('Цех сам докупает недостающее. Заранее заказанные материалы снижают плату за розлив.'),
   link('buy:pack','Найти поставщика'))
  return sheet(s.buildings.works?'Молокозавод':'Кооператив','plant',
-  lineWindow(p)+recipeList(p,'makeChoice')+
+  lineWindow(p)+recipeList(p,'makeChoice')+gridDoor(a,p,n)+seriesCard(p)+
   (s.orders.some(o=>o.trial&&o.p===p)?line('truck','Один ящик на пробу','Добрая лавка заберет новинку бесплатно. Отзывы помогут продажам.','order:'+s.orders.find(o=>o.trial&&o.p===p).id,flag('Сегодня','yellow')):'')+
   (isFirst()&&s.guide&&!a.why?tip('Для магазина «У дома» нужен один ящик. Соседи разольют 20 л по бутылкам и довезут до склада.'):'')+
   line('p'+p,article(p),t.pack+' в ящике',s.buildings.lab?'lab:'+p:'',flag('Есть · '+stock))+
@@ -16722,7 +17605,7 @@ function warehouse(){
  const raw=D.raw(s),cnt=D.boxes(s)
  const list=s.lots.slice().sort((a,b)=>a.end-b.end||a.id-b.id).map(l=>line(
   l.p===-1?'milk':'p'+l.p,l.p===-1?'Сырое молоко':article(l.p),
-  'Качество '+l.quality+' · '+(l.end===s.day?'последний день':'до дня '+l.end),
+  (l.edition?'Свой рецепт · ':'')+'Качество '+l.quality+' · '+(l.end===s.day?'последний день':'до дня '+l.end),
   'lot:'+l.id,flag(l.p===-1?l.qty+' л':plural(l.qty),l.end===s.day?'yellow':''))).join('')
  return sheet('Склад','case',
   metrics(['Молоко',raw+' / '+D.tank(s)+' л'],['Ящики',cnt+' / '+D.space(s)],['Корм',s.feed+' кг'])+
@@ -16738,7 +17621,7 @@ function lotPage({lotId,confirm}){
  if(!l)return warehouse()
  const raw=l.p<0
  return sheet('Паспорт партии','journal',hero(raw?'milk':'p'+l.p,'Партия № '+l.id,raw?'Молоко с фермы':article(l.p),raw?l.qty+' л':plural(l.qty))+
-  card(count('Поступила','День '+l.day),count('Годна по','День '+l.end),count('Качество',quality(l.quality)),
+  lotRecipe(l)+card(count('Поступила','День '+l.day),count('Годна по','День '+l.end),count('Качество',quality(l.quality)),
    l.fat?count('Жирность сырья',num(l.fat)+'%'):'',count('Себестоимость',rub(l.cost)),count('За '+(raw?'литр':'ящик'),rub(l.cost/l.qty)))+
   (l.end===s.day?note('Сегодня последний день. Вечером спишем остаток на сумму до '+rub(l.cost)+'.','warn'):'')+
   (l.sources?.length?note('Откуда молоко · '+l.sources.map(safe).join(', ')):'')+
@@ -16899,6 +17782,7 @@ function orderPage({orderId,mode,route,expanded}){
  const a=D.delivery(s,o,mode,route),b={...stores(o.store),standard:D.standard(o)},c=D.cover(s,o)
  const need=a.short>0,missing=c.missing,soon=need&&!missing,canMake=D.plan(s,o.p,missing||1).max
  const watch=soon&&c.job?.start<=D.now(s)?(c.job.type==='make'?'seeLine:':'seeRide:')+c.job.id:'logistics'
+ if(simpleVisit()&&!need&&!a.why&&!expanded&&!s.today.drive[o.id]&&!o.trial&&!a.lag)return firstTripPage(o,a,b)
  const choices=need?'':tripCard(o,a,expanded)
  return sheet(b.name,'truck',line('p'+o.p,article(o.p),plural(o.q)+' по '+rub(o.unit)+' · '+b.km+' км','',flag(rub(a.value)))+
   row('<b>'+dayText(o.until)+' до 22:00</b>',flag(o.accepted?'Обязательный':'Свободный',o.accepted?'yellow':'subtle'))+
@@ -17200,7 +18084,7 @@ function weatherPage(){
   const w=D.climate(s,m),ahead=m>s.today.minutes
   return `<div class="weather-row ${w.slot===c.slot?'active':''}">${weatherIcon(w)}<div class="flex"><b>${w.phase} · ${formatTime(m)}</b>${small(w.name+' · '+w.temp+'°C')}</div>${ahead?btn('skip:'+m,'Перейти'):w.slot===c.slot?flag('Сейчас'):''}</div>`
  }).join('')
- return sheet('Время и погода','sun',tip(weatherAdvice())+outlook+small('Кнопка «Перейти» промотает часы. За это время завершатся начатые работы и поездки.')+
+ return sheet('Время и погода','sun',skyPanel(c)+tip(weatherAdvice())+outlook+small('Кнопка «Перейти» промотает часы. За это время завершатся начатые работы и поездки.')+
   tabs([['speed:0','Пауза'],['speed:1','Обычно'],['speed:3','Быстро']],'speed:'+s.speed)+
   small('Время идет на карте до 21:59. На скрытой вкладке и в окнах время стоит. Исключения — просмотр работающей линии и рейса. В первый день часы идут только во время работы и поездок.')+
   (s.story?line('journal',D.events[s.story.id].name,'Событие долины','event'):s.nextStory.day===s.day+1?note('Завтра · '+D.events[s.nextStory.id].name):'')+
@@ -17265,13 +18149,14 @@ function eveChoice(){
 }
 function endPage(){
  const end=D.dayEnd(s),summary=D.calendar(s,end),a=summary.f,first=isFirst()&&!s.jobs.some(j=>j.type==='order'&&j.end<s.day*840)
+ if(earlyExit()||D.junior(s)&&s.guide&&s.day===1&&s.total.ship&&!view.full&&!s.jobs.length&&!a.expire.length&&!a.fines)return firstEvening(a)
  const unsettled=s.jobs.some(j=>j.end>=s.day*840)
  const unfed=end.cows.filter(c=>c.lastFeed!==end.day)
  const yesterday=s.history[0]?.cash??2400
- return sheet('Вечер на ферме','sun',
+ return sheet('Вечер на ферме','sun',morningArt(D.climate(s))+
   (s.day===1&&a.rev?hero('trophy',s.today.rev?'Магазин получил молоко':'Машина привезет молоко до закрытия','Первая поставка!',small('Теперь можно расширять хозяйство и выбирать заказы на каждый день.')):'')+
   metrics(['Поступления',rub(a.receipts)],['После закрытия',rub(a.cash)],['Прибыль',signed(a.profit)])+
-  medalNews()+
+  gridReceipt()+medalNews()+
   (s.league?.until===s.day?cupLink():'')+
   (first?whyNote('Магазин ждет первый заказ. Можно вернуться и привезти молоко сегодня.'):'')+
   (a.fines?protectOrders(end,a.fines):'')+
@@ -17287,7 +18172,7 @@ function endPage(){
 function morning(){
  const y=s.history[0],hint=lessons.find(a=>a[0]===s.day),c=D.climate(s),suggest=s.guide&&districtSuggestion()
  return sheet('День '+s.day+' · '+D.seasons[c.season],'sun',
-  morningArt(c)+visitDoor()+row('<b>'+c.name+' · '+c.temp+'°C</b>',link('weather','Погода по часам'))+small(weatherAdvice())+
+  morningArt(c)+discoveryDoor()+visitDoor()+row('<b>'+c.name+' · '+c.temp+'°C</b>',link('weather','Погода по часам'))+small(weatherAdvice())+
   (s.story?.chosen===null?line('journal',D.events[s.story.id].name,'Нужно ваше решение','event',flag('Новость','yellow')):'')+
   (s.research?.ready<=s.day?line('lab','Образец готов','Запустим новую технологию','lab'):'')+
   (hint&&s.guide?tip(s.day===2&&!s.total.ship?'Первая поставка еще впереди. Покормите корову и соберите молоко, затем загляните в кооператив.':hint[2]+link(hint[3],hint[1])):'')+
@@ -17330,7 +18215,7 @@ function profile(){
   metrics(['Коровы',s.cows.length],['Поставки',s.total.ship],['Репутация',s.rep])+
   card(row('<b>'+D.seasons[c.season]+' · день '+(1+(s.day-1)%14)+' из 14</b>',flag(countSeason+' / '+s.seasonGoal)),track(countSeason*100/s.seasonGoal),
    small('Поставьте '+plural(s.seasonGoal)+' за сезон. Кооператив выплатит 1 200 ₽ и еще 20 ₽ за каждый проданный ящик.'))+
-  revengeDoor()+awardLine()+cupLink()+tastingDoor()+villageDoor()+row('<h3>Достижения</h3>',flag(Object.keys(s.honors||{}).length+' / '+achievements.length))+achievements.map(([pic,title,hint,limit,fn],i)=>{
+  discoveryDoor(true)+revengeDoor()+awardLine()+cupLink()+tastingDoor()+villageDoor()+row('<h3>Достижения</h3>',flag(Object.keys(s.honors||{}).length+' / '+achievements.length))+achievements.map(([pic,title,hint,limit,fn],i)=>{
    const current=Math.min(limit,fn(s)),day=s.honors?.[i]
    return line(pic,title,day?hint+' · День '+day:hint,'',day||current===limit?flag(icon('check')):small(num(current)+' / '+num(limit)))
   }).join(''),
@@ -17372,7 +18257,7 @@ function settings(){
   (storeWarning?whyNote(safe(storeWarning)):small('Включено автосохранение. Резервная копия обновляется при переходе на следующий день.'))+
   line('journal','Мои хозяйства','Перенос, резервная копия и другие фермы','slots')+
   card(toggleRow('sound','Звук',s.sound),toggleRow('ambient','Звуки природы',s.ambient),toggleRow('motion','Анимация',!reduced()),toggleRow('guide','Советы Ани',s.guide))+
-  speakerOptions()+group(link('manual','Как играть'),link('about','Об игре')),
+  styleSettings()+speakerOptions()+group(link('manual','Как играть'),link('about','Об игре')),
   btn('home','Главное меню')+mainBtn('close','К игре'))
 }
 function directory(){
@@ -17460,7 +18345,7 @@ function riverPage(){
 
 function morningArt(c){
  const key=['land-spring','land-meadow','land-autumn','land-winter'][c.season]
- return `<div class="event-art postcard"><canvas id="farmPostcard" width="1268" height="656" role="img" aria-label="Ваша ферма утром · ${c.name}" style="background-image:url('${asset(key)}')"></canvas></div>`
+ return `<div class="event-art postcard"><canvas id="farmPostcard" width="1110" height="862" role="img" aria-label="Ваша ферма · ${view.id==='end'?'закат':c.name}" style="background-image:url('${asset(key)}')"></canvas></div>`
 }
 function medalNews(){
  const names=achievements.filter((a,i)=>s.honors?.[i]===s.day).map(a=>a[1])
@@ -17508,7 +18393,7 @@ function beginRound(kind,id,easy=false){
  const rates=o?Object.fromEntries(Object.keys(D.paths).map(r=>[r,D.shipInfo(s,o,mode,r)])):{}
  const product=article(p),unitCost=D.stock(s,p)?D.take(s,p,1).cost:D.unitCost(s,p)+pr(p).raw*24
  const machine=s.buildings.barn>=2
- const context={machine,guideVoice:roundVoice,teachMilk:s.guide&&!s.lessons.includes(machine?'milkMachine':'milkHand'),seed:s.seed,day:s.day,weather:D.sky(s),sky:t=>D.sky(s,t),yard:asset('yard-seasons'),journey:asset('journey'),cow,reduced:reduced(),sound,
+ const context={machine,untimed:D.junior(s),point:D.pointsOut(s),guideVoice:roundVoice,teachMilk:s.guide&&!s.lessons.includes(machine?'milkMachine':'milkHand'),seed:s.seed,day:s.day,weather:D.sky(s),sky:t=>D.sky(s,t),yard:asset('yard-seasons'),journey:asset('journey'),cow,reduced:reduced(),sound,
    price:bid.price,minUnit:bid.minUnit,quantity:o?.q??bid.q,cost:unitCost,product,buyer:buyer.name,
    roadIcon:r=>roadPic(r,D.roadImpact(s)>1.005),motor:motion=>GameAudio.motor(motion),route,routeLocked:false,rates,mode,bridge:D.district(s,0),intro:s.day===1,quickFeed:!!cow?.breakfast}
  activity={kind,id,p,mode,route,tech,context,sample:v.id==='workshop'?v.sample:undefined}
@@ -17521,16 +18406,24 @@ function miniPage(){
  return sheet(activityNames[kind],activityPics[kind],'<div id="playScene"></div>', '',cap)
 }
 // The same control follows the current task inside a round. Changing
-// steps never starts a recording and cannot restart a finished tutorial.
+// steps may request a new cue once. A repeated click never restarts it.
 function roundVoice(key){
  if(view.id!=='mini'||!Object.hasOwn(AnyaLines,key))return
  const speaker=panel.querySelector('.head .voice-control')
  if(!speaker||speaker.dataset.act==='speak:'+key)return
  GameAudio.stopVoice()
  speaker.dataset.act='speak:'+key
+ if(D.narrates(s)){
+  const spoken=activity.cues||(activity.cues=new Set())
+  if(!spoken.has(key)){spoken.add(key);autoRead(key)}
+ }
 }
 function playRound(){
  const a=activity
+ if(a.kind==='feed')previewArt('stickers')
+ if(a.kind==='milk'&&D.junior(s)&&s.day===1){
+  prefetchScene('journey');prefetchScene('creamery')
+ }
  MiniScenes.mount($('#playScene'),a.kind,a.context,(result,ending)=>{
   if(activity===a&&root.open&&view.id==='mini')finishRound(a,result,false,ending)
  })
@@ -17651,6 +18544,7 @@ function lineParams(j,p){
 }
 let dismissMorning=null
 function stopScenes(){
+ forgetPreview()
  dismissMorning?.();dismissMorning=null
  MiniScenes.destroy()
  Encounter.destroy()
@@ -17660,13 +18554,18 @@ function stopScenes(){
 }
 function startScenes(){
  if(!canDrawScenes())return
+ if(view.id==='book')return bookScene()
  if(view.id==='result'&&currentResult?.ending){
   const m=currentResult.ending
   MiniScenes.mount($('#playEnding'),m.kind,m.c,null,m)
  }
  if(view.id==='yard')YardArt.mount($('#paddock'),{src:asset('yard-seasons'),cows:s.cows,level:s.buildings.barn,day:s.day,calf:!!s.calf,reduce:reduced(),sky:t=>D.sky(s,t),pet:strokeYard})
- if(view.id==='morning')dismissMorning=Terrain.postcard($('#farmPostcard'),s,D.sky(s),reduced())
+ if(['morning','end','weather'].includes(view.id)){
+  const current=view
+  dismissMorning=Terrain.postcard($('#farmPostcard'),s,D.sky(s),reduced(),current.id,()=>current.minute)
+ }
  if(view.id==='cow'){
+  if(D.junior(s)||isFirst())previewArt('stickers')
   const host=$('#encounter'),c=D.cow(s,view.cowId)
   if(host&&c){
    host.replaceChildren()
@@ -18467,14 +19366,15 @@ const breedStories=[
 ]
 function speakerOptions(){
  return details('Громкость и голос Ани',
-  small('Голос звучит только по кнопке с динамиком. Нажмите еще раз, чтобы остановить.'),
+  small('Динамик повторяет подсказку. Нажмите еще раз, чтобы остановить голос.'),
   ...Object.entries({music:'Музыка',nature:'Природа',fx:'Действия',voice:'Голос Ани'}).map(([k,title])=>{
    const val=s.mix?.[k]??GameAudio.presets[k]
    return '<label class="volume-row"><span>'+title+'</span><input type="range" min="0" max="100" data-volume="'+k+'" value="'+val+'"><output>'+val+'%</output></label>'
   }),btn('speak:welcome',icon('sound')+' Послушать Аню','quiet demo-voice'))
 }
 function speakMission(){
- const g=guideStep(),cmd=g.action.split(':')[0]
+ const g=guideStep(),cmd=g.action.split(':')[0],spoken=mapCue(g)
+ if(spoken)return GameAudio.speak(spoken,'','speakTask')
  let key=voiceKey(cmd,g.action.split(':')[1])
  if(cmd==='cow')key=D.cow(s,+g.action.split(':')[1])?.lastFeed===s.day?s.buildings.barn>=2?'machine':'milk':'feed'
  if(!Object.hasOwn(AnyaLines,key))key=({plant:'factory',factory:'factory',orders:'orders',farm:'farm',warehouse:'warehouse',field:'field',lab:'lab'})[g.site]||'morning'
@@ -18681,6 +19581,7 @@ function labInvitation(p){
  const pending=s.orders.find(o=>o.p===p&&o.trial)
  const review=s.reviews?.[p],feedback=review&&review.quality>=92
  return line('lab','Как это делают?','Опыт с Аней · 1–2 минуты. Первые шаги бесплатны.','workshop:'+p,flag('Открыть'))+
+  kitchenDoor(p)+
   (p===7?'<div class="dessert-door">'+ingredient(5)+btn('curd','Из творога в сырок · попробовать','link')+'</div>':'')+
   (pending?line('truck','Новинка для «Доброй лавки»','Доставьте 1 ящик до вечера, чтобы получить отзыв.','order:'+pending.id,flag('На пробу','yellow')):'')+
   (review?card(row('<b>Отзыв из лавки</b>',flag('День '+review.day)),
@@ -18757,6 +19658,7 @@ function workshop(v){
    small('Выбран '+(sample?'отборный':'обычный')+' образец. '+(right?'Длинный опыт займет на день меньше. ':'Можно вернуться и поменять образец. ')+(k<0?'Когда внедрите рецепт, лавка попросит один ящик на пробу.':techDetails[k]+'.'))+
    (a.why?note(a.why+'. Все шаги до запуска бесплатны.','warn'):'')+
    small('Платим один раз при запуске. Ингредиенты образца входят в цену опыта. Производство ящиков оплачивается отдельно.')
+  if(!D.edition(s,p)?.current&&!s.research)body+=line('lab','Соберите свой рецепт',k<0?'Используйте образец для открытия продукта.':'Создайте серию вместо улучшения технологии.','kitchen:'+p,flag('К пробам'))
   if(!a.why)body+=btn('mini:lab','Попробовать еще и дегустацию · '+rub(a.fee),'quiet')+small('Четыре хода. После дегустации опыт запустится автоматически.')
   buttons=backOne+(a.why?mainBtn('back','В лабораторию'):mainBtn('fundLab','Начать опыт · '+rub(a.fee)))
  }
@@ -19184,10 +20086,1024 @@ function pursuitNotice(p){
   small('После вашего успеха в лиге соседи отвели больше места на линии под товар недели и дали скидку до '+push.discount+'%. '+stock))
 }
 ;
+/* opening.js */
+// A guided entrance and the optional voice companion. The map remains freely explorable.
+const plays={
+ little:{age:'3+',name:'Вместе с малышом',icon:'cow',copy:'Игра в картинках без спешки. До 3 лет — вместе со взрослым.'},
+ junior:{age:'7+',name:'Юный фермер',icon:'shed',copy:'Аня покажет каждый шаг. Часы на паузе, расходы меньше.'},
+ classic:{age:'12+',name:'Хозяин долины',icon:'truck',copy:'Развивайте ферму, торгуйте и открывайте рецепты.'},
+ expert:{age:'Взрослым',name:'Эксперт',icon:'lab',copy:'Выбирайте тариф для цеха и создавайте рецепты на заказ.'}
+}
+const tales=[
+ ['firstMorning','Знакомство на лугу','cow','Аня гладит корову у утреннего пастбища'],
+ ['firstDairy','Из ведра в бутылку','plant','В цехе свежее молоко разливают по бутылкам'],
+ ['firstTrip','Первый заказ','truck','Аня передает ящик с молоком хозяину магазина']
+]
+const newVisit=()=>['styles','intro','tinyPick','setup','firstCow'].includes(view.id)
+function openingVoice(){
+ if(view.id==='parents')return 'tinyMenu'
+ if(view.id==='settings'&&D.junior(s))return 'weekBreak'
+ if(view.id==='discoveries'){
+  if(view.index===null)return D.discoveries(s).every(Boolean)?'weekDone':'weekPath'
+  return discoveryTopics[view.index]?.[2]
+ }
+ if(view.id==='morning'&&D.junior(s)&&s.day===2&&s.total.ship&&s.cows.length===1)return 'youngGate'
+ if(view.id==='styles')return 'choosePlay'
+ if(view.id==='intro')return tales[view.slide][0]
+ if(view.id==='tinyPick')return 'tinyPick'
+ if(view.id==='setup'&&draft?.play==='junior')return 'newLand'
+ if(view.id==='firstCow'&&draft?.play==='junior')return 'newFriend'
+}
+// Keep each atlas in one shared CSS variable. In particular, the offline
+// file must never copy a long data URI into every toy and every animation.
+const previews=new Map()
+function previewArt(id){
+ if(previews.has(id))return
+ const key='--story-'+id
+ const use=url=>document.body.style.setProperty(key,'url("'+url+'")')
+ if(window.embedded||!window.Image){use(asset(id));previews.set(id,true);return}
+ const quick=new Image(),painted=new Image()
+ previews.set(id,painted)
+ // A small image is enough with data saver on. If that request fails, try
+ // the original once. Repainting a book page must not restart a failed fetch.
+ let fullReady=false,requested=false,failures=0
+ const reveal=url=>{
+  use(url)
+  if(id==='stickers')document.body.classList.remove('missing-toys')
+ }
+ const failed=()=>{
+  if(++failures!==2)return
+  if(id==='stickers')document.body.classList.add('missing-toys')
+  window.addEventListener?.('online',()=>{previews.delete(id);previewArt(id)},{once:true})
+ }
+ const upgrade=()=>{if(!requested){requested=true;painted.src=asset(id)}}
+ quick.fetchPriority='high'
+ quick.decoding='async'
+ quick.onload=()=>{if(!fullReady)reveal(quick.src)}
+ quick.onerror=()=>{failed();upgrade()}
+ painted.decoding='async'
+ painted.fetchPriority='low'
+ painted.onload=()=>{fullReady=true;reveal(painted.src)}
+ painted.onerror=failed
+ quick.src=asset(id+'-quick')
+ if(!window.navigator?.connection?.saveData)upgrade()
+}
+function prefetchScene(id){
+ if(previews.has(id)||window.embedded||!window.Image||window.navigator?.connection?.saveData)return
+ const img=new Image()
+ previews.set(id,img);img.decoding='async';img.fetchPriority='low'
+ img.onerror=()=>previews.delete(id)
+ img.src=asset(id)
+}
+function styles(){
+ previewArt('opening')
+ return sheet('Как будем играть?','guide',
+  '<div class="mode-hello">'+img('guide','')+'<p>'+AnyaLines.choosePlay+'</p></div>'+
+  '<div class="mode-list">'+D.styles.map(k=>{
+   const a=plays[k]
+   return btn('pickMode:'+k,img(a.icon,'')+'<span><b>'+a.name+'</b>'+small(a.copy)+'</span><strong>'+a.age+'</strong>','mode-pick '+k)
+  }).join('')+'</div>'+
+  '<div class="mode-about">'+icon('sound')+'<span>В 3+ и 7+ голос включен сразу. Для остальных есть динамик.</span></div>')
+}
+function intro({slide:i,listen,replay}){
+ previewArt('opening')
+ if(i===2&&!replay)prefetchScene('barn')
+ const [key,title,pic,alt]=tales[i],more=i<2
+ const action=replay?'back':'introDone'
+ const text=replay?'Вернуться':draft.play==='little'?'Выбрать коровку':'На ферму'
+ const nav=tales.map(([name,label,image],n)=>btn('slide:'+n,img(image,'')+'<span>'+['Ферма','Цех','Магазин'][n]+'</span>',(n===i?'here ':n<i?'done ':'')+'tale-stop',false,label)).join('')
+ return sheet(title,pic,
+  '<div class="tale-frame tale-'+i+'" role="img" aria-label="'+alt+'"><div class="tale-art"></div>'+
+    '<i></i><i></i><i></i><i></i><i></i></div>'+
+  '<div class="tale-text">'+img('guide','')+'<p aria-live="polite">'+AnyaLines[key]+'</p></div>'+
+  '<div class="tale-road">'+nav+'</div>'+
+  btn('introVoice',icon(listen&&audioOn?'sound':'muted')+(listen&&audioOn?'Читать вслух · вкл.':'Читать вслух · выкл.'),'reading-toggle'),
+  (more?btn(action,replay?'Вернуться':'Пропустить')+mainBtn('slide:'+(i+1),['В цех','В магазин'][i]+icon('next')):mainBtn(action,text+icon('play'))),'Путь молока · '+(i+1)+' из 3')
+}
+function introAction(id,a){
+ if(id==='replayIntro')return show('intro',{slide:0,replay:true,listen:audioOn})
+ if(id==='pickMode'){
+  if(view.id!=='styles'||!draft||!D.styles.includes(a))return
+  draft.play=a;draft.narrate=D.young(draft)
+  sound('page')
+  prefetchScene('barn-small')
+  if(a==='little')previewArt('stickers')
+  else if(!window.navigator?.connection?.saveData)Terrain.warm(null)
+  return show('intro',{slide:0,listen:draft.narrate&&audioOn})
+ }
+ if(view.id!=='intro')return
+ if(id==='slide'){
+  if(![0,1,2].includes(+a))return
+  sound('page')
+  return show('intro',{...view,slide:+a},true)
+ }
+ if(id==='introVoice'){
+  view.listen=!view.listen||!audioOn
+  if(view.listen&&!audioOn){
+   audioOn=true
+   if(!s){coverOverride=true;cover()}
+   else if(view.replay){s.sound=true;persist()}
+   GameAudio.unlock()
+  }
+  if(!view.replay)draft.narrate=view.listen
+  return render(true)
+ }
+ if(id==='introDone'&&!view.replay&&draft){
+  return show(draft.play==='little'?'tinyPick':'setup')
+ }
+}
+function styleSettings(){
+ const m=plays[D.style(s)]
+ return card(row('<b>'+m.name+'</b>',flag(m.age)),small(m.copy),
+  toggleRow('narrate','Читать вслух',D.narrates(s)),toggleRow('spotlight','Подсвечивать шаги',D.pointsOut(s)),
+  (D.junior(s)?small('До конца седьмого дня кооператив платит половину за содержание фермы. Вы сами решаете, когда идет время.'):''),
+  btn('replayIntro',icon('play')+' Путь молока · вступление'))
+}
+function tinyPick(){
+ prefetchScene('barn')
+ return sheet('Выбери коровку','cow',
+  '<div class="tiny-choices">'+[0,1,2].map(i=>btn('tinyCow:'+i,'<span aria-hidden="true" class="pick-paint" style="'+MiniScenes.backdrop(['pasture','field','barn'][i])+'"></span>'+pictureCow(makePortrait(i,i))+'<b>'+D.breeds[i].name+'</b>','tiny-choice')).join('')+'</div>'+
+   '<div class="tale-text">'+img('guide','')+'<p>'+AnyaLines.tinyPick+'</p></div>','','Вместе с малышом')
+}
+
+// Guided attention is decorative. No overlay intercepts touches, no clock is started here.
+let cueFrame=0,spokenMap='',previousCue='',firstPrompt=false
+function resetCues(){
+ cancelAnimationFrame(cueFrame)
+ spokenMap=previousCue=''
+ $('#task').classList.remove('take-step')
+}
+function autoRead(key,target){
+ if(!audioOn||document.hidden||!Object.hasOwn(AnyaLines,key)||!((s?.mix?.voice??90)>0))return
+ GameAudio.speak(key,'',target)
+}
+function shortWeek(){return D.junior(s)&&s.guide&&s.day>1&&s.day<=7}
+function mapCue(g){
+ if(shortWeek()){
+  const [act,key]=g.action.split(':')
+  if(act==='build')return key==='lab'?'weekStudy':key==='works'?'weekPlant':'upgrade'
+  if(act==='cow')return D.cow(s,+key)?.lastFeed===s.day?'newMilk':'newFeed'
+  return ({fast:'weekGo',shop:'weekFriends',farm:s.cows.length>1?'weekHerd':'farm',field:'weekHarvest',end:'weekGoodnight',
+   factory:'weekBoxes',batch:'weekBoxes',cookFor:'weekBoxes',spot:'weekSpot',buyPlan:'weekPlan',planner:'weekPlan',lab:'weekRecipe'})[act]
+ }
+ if(!g.training)return
+ if(g.action==='fast'){
+  const j=activeJobs()[0]
+  if(!j)return
+  if(!j.type&&j.id==='barn')return 'newBarn'
+  return {milk:'newVan',make:'newLine',boxes:'newBoxRide',order:'newDrive'}[j.type]
+ }
+ return ['','newFeed','newMilk','newPour','newRoad','','newWin'][g.i]
+}
+function markMap(step){
+ if(root.open||!s||s.booklet)return
+ const g=step||guideStep(),point=s.guide&&D.pointsOut(s)&&(g.training||shortWeek())
+ previewStep(g)
+ $('#task').classList.toggle('take-step',!!point&&!journey)
+ previousCue=''
+ if(!s.guide||!D.narrates(s)||journey)return
+ const key=mapCue(g)||(!g.training&&(s.day<=3||shortWeek())?voiceKey(...g.action.split(':')):'')
+ if(!key||!Object.hasOwn(AnyaLines,key))return
+ const id=s.day+'-'+g.action+'-'+key
+ if(id===spokenMap)return
+ cancelAnimationFrame(cueFrame)
+ cueFrame=requestAnimationFrame(()=>{
+  if(root.open||!s||s.booklet||journey||!D.narrates(s)||!s.guide)return
+  spokenMap=id;autoRead(key,'speakTask')
+ })
+}
+function pageCue(){
+ if(!s||s.booklet||!s.guide||!D.narrates(s)&&!D.pointsOut(s))return
+ const bar='.bar .primary:not(:disabled)'
+ const cue=(voice,where=bar)=>({voice,where})
+ if(view.id==='morning')return cue('')
+ if(shortWeek()){
+  switch(view.id){
+   case 'shop':return cue('weekReserve','[data-act^="selectCow:"]')
+   case 'farm':return cue(s.cows.length>1?'weekHerd':'farm','[data-act^="cow:"]')
+   case 'field':return s.today.cut?cue('field'):cue('weekHarvest')
+   case 'orders':return cue('orders','[data-act^="order:"]')
+   case 'order':return cue('',bar)
+   case 'factory':return cue(D.plan(s,view.p??0,view.n??1).why?'':'weekBoxes',bar)
+   case 'planner':return cue('weekPlan')
+   case 'spot':return cue('weekSpot','')
+   case 'lab':return cue(s.research?'':'weekRecipe',s.research?bar:'[data-act^="workshop:"]')
+   case 'result':return cue('newFast')
+   case 'end':return cue('weekGoodnight',D.missingOrders(s).length?'':bar)
+   case 'cow':break
+   default:return
+  }
+ }else if(s.day!==1)return
+ switch(view.id){
+  case 'farm':return cue('farm','[data-act^="cow:"]')
+  case 'cow':{
+   const c=D.cow(s,view.cowId)
+   if(!c||c.lastMilk===s.day)return
+   if(c.lastCare!==s.day&&c.lastFeed!==s.day)return cue('newPat','.pet')
+   if(c.lastFeed!==s.day)return cue('newBreakfast','[data-act^="mini:feed:"]:not(:disabled)')
+   return cue('newMilk','[data-act^="mini:milk:"]:not(:disabled)')
+  }
+  case 'factory':if(!D.plan(s,view.p??0,view.n??1).why)return cue('newBottle','[data-act="produce"]');return
+  case 'order':{
+   const o=orderFor(view.orderId)
+   if(o&&!view.expanded&&!D.delivery(s,o,view.mode,view.route).why)return cue('newShip','[data-act^="ship:"]:not(:disabled)')
+   return
+  }
+  case 'end':if(s.total.ship)return cue('newNight');if(earlyExit())return cue('youngOrder');return
+  case 'result':if(currentResult?.kind==='milk'&&currentResult.ending?.gold===6)return cue('handsGold');return cue('newFast')
+ }
+}
+function markSheet(keep){
+ cancelAnimationFrame(cueFrame)
+ $('#task').classList.remove('take-step')
+ const id=view.id,isOpening=newVisit(),cue=pageCue()
+ const showingIntro=id==='intro'
+ const help=isOpening?(showingIntro&&view.replay?false:D.pointsOut(draft)):D.pointsOut(s)
+ const target=cue?.where??(isOpening?({intro:'.bar .primary',setup:'.bar .primary',firstCow:'.bar .primary'})[id]:'')
+ if(help&&target)panel.querySelector(target)?.classList.add('take-step')
+ const b=panel.querySelector('.head .voice-control')
+ const key=b?.dataset.act?.split(':')[1]||openingVoice()
+ if(!key||!audioOn)return
+ const auto=id==='styles'?(!firstPrompt&&newest()<0):showingIntro?view.listen:
+  isOpening?draft?.narrate:D.narrates(s)&&!!s&&
+   !['profile','about','slots','settings','manual','restore','textFarm','river','cherry'].includes(id)
+ if(id==='styles')firstPrompt=true
+ const token=id+'/'+key
+ if(id==='mini'&&activity){
+  if(activity.cues?.has(key))return
+  ;(activity.cues??=new Set()).add(key)
+ }
+ // Repainting after a slider or a quantity change must not repeat speech.
+ if(!auto||keep&&token===previousCue&&id!=='intro')return
+ previousCue=token
+ autoRead(key)
+}
+
+// Early cards use the same live quote as the full panels and the commit.
+function simpleVisit(){
+ return D.junior(s)&&isFirst()&&s.guide&&!view.full
+}
+function earlyExit(){
+ return simpleVisit()&&s.today.minutes<700&&s.orders.length&&!s.jobs.some(j=>j.type==='order')
+}
+function pictureSum(first,a,last,b){
+ return '<div class="picture-sum"><div>'+sticker(first)+'<strong>'+a+'</strong></div>'+icon('next')+'<div>'+sticker(last)+'<strong>'+b+'</strong></div></div>'
+}
+function firstFill(a){
+ return sheet('Нальем молоко','plant',
+  lineHost()+pictureSum('bucket',a.litres+' л молока','pack','1 ящик')+
+  tip('В магазине ждут один ящик. В нем 20 бутылок по литру. Соседи помогут нам с розливом.')+
+  row('<b>Работа цеха</b>',flag(rub(a.fee)))+row('Останется молока','<b>'+a.after+' л</b>')+
+  link('fullDetails','Показать все расчеты'),
+  mainBtn('produce','Наполнить ящик · '+rub(a.fee)),'Кооператив')
+}
+function firstTripPage(o,a,b){
+ return sheet('Везем молоко','truck',
+  pictureSum('ride',plural(o.q),'shop',b.name)+
+  tip('Водитель уже выбрал дорогу. Нажми «Отправить» или помоги ему с погрузкой, чтобы поездка обошлась дешевле.')+
+  row('<b>Магазин заплатит</b>',flag(rub(a.value)))+
+  row('Заплатим за рейс','<b>'+rub(a.freight)+'</b>')+
+  (!s.today.load[o.id]?btn('mini:load:'+o.id,icon('play')+' Помочь с погрузкой'):'')+
+  link('fullDetails','Выбрать дорогу или сесть за руль'),
+  mainBtn('ship:'+o.id,'Отправить · '+rub(a.freight)),D.paths[a.route][0]+' · приедем к '+eta(a.end))
+}
+function firstEvening(a){
+ if(earlyExit())return sheet('Успеем до вечера!','sun',
+  tip('Магазин пока ждет молоко. Вернемся на карту? Я покажу, что делать дальше.')+
+  pictureSum('pack','1 ящик','shop','Магазин')+link('fullDetails','Все же перейти к итогам'),mainBtn('close','На карту'))
+ return sheet('Первая доставка!','trophy',
+  morningArt(D.climate(s))+
+  tip('Молоко в магазине! Завтра поглядим, кто еще хочет у нас покупать.')+
+  discoveryDoor()+metrics(['Доставили',plural(s.today.sent)],['За день',signed(a.profit)],['В кассе',rub(a.cash)])+
+  small('До конца седьмого дня соседи оплачивают половину содержания фермы. Сегодня с нас '+rub(a.overhead)+'.')+
+  link('fullDetails','Как получилась эта сумма?'),
+  btn('close','К карте')+mainBtn('tomorrow','Начать день 2'))
+}
+
+// A short view of the job behind the next highlighted step. A paused
+// beginner can watch the ride or the bottles, and still choose when to
+// finish. The preview has no clock, wallet or access to commit functions.
+let smallJob=null
+function forgetPreview(){
+ if(!smallJob)return
+ smallJob.host.remove()
+ smallJob=null
+}
+function previewStep(g){
+ const j=g.training&&g.action==='fast'&&D.junior(s)&&!s.speed&&!journey&&activeJobs()[0]
+ if(!canDrawScenes()||!j?.type||j.start>D.now(s)||!['milk','make','boxes','order'].includes(j.type)){
+  if(smallJob){TripArt.destroy();LineArt.destroy();forgetPreview()}
+  return
+ }
+ if(smallJob?.id===j.id&&smallJob.host.isConnected)return
+ if(smallJob){TripArt.destroy();LineArt.destroy();forgetPreview()}
+ const host=document.createElement('button')
+ const line=j.type==='make'
+ host.type='button';host.className='junior-window'
+ host.dataset.act='peekNext:'+j.id
+ host.setAttribute('aria-label',g.title+'. Перейти к следующему шагу')
+ $('#enroute').append(host)
+ smallJob={id:j.id,host,line}
+ if(line)LineArt.mount(host,{...lineParams(j,j.lot.p),progress:.54,preview:true,active:false})
+ else TripArt.mount(host,{...travelParams(j),progress:reduced()?.48:0,preview:true,seconds:5})
+ GameAudio.environment()
+}
+
+// An optional companion beyond the first delivery. Tapping a picture opens
+// the matching screen only. Spending, sales and end-of-day remain explicit.
+const discoveryTopics=[
+ ['pack','Первый заказ','youngOrder','orders','К заказам'],
+ ['stroke','Вместе веселее','weekFriends','shop','На ярмарку'],
+ ['hay','Душистое сено','weekHarvest','field','На луг'],
+ ['ride','Три доставки','weekTrip','orders','К заказам'],
+ ['plant','Своя линия','weekPlant','build:works','К стройке'],
+ ['lab','Лаборатория','weekStudy','build:lab','К стройке'],
+ ['strawberry','Новый рецепт','weekRecipe','lab:5','К опытам']
+]
+function discoveryDoor(full=false){
+ if(!D.junior(s)||!full&&(!s.guide||s.day>7))return ''
+ const stamps=D.discoveries(s),n=stamps.filter(Boolean).length
+ const index=stamps.indexOf(0)
+ return line('journal','Мои открытия',index<0?'Все наклейки собраны!':'Следующая наклейка · '+discoveryTopics[index][1],
+  'discoveries',flag(n+' из '+stamps.length,n?'yellow':''))
+}
+function discoveryPage({index}){
+ const stamps=D.discoveries(s),count=stamps.filter(Boolean).length,all=count===stamps.length
+ const chosen=Number.isInteger(index)&&!!discoveryTopics[index]
+ const i=chosen?index:stamps.indexOf(0)
+ const row=discoveryTopics.map(([id,title],n)=>btn('stamp:'+n,sticker(id)+
+   (stamps[n]?'<i>'+icon('check')+'</i>':'')+'<small>'+title+'</small>',
+  'stamp-tile'+(stamps[n]?' earned':'')+(n===i?' looking':''),false,title+(stamps[n]?' · готово':''))).join('')
+ let info=all&&!chosen?tip(AnyaLines.weekDone):''
+ let next=btn('tasting','Книга вкусов','primary')
+ if(i>=0){
+  const [id,title,key,action,cta]=discoveryTopics[i]
+  const done=stamps[i]
+  const memory=['Молоко прошло весь путь от фермы до магазина.','Теперь в коровнике есть подружки.','Собранный корм пригодится на завтрак.',
+    'Три рейса позади. С третьего дня можно строить свой цех.','Своя линия экономит деньги на каждом ящике.',
+    'Заходи на опыты с Аней.','Теперь в магазине можно попробовать новый вкус.']
+  info=tip(done?memory[i]:AnyaLines[key])
+  if(done)info+=flag('Наклейка получена · день '+done)
+  else if(i===3)info+=note('Уже доставили · '+s.total.ship+' из 3')
+  else if(i===4||i===5){
+   const kind=i===4?'works':'lab',a=D.buildInfo(s,kind)
+   info+=a.why?note(a.why):small('Стройка стоит '+rub(a.cost)+'. Проверьте запас денег на корм и рейс.')
+  }
+  if(!all){
+   next=done?mainBtn('stamp:'+stamps.indexOf(0),'К следующей'):
+    i===6&&!s.buildings.lab?mainBtn('build:lab','К стройке'):
+    (i===4||i===5)&&s.building?mainBtn('logistics','Как идет стройка'):
+    mainBtn(action,cta)
+  }
+ }
+ return sheet('Мои открытия','journal',
+  '<div class="weekly-tiles">'+row+'</div>'+info+small('Собирайте в любом порядке. Срока нет. Альбом всегда можно открыть через логотип фермы.'),
+  btn('back','Назад')+next,'Наклейки · '+count+' из '+stamps.length)
+}
+;
+/* book.js */
+// A picture book for the youngest visitors. An illustration may be skipped or
+// redrawn at any time. Only littleAction accepts a step and grants a sticker.
+const pantryCards={
+ hay:[0,'Сено'],apple:[1,'Яблоко'],carrot:[2,'Морковка'],wash:[3,'Капля воды'],
+ bucket:[4,'Ведерко'],bottle:[5,'Молоко'],pack:[6,'Ящик'],ride:[7,'Грузовик'],shop:[8,'Магазин'],
+ strawberry:[9,'Клубника'],peach:[10,'Персик'],cherry:[11,'Вишня'],star:[12,'Солнышко'],
+ mill:[13,'Мельница'],shed:[14,'Коровник'],tractor:[15,'Трактор'],
+ stroke:['cow','Погладить'],plant:['plant','Молочный завод'],lab:['lab','Лаборатория']
+}
+const littleCards=[
+ ['stroke','littleFriend','moo'],['hay','littleHay','chew'],['bottle','littleMilk','milk'],['ride','littleVan','beep'],
+ ['strawberry','littleBerry','pop'],['shed','littleShed','bell'],['pack','littleCase','crate'],['mill','littleMill','turn'],
+ ['plant','littlePlant','pour'],['shop','littleMarket','shop'],['lab','littleLab','bubble'],['star','littleSun','chime']
+]
+function sticker(id,label=''){
+ previewArt('stickers')
+ const [i]=pantryCards[id]
+ if(typeof i==='string')return img(i,'cartoon')
+ return '<i class="cartoon" data-toy="'+pantryCards[id][1]+'" '+(label?'role="img" aria-label="'+safe(label)+'"':'aria-hidden="true"')+
+  ' style="background-position:'+i%4*100/3+'% '+Math.floor(i/4)*100/3+'%"></i>'
+}
+function bookCard(s){
+ const a=s.booklet,page=a.page,key=D.littleChoice(s)
+ const info={
+  recipe:['Что приготовим?','tinyShelf',0],stroke:[cowName(s.cows[0]),'newPat',0],
+  hay:['Завтрак','tinyHay',0],treat:['Угощение',key==='apple'?'tinyApple':'tinyCarrot',0],
+  wash:['Чистые руки','tinyWash',1],milk:['Кап-кап!','tinyMilk',1],
+  berry:['Новый вкус',({1:'tinyStrawberry',10:'tinyPeach',11:'tinyCherry'})[a.p],2],
+  fill:[a.p?'По стаканчикам':'По бутылочкам',a.p?'tinyCup':'tinyBottle',2],
+  pack:['Загрузим ящик','tinyTruck',3],ride:['Поехали!','tinyGo',3],shop:['К магазину!','tinyShop',3],
+  star:['Спасибо!',s.day===1?'tinyStar':'tinyThanks',4]
+ }[page]
+ return {page,key,title:info[0],voice:info[1],phase:info[2]}
+}
+function bookHead(title,voice,tag,prev=''){
+ const count=Math.min(littleCards.length,D.sum(s.booklet.delivered,n=>n))
+ return '<div class="head">'+(prev?btn(prev,icon('back'),'plain',false,'Назад'):
+  btn('stickers',img('journal','')+'<b>'+count+'</b>','album-cover',false,'Наклейки · '+count))+
+  '<div class="flex"><h1 id="title">'+title+'</h1>'+small(tag)+'</div>'+
+  btn('speak:'+voice,icon('sound'),'voice-control',false,'Послушать Аню')+
+  btn('parents',icon('settings'),'plain',false,'Для взрослых')+'</div>'
+}
+function book(){
+ if(s.booklet.page==='star'||s.booklet.page==='recipe')previewArt('opening')
+ const a=s.booklet,{page,key,title,voice,phase}=bookCard(s)
+ const choose=(id,label,inside='',extra='')=>btn('touch:'+page+':'+id,inside||sticker(id),'play-object '+extra+
+  (D.pointsOut(s)&&id===key?' pick-this':''),false,label||pantryCards[id][1])
+ const album=littleCards[(s.day-1)%littleCards.length]
+ const path=['stroke','bucket','bottle','ride','star'].map((icon,i)=>'<div class="'+(i===phase?'now':i<phase?'visited':'soon')+'">'+sticker(icon)+'</div>').join('')
+ let play='',stage='<div id="bookCloseup"></div>'
+ if(page==='recipe'){
+  stage='<div class="tale-frame tale-1"><div class="tale-art"></div></div>'
+  play=D.tinyRecipes(s).map(p=>choose(p,pr(p).name,p===0?sticker('bottle'):sticker(({1:'strawberry',10:'peach',11:'cherry'})[p]),'fruit-choice')).join('')
+ }else if(page==='treat'||page==='berry'){
+  const items=page==='berry'?['strawberry','peach','cherry']:['apple','carrot','hay']
+  play=D.littleDeck(s,items,page==='berry'?301:303).map(id=>choose(id)).join('')
+ }else if(page==='milk'||page==='fill'){
+  const milk=page==='milk'
+  play=[0,1,2].map(n=>{
+   const id=(milk?'drop':'cup')+n,done=!!(a.touched&1<<n)
+   const label=milk?'Капля молока':a.p?'Стаканчик':'Бутылка'
+   const content=milk?sticker('wash'):a.p?img('p'+a.p,'cartoon'):sticker('bottle')
+   return done?'<span class="play-object collected'+(milk?' milk-drop':'')+'">'+content+'<b>'+icon('check')+'</b></span>':choose(id,label+' '+(n+1),content,milk?'milk-drop':'to-fill')
+  }).join('')
+ }else if(page==='star'){
+  stage='<div class="tale-frame tale-2"><div class="tale-art"></div></div>'+
+   btn('stickers:'+((s.day-1)%littleCards.length),sticker(album[0]),'won-sticker',false,'Посмотреть наклейку')
+  play=choose('star','Играть дальше')
+ }else play=choose(page)
+ const hint=AnyaLines[voice]
+ return bookHead(title,voice,'День '+s.day+' · '+(phase===4?'Наклейка':D.seasons[D.sky(s).season]))+
+  '<div class="content book-page page-'+page+'">'+
+   '<div aria-hidden="true" class="book-road">'+path+'</div>'+
+   '<div class="book-scene">'+stage+(page==='stroke'&&D.pointsOut(s)?'<span class="stroke-demo" aria-hidden="true">'+icon('heart')+'</span>':'')+'</div>'+
+   '<div class="tale-text">'+img('guide','')+'<p role="status">'+hint+'</p></div>'+
+   '<div class="toy-box">'+play+'</div></div>'
+}
+function bookScene(){
+ const {page}=bookCard(s),host=$('#bookCloseup'),a=s.booklet
+ if(!host)return
+ if(['hay','treat','berry','pack','ride'].includes(page))bookGestures(page)
+ const c=s.cows[0],weather=D.sky(s),reduce=reduced()
+ if(page==='treat')prefetchScene('yard-seasons')
+ if(page==='wash')prefetchScene('creamery')
+ if(page==='fill')prefetchScene('journey')
+ if(['stroke','hay','treat','wash'].includes(page)){
+  host.className='visit-animal'
+  Encounter.mount(host,c,{barn:asset('barn'),reduce,climate:weather,
+   fed:page==='wash',pet:page!=='stroke',milked:false,onStroke:()=>sound('moo',c.id),
+   onPet:()=>bookTouch(page,'stroke')})
+ }else if(page==='milk'){
+  const ctx={cow:c,seed:s.seed,day:s.day,weather,sky:t=>D.sky(s,t),yard:asset('yard-seasons'),reduced:reduce,tiny:true}
+  MiniScenes.visitMilk(host,ctx,a.n)
+ }else if(page==='berry'||page==='fill'){
+  host.className='book-line'
+  LineArt.mount(host,{...lineParams(null,a.p),progress:a.n/3,qty:1})
+ }else{
+  host.className='book-journey'
+  const trip=page==='shop'
+  TripArt.mount(host,{asset:asset('journey'),weather,kind:'order',route:weather.rain?'safe':'short',
+   origin:'Цех',destination:'Магазин',variant:(s.day-1)%4,progress:trip?1:0,preview:trip,hold:!trip,reduce,seconds:4})
+ }
+}
+function bookTouch(page,name){
+ if(view.id!=='book'||!s?.booklet||s.booklet.page!==page)return
+ const id=page==='recipe'?+name:name
+ if(!D.littleAction(s,id)){
+  if(page==='milk'||page==='fill')return
+  const el=panel.querySelector('.play-object.pick-this')
+  if(!reduced())el?.animate?.([{transform:'rotate(-7deg)'},{transform:'rotate(7deg)'},{transform:'rotate(0)'}],{duration:420})
+  sound('try')
+  if(D.narrates(s))autoRead('tinyWrong','speak:'+bookCard(s).voice)
+  return
+ }
+ const effect=({stroke:'moo',hay:'chew',treat:'chew',wash:'wash',milk:'milk',berry:'pop',fill:'bottle',pack:'crate',ride:'drive',shop:'shop',star:'chime',recipe:'page'})[page]
+ sound(effect,s.cows[0].id)
+ persist()
+ const same=page===s.booklet.page
+ render(same)
+ const effectPic=page==='wash'?'wash':page==='hay'||page==='treat'||page==='berry'?id:page==='milk'&&!same?'bucket':page==='fill'&&!same?'pack':null
+ if(effectPic&&!reduced()&&canDrawScenes()){
+  const el=document.createElement('span')
+  el.className='book-reply';el.innerHTML=sticker(effectPic);el.setAttribute('aria-hidden','true')
+  panel.querySelector('.book-scene').append(el)
+  el.addEventListener('animationend',()=>el.remove(),{once:true})
+ }
+ if(page==='stroke'||page==='hay'||page==='treat')Encounter.nuzzle(s.cows[0].id)
+}
+function stickers(){
+ const earned=D.sum(s.booklet.delivered,n=>n)
+ const index=view.index
+ const selected=Number.isInteger(index)&&index>=0&&index<earned?littleCards[index]:null
+ const line=selected?selected[1]:'tinyAlbum'
+ const cards=littleCards.map(([id,key],i)=>{
+  const locked=i>=earned
+  return btn('stickers:'+i,locked?icon('lock'):sticker(id),'play-object'+(i===index?' pick-this':''),locked,locked?'Еще не открыто':pantryCards[id][1])
+ }).join('')
+ return bookHead('Мои наклейки',line,Math.min(earned,12)+' из 12','returnBook')+
+  '<div class="content"><div class="album-grid">'+cards+'</div><div class="tale-text">'+img('guide','')+'<p aria-live="polite">'+AnyaLines[line]+'</p></div></div>'+
+  '<div class="bar">'+mainBtn('returnBook',icon('play')+' К игре')+'</div>'
+}
+function parents(){
+ return sheet('Для взрослых','guide',
+  line('cow',safe(s.name),'День '+s.day+' · '+plural(D.sum(s.booklet.delivered,n=>n),'доставка','доставки','доставок'))+
+  small('Игра не спешит. Гладьте коровку пальцем или нажимайте на картинки. Если ребенок устал, выйдите в меню. Сохраняется даже последняя капля.')+
+  (storeWarning?note(safe(storeWarning),'warn'):'')+
+  card(toggleRow('sound','Звук',s.sound),toggleRow('narrate','Читать вслух',D.narrates(s)),toggleRow('ambient','Звуки природы',s.ambient),
+   toggleRow('spotlight','Подсвечивать ответ',D.pointsOut(s)),toggleRow('motion','Анимация',!reduced()))+
+  speakerOptions()+btn('replayIntro','Посмотреть вступление')+
+  line('journal','Мои хозяйства','Копии, перенос и другие фермы','slots'),
+  btn('home','Главное меню')+mainBtn('returnBook','К игре'))
+}
+function returnToBook(){
+ if(!s?.booklet)return
+ historyStack=[]
+ if(view.id==='book')return show('parents',{},true)
+ show('book',{},true)
+}
+function openAlbum(index){
+ if(!s?.booklet)return
+ if(Number.isInteger(index)&&littleCards[index]&&index<D.sum(s.booklet.delivered,n=>n)){
+  const [,voice,fx]=littleCards[index]
+  if(view.id==='stickers'&&view.index===index){sound(fx,1);return GameAudio.speak(voice)}
+  sound(fx,1)
+ }
+ show('stickers',{index},true)
+ if(Number.isInteger(index)&&!D.narrates(s)&&littleCards[index]&&index<D.sum(s.booklet.delivered,n=>n))autoRead(littleCards[index][1])
+}
+
+// A tap and a deliberate drop on the illustration use the same transaction.
+// Capture belongs to the button so a drag outside the play area cannot activate a sibling.
+function bookGestures(page){
+ const shelf=panel.querySelector('.toy-box'),target=panel.querySelector('.book-scene')
+ let drag=null
+ shelf.addEventListener('pointerdown',e=>{
+  const btn=e.target.closest('button[data-act]')
+  if(!btn||drag||e.button!==0||!e.isPrimary)return
+  btn.setPointerCapture?.(e.pointerId)
+  drag={id:e.pointerId,btn,x:e.clientX,y:e.clientY}
+ })
+ function above(e){
+  const r=target.getBoundingClientRect()
+  return e.clientX>=r.left-8&&e.clientX<=r.right+8&&e.clientY>=r.top-8&&e.clientY<=r.bottom+8
+ }
+ shelf.addEventListener('pointermove',e=>{
+  if(drag?.id!==e.pointerId)return
+  const dx=e.clientX-drag.x,dy=e.clientY-drag.y
+  if(!drag.moved&&Math.hypot(dx,dy)<12)return
+  drag.moved=true
+  drag.btn.style.transform='translate('+dx+'px,'+dy+'px) scale(.83)'
+  drag.btn.classList.add('playing')
+  target.classList.toggle('receiving',above(e))
+ })
+ function end(e){
+  if(drag?.id!==e.pointerId)return
+  const {btn,moved}=drag;drag=null
+  if(!moved)return
+  btn.style.transform='';btn.classList.remove('playing');target.classList.remove('receiving')
+  if(e.type!=='pointerup')return
+  const block=event=>event.stopPropagation()
+  btn.addEventListener('click',block,{capture:true,once:true})
+  setTimeout(()=>btn.removeEventListener('click',block,true),200)
+  if(above(e))bookTouch(page,btn.dataset.act.split(':')[2])
+ }
+ for(const k of ['pointerup','pointercancel','lostpointercapture'])shelf.addEventListener(k,end)
+}
+;
+/* daylight.js */
+// The weather slider is a forecast, deliberately separate from advancing time.
+const gridNames={flat:'Фиксированный',market:'По часам',roof:'Солнце'}
+const clockHour=h=>new Date(Math.round(h*60)*60000).toISOString().slice(11,16)
+function hourCaption(m){
+ const c=D.climate(s,m)
+ return formatTime(m)+' · '+c.name+' · '+c.temp+'°'+(D.expert(s)?' · Свет '+c.light+'%':'')
+}
+function skyPanel(c){
+ const m=view.minute??s.today.minutes
+ return '<div class="weather-window">'+morningArt(c)+'<div id="hourRead">'+hourCaption(m)+'</div></div>'+
+  '<div class="sunrise">'+row('<span>Восход · '+clockHour(c.sunrise)+'</span> ','<span>Закат · '+clockHour(c.sunset)+'</span>')+
+  '<input aria-label="Посмотреть погоду по часам" id="lookHour" type="range" min="0" max="839" value="'+m+'" aria-valuetext="'+hourCaption(m)+'">'+
+  small('Потяните ползунок и посмотрите, как меняется долина. Время на ферме стоит.')+'</div>'+
+  (D.expert(s)?gridDoor():'')
+}
+function exploreHour(slider){
+ if(view.id!=='weather')return
+ const v=Number(slider.value)
+ if(!Number.isInteger(v)||v<0||v>839)return
+ view.minute=v
+ $('#hourRead').textContent=hourCaption(v)
+ slider.setAttribute('aria-valuetext',hourCaption(v))
+ const cv=$('#farmPostcard')
+ cv.setAttribute('aria-label','Ваша ферма · '+hourCaption(v))
+ cv.repaint?.()
+}
+function hayWeather(a){
+ if(s.today.cut||!s.buildings.field||D.climate(s).season===3||a.why)return ''
+ const q=D.dryHayInfo(s)
+ if(q.why)return line('sun','Сушка на солнце',q.why+'. Обычный сбор доступен сразу.','weather',flag('Прогноз'))
+ return card(row('<b>Солнечная сушка</b>',flag('Качество '+q.quality+'/100')),
+  small('Оставим траву на солнце еще на час. Получим '+a.qty+' кг без помола, с качеством '+q.quality+' вместо 94. Коровам понравится.'),
+  btn('dryHay','Высушить · '+q.time+' мин · '+rub(a.cost)))
+}
+function gridDelta(delta){
+ if(!delta)return 'Базовая цена'
+ return delta<0?'Экономия '+rub(-delta):'Доплата '+rub(delta)
+}
+function gridDoor(a,p,n){
+ if(!D.expert(s))return ''
+ const t=s.today
+ const flexible=t.made&&t.grid&&t.grid!=='flat'&&D.capacity(s)>t.made
+ const tail=t.made?'Сегодня · '+gridDelta(t.energyDelta||0)+'. '+(flexible?'Сравните время следующего розлива.':'Можно выбрать тариф на завтра.'):
+  a?.grid?'За '+plural(n)+' · '+gridDelta(a.grid.delta)+'. Изменить можно до первого розлива.':'Утверждаем до первого розлива.'
+ return line('sun','Тариф · '+gridNames[t.grid||'flat'],tail,t.made&&!flexible?'power:next':'power',flag(t.made?flexible?'По часам':'На завтра':'Выбрать'))
+}
+function gridReceipt(){
+ if(!D.expert(s))return ''
+ return line('sun',s.today.made?'Тариф · '+gridNames[s.today.grid||'flat']:'Сегодня без розлива',
+  (s.today.made?gridDelta(s.today.energyDelta||0)+' за день. ':'')+'Завтра · '+gridNames[s.nextGrid||'flat'],'power:next',flag('Выбрать'))
+}
+function powerAction(id,value){
+ if(!D.expert(s))return
+ if(id==='power'){
+  const later=value==='next'
+  return show('power',{later,key:(later?s.nextGrid:s.today.grid)||'flat',p:view.p??0,n:view.n||1,select:!!view.select})
+ }
+ if(view.id!=='power')return
+ if(id==='tariff'&&D.tariffs.includes(value))return update({key:value,wait:undefined})
+ if(id==='gridTime'){
+  const later=value==='next'
+  return update({later,wait:undefined,key:(later?s.nextGrid:s.today.grid)||'flat'})
+ }
+ if(id==='gridSelect'&&!view.later){
+  const m=Number(value)
+  if(!Number.isInteger(m)||m<s.today.minutes||m>839)return
+  const wait=m===s.today.minutes||m===view.wait?undefined:m
+  update({wait})
+  if(wait)panel.querySelector('#time-quote')?.scrollIntoView?.({block:'nearest',behavior:reduced()?'instant':'smooth'})
+  return
+ }
+ if(id==='waitGrid'&&view.wait&&!view.later){
+  const {key,p,n,select,wait}=view
+  if(!D.waitGrid(s,key,p,n,select,wait))return update({wait:undefined})
+  persist();hud();sound('bell');back()
+  toast('Уже '+formatTime(s.today.minutes)+'. Проверьте партию перед розливом.','sun')
+  return
+ }
+ if(id==='saveGrid'&&D.setGrid(s,view.key,view.later)){
+  const msg=(view.later?'Завтра':'Сегодня')+' · '+gridNames[view.key]
+  persist();sound('bell');back()
+  toast(msg,'sun')
+ }
+}
+function powerPage({later,key,p,n,select,wait}){
+ const day=s.day+Number(later),locked=!!s.today.made
+ const a=D.tariffInfo(s,key,p,n,select),morning=later?0:a.minute
+ const now=D.tariffQuote(s,key,morning,day)
+ const explain={
+  flat:'Стоимость розлива уже включает свет. Она одинакова весь день.',
+  market:'Заказ на розлив дешевле в часы низкого спроса. Вечером возможна наценка. Цену фиксируем по времени начала партии.',
+  roof:'Аренда панелей стоит 92 ₽ один раз в день, при первом розливе. Чем ярче солнце, тем дешевле каждый ящик. Если нет выпуска, нет и платы.'
+ }
+ const chooser=D.tariffs.map(k=>{
+  const x=D.tariffQuote(s,k,morning,day)
+  const delta=D.tariffInfo(s,k,p,n,select).delta
+  const summary=x.why||(later?gridDelta(x.change+x.rent):gridDelta(delta))
+  return btn('tariff:'+k,'<span><b>'+gridNames[k]+'</b>'+small(summary)+'</span>'+
+   (key===k?icon('check'):x.why?icon('lock'):''),'trip-option '+(key===k?'selected':''),!!x.why)
+ }).join('')
+ const times=later?[0,180,300,480,600,765]:[s.today.minutes,...[120,180,240,300,360,420,480,540,630,720,780].filter(m=>m>s.today.minutes+7)]
+ const waiting=wait&&!later&&D.gridAhead(s,key,p,n,select,wait)
+ const current=!!locked&&!later
+ const extra=waiting?waiting.grid.fee-a.fee:0
+ const preview=waiting?'<div class="card" id="time-quote">'+
+  row('<b>Начать в '+formatTime(waiting.grid.minute)+'</b>',flag(rub(waiting.grid.fee)))+
+  small(extra<0?'Дешевле на '+rub(-extra)+' по сравнению с запуском сейчас.':extra?'Дороже на '+rub(extra)+' по сравнению с запуском сейчас.':'Цена не изменится.')+
+  (waiting.why?note(waiting.why,'warn'):small('Ящики будут на складе к '+eta(waiting.finish)+'. Оставьте время на рейс.'))+
+  small('Нажмите «Дождаться», чтобы перевести часы. '+(waiting.pending?'Начатые дела продолжатся. ':'')+
+    (waiting.auto?'Помощники запустят еще '+plural(waiting.auto)+'. ':'')+'Розлив этой партии подтвердите отдельно.')+'</div>':''
+ const schedule=times.map(m=>{
+  const z=D.tariffQuote(s,key,m,day),w=D.climate(s,m,day)
+  const body=small(formatTime(m))+weatherIcon(w)+'<b>'+signed(z.change)+'</b>'
+  if(later||key==='flat')return '<div class="energy-time">'+body+'</div>'
+  const active=m===(wait??s.today.minutes)
+  return btn('gridSelect:'+m,body,'energy-time '+(active?'chosen':''),m< morning&&m!==s.today.minutes,
+    formatTime(m)+', '+w.name+', '+signed(z.change)+' за ящик')
+ }).join('')
+ return sheet('Энергия цеха','sun',
+  tabs([['gridTime:now','Сегодня'],['gridTime:next','Завтра']],'gridTime:'+(later?'next':'now'))+
+  (current?small('Первая партия закрепила тариф до вечера. Можно выбрать время или тариф на завтра.'):'')+
+  (later?small('Пример для одного ящика в 08:00. После события погода и цены могут измениться.'):row('<b>'+plural(n)+' · '+pr(p).name+'</b>',flag(formatTime(morning))))+
+  (current?row('<b>Тариф · '+gridNames[key]+'</b>',flag('До вечера')):'<div class="grid-choices">'+chooser+'</div>')+
+  tip(explain[key])+
+  (!later?card(count('Базовый розлив',rub(a.regular)),count('С тарифом',rub(a.fee)),small('Включая ваши запасы сырья для цеха. Цена розлива не опустится ниже 35 ₽ за ящик.')):'')+
+  (key==='flat'?'':'<h2>Разница в цене за ящик</h2>'+
+   small((later?'':'Выберите время для сравнения. ')+ 'Минус означает скидку. Аренда в таблицу не входит.')+
+   '<div class="energy-slots">'+schedule+'</div>'+preview)+
+  link('weather','Посмотреть солнце и облака'),
+  btn('back','Назад')+(waiting?mainBtn('waitGrid','Дождаться '+formatTime(wait),!!waiting.why):current?
+   mainBtn('gridTime:next','На завтра'):mainBtn('saveGrid',later?'На завтра':'Выбрать тариф',!!now.why)),'Эксперт · день '+day)
+}
+;
+/* tasting-room.js */
+// The tasting counter, from the daily brief to the receipt. All prices and
+// scores on these screens come from the kitchen and the live production plan.
+const flavors=[
+ ['Жирность','Вкус молока','Сливки делают вкус молока насыщеннее. Сравни легкий и сливочный варианты.'],
+ ['Густота','Клубника','Пюре меняет и вкус, и цвет. Попробуй подобрать клубнику так, чтобы чувствовался йогурт.'],
+ ['Густота','Кислинка','Закваска меняет вкус молока. Подбери баланс мягкой основы и кислинки.'],
+ ['Густота','Сливки','Десерт может быть воздушным или плотным. Сливки делают его нежнее.'],
+ ['Жирность','Пышность','Сливки отделяют от молока. При взбивании в них появляются пузырьки воздуха.'],
+ ['Густота','Кислинка','Закваска придает кефиру кисломолочный вкус. Сравни три степени кислинки.'],
+ ['Жирность','Кислинка','Сметану делают из сливок с закваской. Насыщенность и кислинку оценим отдельно.'],
+ ['Плотность','Размер зерна','Чем больше сыворотки отделили от сгустка, тем плотнее может стать творог.'],
+ ['Густота','Вкус топленого молока','У ряженки кремовый цвет. Его дает молоко, которое долго нагревали до сквашивания.'],
+ ['Мякоть','Сок','Вместо обычной молочной основы здесь сыворотка. Попробуй разное количество сока.'],
+ ['Густота','Персик','Пюре окрашивает йогурт. Сравни его оттенок с образцом из письма.'],
+ ['Густота','Вишня','Вишня и творожная основа лежат слоями. Сколько ягодного слоя просят покупатели?']
+]
+const blendLabels=['Легкая','Средняя','Высокая']
+const wrapLabels=['Простая','Яркая','Защитная']
+const letters=[
+ [D.briefShops[0],'Покупателям важна цена. Сохраним вкус и уложимся в бюджет.','sampleBudget'],
+ [D.briefShops[1],'Вкус как на картинке и красивая упаковка для витрины.','sampleTaste'],
+ [D.briefShops[2],'До нас далеко. Нужен запас свежести на один день.','sampleLife']
+]
+const testVials=['А','Б']
+function shapeLabels(p,i){
+ if(i===2)return wrapLabels
+ if(!i)return p===9?['Мало','Средне','Много']:blendLabels
+ return p===7?['Мелкое','Среднее','Крупное']:[0,8].includes(p)?['Мягкий','Средний','Яркий']:
+  [1,3,9,10,11].includes(p)?['Немного','Средне','Много']:['Слабая','Средняя','Сильная']
+}
+function glass(p,code,id){
+ const [x,y,z]=D.blendParts(code)
+ const tint=({1:['#ffd5d5','#ffa2aa','#d84a60'],9:['#fff3a3','#ffc333','#ef9319'],10:['#ffe0b2','#ffbb69','#f79037'],11:['#ee95ab','#d43b62','#8f1849']})[p]
+ const cream=p===8?['#ffe4bb','#f2be83','#d99669'][y]:['#fffef7','#fff6db','#ffe9b4'][x]
+ const color=tint?.[y]||cream,base=tint&&p!==11?color:cream
+ const h=59-12*y,top=25-x*3
+ const lid=['#d9c39b','#4aa961','#4aaed9'][z]
+ const bits=Array.from({length:4+4*y},(_,i)=>{
+  const cx=29+D.roll(p,i,151)*40,cy=27+D.roll(p,i,114)*36
+  return '<circle cx="'+cx.toFixed(2)+'" cy="'+cy.toFixed(2)+'" r="'+(p===7?2+y:1+((i+1)%3)*.55)+'" fill="'+(tint&&p!==11?'#c23741':'#e1af65')+'" opacity=".35"/>'
+ }).join('')
+ return `<svg viewBox="0 0 100 90" class="sample-cup" aria-hidden="true">
+  <defs>
+   <clipPath id="rim${id}"><path d="M18 18 Q18 13 50 13T82 18L74 69C73 77 27 77 26 69Z"/></clipPath>
+   <linearGradient id="tile${id}"><stop stop-color="#548595" stop-opacity=".3"/><stop offset=".17" stop-color="white" stop-opacity=".25"/><stop offset=".6" stop-color="white" stop-opacity="0"/><stop offset="1" stop-color="#6d6265" stop-opacity=".35"/></linearGradient>
+   <linearGradient id="metal${id}" x1="0" x2=".17" y2="1"><stop stop-color="white"/><stop offset="1" stop-color="${lid}"/></linearGradient>
+  </defs>
+  <ellipse cx="51" cy="75" rx="34" ry="6" fill="#51402d" opacity=".13"/>
+  <g clip-path="url(#rim${id})">
+   <rect width="100" height="80" fill="#faffff" opacity=".7"/>
+   <g class="dollop">
+    <path d="M15 ${top+3}Q27 ${top-5} 49 ${top}T85 ${top}V80H15Z" fill="${base}"/>
+    ${bits}
+    ${tint?'<path d="M20 '+h+'Q30 '+(h+5)+' 46 '+h+'T83 '+h+'V80H20Z" fill="'+color+'"/><path d="M16 '+h+'Q30 '+(h+5)+' 46 '+h+'T83 '+h+'" fill="none" stroke="#fff" stroke-width="3" opacity=".5"/>':''}
+   </g>
+   <rect width="100" height="80" fill="url(#tile${id})"/><path d="M26 28L30 57" stroke="white" stroke-width="4" stroke-linecap="round" opacity=".7"/>
+  </g>
+  <path d="M18 18L26 69C27 77 73 77 74 69L82 18" stroke="#627b72" stroke-opacity=".65" stroke-width="1.6" fill="none"/>
+  <path d="M15 12Q50 -2 85 12V17Q50 30 15 17Z" fill="url(#metal${id})" stroke="${lid}" stroke-width="1.5"/>
+  <path d="M15 15Q49 26 85 15" stroke="${lid}" stroke-width="4" fill="none"/>
+  ${z===1?'<path d="M50 56C24 41 45 30 50 40C55 30 76 41 50 56" fill="#df4668" stroke="white" stroke-width="2"/>':z===2?'<path d="M38 38L50 34L62 38Q62 52 50 58Q38 52 38 38" fill="#2585ac" stroke="white" stroke-width="2"/><path d="M45 45l4 4 7-8" fill="none" stroke="white" stroke-width="3" stroke-linecap="round"/>':''}
+ </svg>`
+}
+function kitchenDoor(p){
+ const e=D.edition(s,p),n=D.recipeNotes(s,p).length
+ if(s.research?.pilot&&s.research.p===p)return note('Аня записала рецепт. Первая серия будет доступна после внедрения.')
+ if(e?.current)return seriesCard(p)
+ const info=e?.review?'Отзыв за прошлую серию · '+e.review.quality+' из 100. ':''
+ return line('lab','Пробная кухня',info+(n?'Сохранено образцов · '+n+'. Сравним?':'Соберите свой вкус для магазина. Пробы бесплатны.'),'kitchen:'+p,flag(n?'К пробам':'Письмо','yellow'))
+}
+function seriesDescription(e){
+ const facts=[]
+ if(e.quality)facts.push('Качество +'+e.quality)
+ if(e.life)facts.push('Срок хранения +1 день')
+ facts.push('Розлив на <span class="offer-sum">'+rub(Math.abs(e.change))+'</span> '+(e.change<0?'дешевле':'дороже')+' за ящик')
+ return facts.join(' · ')
+}
+// The glass and package belong to the lot, even after the next brief arrives.
+function blendLabel(p,code,id,caption){
+ const parts=D.blendParts(code)
+ const labels=parts.map((n,i)=>mixName(p,i)+' · '+mixTarget(p,parts,i).toLowerCase())
+ return '<div class="blend-name">'+glass(p,code,id)+'<div><b>'+caption+'</b>'+small(labels.join('<br>'))+'</div></div>'
+}
+function lotRecipe(l){
+ if(!l.edition)return ''
+ const e=D.edition(s,l.p),same=e?.first===l.edition
+ const code=l.blendCode??(same?e.code:null)
+ if(!D.validBlend(code))return ''
+ const msg=same?(e.review?'Оценка этой серии · '+e.review.quality+' из 100. Интерес +'+e.review.boost+' п.':
+  'После первой доставки этой серии магазин пришлет отзыв.'):'Партия сохранила вкус и упаковку прошлой серии.'
+ const offer=D.pickupInfo(s,l.p)
+ return card(blendLabel(l.p,code,'lot','Свой рецепт · день '+l.edition),small(msg),
+  !offer.why&&offer.lotId===l.id?link('sampleOffer:'+l.p,'Самовывоз · '+rub(offer.value)):'',link('lab:'+l.p,'В лабораторию'))
+}
+function seriesTrail(p,e){
+ const made=s.jobs.find(j=>j.lot?.edition===e.first&&j.lot.p===p)
+ const drive=s.jobs.find(j=>j.p===p&&j.batch?.edition===e.first)
+ const lots=s.lots.filter(l=>l.p===p&&l.edition===e.first).sort((a,b)=>a.end-b.end||a.id-b.id)
+ const n=D.sum(lots,l=>l.qty)
+ const where=drive?link('watch:'+drive.id,'В пути · следить за машиной'):
+  lots[0]?link('lot:'+lots[0].id,'На складе · '+plural(n)+' · открыть партию'):made?link('watch:'+made.id,'К конвейеру'):''
+ const status=e.review?'Покупатели оценили на '+e.review.quality+' из 100. Интерес +'+e.review.boost+' п.':
+   drive?'Первая оценка появится после доставки.':n?'На обычные заказы сначала уйдут ящики с ближайшим сроком.':
+   made?'Ждем готовые ящики.':e.enabled?'Выпустите ящик и доставьте покупателям, чтобы получить отзыв.':'Включите свой рецепт для следующей партии.'
+ return small('В серии · '+plural(e.made)+'. '+status)+where
+}
+function pickupDoor(p,e){
+ if(!e.bid)return ''
+ if(e.pickup)return small('Самовывоз для «'+D.briefShops[e.aim]+'» оформлен · день '+e.pickup+'.')
+ const a=D.pickupInfo(s,p)
+ const text='«'+a.name+'» · 1 ящик за '+rub(a.value)
+ return a.why?small(text+'. '+a.why+'.'):btn('sampleOffer:'+p,'Самовывоз · '+text,'cream-btn')
+}
+function pickupPage({p}){
+ const e=D.edition(s,p),a=D.pickupInfo(s,p)
+ if(a.why)return sheet('Самовывоз','truck',note(a.why),mainBtn('back','Назад'))
+ const tip=e.review?'Оценка серии уже получена.':'После первой доставки в карточке рецепта появится отзыв.'
+ return sheet('Ответ на письмо','truck',
+  '<div class="bench-letter">'+blendLabel(p,e.code,'pickup','«'+a.name+'»')+
+   '<p>Заберем один ящик за <b class="offer-sum">'+rub(a.value)+'</b>. Приедем сами. Оплата в <span class="offer-sum">'+eta(a.end)+'</span>.</p></div>'+
+  line('p'+p,article(p),'Партия № '+a.lotId+' · качество '+a.quality)+
+  metrics(['Выручка',rub(a.value)],['Затраты',rub(a.cost)],['С ящика',signed(a.net)])+
+  small('Цена на рынке сегодня около <span class="offer-sum">'+rub(D.quote(s,p))+'</span>. Расходы на разработку уже оплачены отдельно. '+tip)+
+  (s.orders.some(o=>o.p===p&&o.trial)?note('Для дегустации в «Доброй лавке» нужен отдельный ящик. Здесь заберут только свободный.'):'')+
+  small('Предложение действует по день '+e.until+'. Можно отказаться без штрафа.'),
+  btn('back','Назад')+mainBtn('sampleSend:'+p,'Отдать 1 ящик'),pr(p).name)
+}
+function seriesCard(p){
+ const e=D.edition(s,p)
+ if(!e?.current)return ''
+ const label=e.enabled?'Включена':'На паузе'
+ return card(row('<b>Свой рецепт · по день '+e.until+'</b>',flag(label)),
+  small(seriesDescription(e)),
+  seriesTrail(p,e),pickupDoor(p,e),
+  details('Состав серии',blendLabel(p,e.code,'blend','Образец из лаборатории')),
+  btn('toggleSeries:'+p,e.enabled?'Вернуть обычный рецепт':'Включить свой рецепт','link'))
+}
+
+function blendQuote(p,code){
+ // Simulate the same line, ingredients and tariff without touching the farm.
+ const preview={...s,editions:{...s.editions,[p]:{enabled:true,first:s.day,request:s.day,code}}}
+ const q=D.plan(preview,p)
+ return {fee:q.fee,life:q.life,quality:q.quality,missing:q.reason==='raw'||q.litres>D.raw(s)}
+}
+const mixName=(p,i)=>i===2?'Упаковка':flavors[p][i]
+const mixTarget=(p,parts,i)=>shapeLabels(p,i)[parts[i]]
+function blendTip(p,b){
+ const i=b.diff.findIndex(v=>v!==0)
+ if(i===-1)return 'Все совпало! '+(D.expert(s)?'Для запуска нужны две разные пробы.':'Можно сохранить образец.')
+ if(i===2)return 'Посмотри на крышку. Нужна упаковка «'+wrapLabels[b.aim]+'».'
+ const text=D.expert(s)?(b.diff[i]>0?'чуть меньше':'чуть больше'):'выбери «'+mixTarget(p,D.blendParts(b.target),i)+'»'
+ return mixName(p,i)+' · '+text+'.'
+}
+function blendMeter(p,parts){
+ return [0,1].map(i=>'<div class="blend-attr"><span>'+mixName(p,i)+'</span><i role="img" aria-label="'+mixTarget(p,parts,i)+'">'+
+   [0,1,2].map(n=>'<em class="'+(n<=parts[i]?'painted':'')+'"></em>').join('')+'</i></div>').join('')+
+  '<div class="wrap-chip">'+wrapLabels[parts[2]]+'</div>'
+}
+function labGlass(p,code,id,title){
+ return '<div class="mix-item"><b>'+title+'</b>'+glass(p,code,id)+blendMeter(p,D.blendParts(code))+'</div>'
+}
+function mixPanel(p,code,index){
+ const b=D.blendStats(s,p,code),codes=D.recipeNotes(s,p)
+ const picture='<div class="mix-tray">'+labGlass(p,b.target,'left','Заказ')+labGlass(p,code,'right','Проба '+testVials[index])+'</div>'
+ const tip=b.exact?'Все совпало!':blendTip(p,b)
+ const choose=[0,1,2].map(i=>{
+  const opts=shapeLabels(p,i).map((text,v)=>{
+   const c=b.parts[i]===v
+   const mark=c?' selected':D.junior(s)&&v===D.blendParts(b.target)[i]?' wanted':''
+   return '<button type="button" data-act="mixPart:'+i+':'+v+'" aria-pressed="'+c+'" class="mix-choice'+mark+'">'+text+'</button>'
+  }).join('')
+  return '<div class="blend-input"><b>'+mixName(p,i)+'</b><div role="group" aria-label="'+mixName(p,i)+'">'+opts+'</div></div>'
+ }).join('')
+ const repeated=codes.includes(code)
+ const caption=repeated?'Измени хотя бы один шаг, чтобы пробы отличались.':tip
+ const bill=blendQuote(p,code)
+ const cost='Розлив · '+rub(bill.fee)+' за ящик · '+days(bill.life)
+ return {body:picture+'<div class="blend-status'+(b.exact&&!repeated?' ideal':'')+'" aria-live="polite">'+caption+'</div>'+
+  '<div class="blend-controls">'+choose+'</div>'+small(cost),
+  bar:btn(codes.length?'benchStep:compare':'benchStep:letter',codes.length?'К пробам':'К письму')+
+   mainBtn('sampleSave',(index<codes.length?'Заменить ':'Сохранить ')+testVials[index],repeated)}
+}
+function comparePanel(p,codes){
+ const columns=codes.map((code,i)=>{
+  const b=D.blendStats(s,p,code),q=blendQuote(p,code)
+  const go=b.acceptable&&(!D.expert(s)||codes.length>1)
+  return '<div class="vial">'+labGlass(p,code,'sample'+i,'Проба '+testVials[i])+
+   flag(b.exact?'Точно!':b.acceptable?'Подходит':'Доработать',b.acceptable?'':'yellow')+
+   '<b>'+rub(q.fee)+' · '+days(q.life)+'</b>'+
+   small(b.exact?'Совпадает с письмом':blendTip(p,b))+
+   (go?mainBtn('sampleReview:'+i,'Выбрать '+testVials[i]):'')+btn('sampleEdit:'+i,'Изменить','link')+'</div>'
+ }).join('')
+ const next=codes.length===1?'<div class="vial empty-sample">'+img('lab')+'<b>Проба Б</b>'+small('Измени один шаг. Что поменяется?')+btn('sampleEdit:1','Смешать Б')+'</div>':''
+ return {body:'<div class="sample-pair">'+columns+next+'</div>'+
+  small('Сравниваем плату за розлив одного ящика и срок хранения. Утром придет новое письмо, а эти пробы освободят место следующей паре.')+
+  (D.expert(s)&&codes.length===1?note('Для заказа сравните две разные пробы. Магазин примет только точное совпадение.'):''),
+  bar:btn('benchStep:letter','К письму')+btn('back','Назад')}
+}
+
+function reviewPanel(p,code,index){
+ const a=D.seriesOffer(s,p,code)
+ const status=(a.open?'Можно выпускать уже сегодня.':'В день '+(s.day+a.time)+' можно внедрить рецепт.')+
+  ' Серия действует четыре дня. После первой продажи покупатели пришлют отзыв.'
+ const body='<div class="blend-name">'+glass(p,code,'final')+'<div><b>Проба '+testVials[index]+' · '+(a.exact?'совпала':'подходит')+'</b>'+small(seriesDescription(a))+'</div></div>'+
+  note(status)+small('«'+D.briefShops[a.aim]+'» заберет один ящик за <span class="offer-sum">'+rub(a.bid)+'</span>. Самовывоз по желанию.')+metrics(['На пробу',a.litres+' л'],['Оплата',rub(a.fee)],['Останется',rub(s.cash-a.fee)])+
+  small('Сейчас оплатите только разработку и отдадите молоко на пробу. Количество ящиков выберете в цехе. Там же увидите цену розлива с учетом скидок и минимальной платы.')+
+  (a.why?note(a.why,'warn')+(D.raw(s)-D.rawHold(s)<a.litres?link('buy:raw','Купить молоко'):'')+
+    (s.buildings.lab<Math.max(1,pr(p).lab)?link('build:lab','К строительству'):''):'')
+ return {body,bar:btn('benchStep:compare','К пробам')+(a.why?btn('lab:'+p,'В лабораторию'):mainBtn('sampleFund','За рецепт · '+rub(a.fee)))}
+}
+function kitchenPage({p,code,index,stage}){
+ const j=D.shopBrief(s,p),letter=letters[j.aim],codes=D.recipeNotes(s,p)
+ let panel
+ if(stage==='mix')panel=mixPanel(p,code,index)
+ else if(stage==='compare'&&codes.length)panel=comparePanel(p,codes)
+ else if(stage==='review'&&codes[index]!==undefined)panel=reviewPanel(p,codes[index],index)
+ else{
+  const q=blendQuote(p,j.target)
+  const goal=['Розлив до '+rub(q.fee)+' за ящик','Яркая крышка с сердцем','Хранение от '+days(q.life)][j.aim]
+  panel={body:'<div class="bench-letter"><div class="blend-name">'+glass(p,j.target,'shop')+
+    '<div><b>'+letter[0]+'</b>'+small('Письмо до конца дня')+'</div></div><p>'+letter[1]+'</p><strong>'+goal+'</strong>'+small('Купим один ящик за <span class="offer-sum">'+rub(D.briefPrice(s,p))+'</span>. Заберем сами.')+'</div>'+
+    tip(flavors[p][2])+small('Смешайте пробу по картинке. '+(D.expert(s)?'Сравните две пробы и добейтесь точного совпадения. ':'Вторую пробу можно сделать для сравнения. ')+
+    'Деньги и молоко понадобятся только при запуске.')+
+    details('Памятка технолога',small('В игре простая упаковка снижает расходы, яркая дает +2 к качеству, защитная добавляет день хранения. За точное совпадение еще +2 к качеству. Параметры и сроки условные.'),
+     link('workshop:'+p,'Как делают этот продукт')),
+    bar:btn('back','Назад')+(codes.length?mainBtn('benchStep:compare','К пробам'):mainBtn('sampleEdit:0','Смешать пробу'))}
+ }
+ return sheet('Пробная кухня','lab',panel.body,panel.bar,pr(p).name)
+}
+function kitchenVoice(){
+ const {p,code,stage,index}=view,codes=D.recipeNotes(s,p)
+ if(stage==='mix'){
+  const z=D.blendStats(s,p,code)
+  return codes.includes(code)?'labTry':z.exact?'labGood':view.edited?'labTry':'sampleColor'
+ }
+ if(stage==='compare'){
+  const accepted=codes.some(c=>D.blendStats(s,p,c).acceptable)
+  if(codes.length===1&&D.expert(s))return 'experiments'
+  if(!accepted)return codes.length===2?'sampleAgain':'labMore'
+  return codes.length===2?'labTaste':'sampleGood'
+ }
+ if(stage==='review')return s.recipes.includes(p)?'pilotCost':'labGood'
+ return letters[D.shopBrief(s,p).aim][2]
+}
+function kitchenAction(id,a,b){
+ const k=Number(a)
+ if(id==='kitchen'){
+  if(!Number.isInteger(k)||!pr(k)||s.booklet)return
+  return show('kitchen',{p:k,stage:D.recipeNotes(s,k).length?'compare':'letter'})
+ }
+ if(id==='sampleOffer'){
+  if(!['factory','lab','lot'].includes(view.id)||D.pickupInfo(s,k).why)return
+  return show('sampleOffer',{p:k})
+ }
+ if(id==='sampleSend'){
+  if(view.id!=='sampleOffer'||view.p!==k)return
+  const a=D.pickupInfo(s,k)
+  if(!a.why&&success(D.pickupSeries(s,k),'Оплата в '+eta(a.end)+' · '+rub(a.value),'truck')){
+   Valley.watchJob(s.jobs.find(j=>j.type==='sale'&&j.p===k&&j.batch?.edition===s.editions[k].first&&j.name===a.name)?.id)
+   sound('drive')
+  }
+  return
+ }
+ if(id==='toggleSeries'){
+  if(!['factory','lab'].includes(view.id)||view.p!==k)return
+  if(D.chooseSeries(s,k,!D.edition(s,k)?.enabled)){persist();hud();sound('pop');render(true)}
+  return
+ }
+ if(view.id!=='kitchen')return
+ const {p,index,code,stage}=view,codes=D.recipeNotes(s,p)
+ if(id==='benchStep'&&(['letter','compare'].includes(a)))return update({stage:a},false)
+ if(id==='sampleEdit'&&[0,1].includes(k)&&k<=codes.length){
+  const target=D.shopBrief(s,p).target
+  const initial=codes[k]??codes[0]??(target===13?3:13)
+  return update({index:k,code:initial,stage:'mix',edited:false},false)
+ }
+ if(id==='mixPart'&&stage==='mix'){
+  const next=D.mixPart(code,k,+b)
+  if(next===code)return
+  sound(k===2?'bottle':'bubble')
+  return update({code:next,edited:true})
+ }
+ if(id==='sampleSave'&&stage==='mix'&&D.saveSample(s,p,code,index)){
+  persist();sound('chime')
+  return update({stage:'compare'},false)
+ }
+ if(id==='sampleReview'&&stage==='compare'&&D.validBlend(codes[k]))return update({stage:'review',index:k},false)
+ if(id==='sampleFund'&&stage==='review'&&D.fundBlend(s,p,codes[index])){
+  persist();hud();sound('new')
+  const started=s.recipes.includes(p)
+  while(['workshop','lab','factory'].includes(historyStack.at(-1)?.id))historyStack.pop()
+  show(started?'factory':'lab',{p,n:1},true)
+  toast(started?'Ваш рецепт готов к выпуску!':'Опыт начат. Результат в день '+s.research.ready,'lab')
+ }
+}
+;
 /* game.js */
 // Browser controller. Only this layer connects player input and the simulation clock.
 'use strict'
-const pages={cupPlan,tasting,roadmap,workshop,eveChoice,yard,surplus,neighborsPage,weekResult,tour,ride,cherry,buyers,showcase,reviewPlan,team,outing,showWinner,textFarm,lineView,about,river:riverPage,village,slots,confirmSlot,restore,setup,firstCow,legacy,shop,farm,cow:cowPage,skills,renameCow:renamePage,
+const pages={sampleOffer:pickupPage,discoveries:discoveryPage,kitchen:kitchenPage,power:powerPage,book,parents,stickers,styles,intro,tinyPick,cupPlan,tasting,roadmap,workshop,eveChoice,yard,surplus,neighborsPage,weekResult,tour,ride,cherry,buyers,showcase,reviewPlan,team,outing,showWinner,textFarm,lineView,about,river:riverPage,village,slots,confirmSlot,restore,setup,firstCow,legacy,shop,farm,cow:cowPage,skills,renameCow:renamePage,
  field,mill:millPage,upgrades,build:buildPage,factory,warehouse,lot:lotPage,lab:labPage,staff:staffPage,buy:supplies,
  orders,order:orderPage,logistics,garage,planner,market,competition,cup,spot,fair,contract:contractPage,negotiate,
  mini:miniPage,result:resultPage,weather:weatherPage,event:eventPage,end:endPage,morning,finance,loan,profile,journal,manual,settings,map:directory}
@@ -19210,8 +21126,10 @@ function updateClock(){
  }else{delete el.dataset.flight;el.replaceChildren()}
 }
 function hud(){
+ if(s.booklet){document.body.classList.toggle('reduce',reduced());return}
  const e=experience(),g=guideStep()
  mapScreen.classList.toggle('reduce',reduced())
+ mapScreen.classList.toggle('guided-start',D.junior(s)&&s.day===1&&s.guide)
  document.body.classList.toggle('reduce',reduced())
  const item=(a,pic,label,title)=>btn(a,img(pic,'')+'<span>'+label+'</span>','stat',false,title)
  $('#stats').innerHTML=item('finance','coin',rub(s.cash),'Финансы · '+rub(s.cash))+item('warehouse','milk',num(D.raw(s))+' л','Молоко · '+D.raw(s)+' л')+
@@ -19233,6 +21151,7 @@ function hud(){
  $('#speed').setAttribute('aria-label',s.speed?'Скорость ×'+s.speed:'Время на паузе')
  if(journey)journeyBadge()
  Valley.render(s,journey?'':advice?g.site:'')
+ markMap(g)
 }
 function followTime(minutes,manual=false){
  if(!s)return
@@ -19267,6 +21186,7 @@ function advanceNext(){
  followTime(Math.max(1,next-D.now(s)),true)
 }
 function tick(){
+ if(s?.booklet)return
  if(journey)return journeyTick()
  if(s&&root.open&&!document.hidden&&lineClock())return lineStep()
  if(!s||root.open||document.hidden||!s.speed||s.today.minutes>=839||Valley.arriving())return
@@ -19307,6 +21227,16 @@ function act(action){
   if(!['plus','minus','view','center'].includes(id))clearJourney()
  }
  switch(id){
+ case 'touch':return bookTouch(a,b)
+ case 'stickers':return openAlbum(k)
+ case 'parents':if(s?.booklet)return show('parents',{},true);return
+ case 'returnBook':return returnToBook()
+ case 'pickMode':case 'introDone':case 'introVoice':case 'replayIntro':case 'slide':return introAction(id,a)
+ case 'tinyCow':{
+  if(view.id!=='tinyPick'||draft?.play!=='little'||![0,1,2].includes(k))return
+  const animal=D.nickname({seed:draft.seed,cows:[]},1)
+  return enterFarm(draft.slot,D.create(draft.seed,{...draft,cow:animal,breed:k,coat:k,name:'Дворик · '+animal}),true)
+ }
  case 'gotIt':
   if(view.id===a&&!s.tips.includes('help:'+a)){s.tips.push('help:'+a);persist();render(true)}
   return
@@ -19332,7 +21262,7 @@ function act(action){
  case 'setup':{
   const seed=randSeed()
   draft={name:['Ромашково','Луговая','Тихий берег'][k],seed,roll:0,cow:D.nickname({seed,cows:[]},1),breed:0,coat:0,slot:k}
-  return show('setup')
+  return show('styles')
  }
  case 'renameRandom':{
   const shop=view.id==='shop',v=shop?view:draft
@@ -19456,6 +21386,7 @@ function act(action){
   s.speed=a===undefined?({0:1,1:3,3:0})[s.speed]:k
   refresh(s.speed?'Скорость ×'+s.speed:'Время на паузе','sun');GameAudio.environment();return
  case 'skip':closePanel();followTime(k-s.today.minutes,true);return
+ case 'peekNext':if(smallJob?.id===k)return act('guide');return
  case 'fast':advanceNext();return
  case 'guide':{
   const g=guideStep()
@@ -19470,8 +21401,18 @@ function act(action){
   if(g.site)Valley.center(g.site)
   return act(g.action)
  }
+ case 'discoveries':if(D.junior(s))return show('discoveries',{index:Number.isInteger(k)?k:null});return
+ case 'stamp':
+  if(view.id==='discoveries'&&discoveryTopics[k]){
+   sound('page');return update({index:k})
+  }
+  return
+ case 'fullDetails':return update({full:!view.full},false)
  case 'toggle':
-  if(a==='motion'){s.reduce=!reduced();s.animationChoice=true}
+  if(a==='narrate'||a==='spotlight'){
+   s[a]=!(a==='narrate'?D.narrates(s):D.pointsOut(s))
+   if(s[a]&&a==='narrate'&&!audioOn)s.sound=true
+  }else if(a==='motion'){s.reduce=!reduced();s.animationChoice=true}
   else if(['guide','ambient','sound'].includes(a))s[a]=!s[a]
   audioOn=s.sound;ambienceOn=s.ambient
   if(audioOn)GameAudio.unlock()
@@ -19512,6 +21453,8 @@ function act(action){
   if(success(D.purchase(s,view.breed,name,view.coat),name+' в стаде!','cow','farm','+1'))Valley.focusCow(s.cows.at(-1).id)
   return
  }
+ case 'sampleOffer':case 'sampleSend':case 'kitchen':case 'mixPart':case 'toggleSeries':case 'benchStep':case 'sampleEdit':case 'sampleReview':case 'sampleSave':case 'sampleFund':
+  return kitchenAction(id,a,b)
  case 'workshop':return workshopStart(Number.isInteger(k)?k:p)
  case 'curd':return workshopStart(7,true)
  case 'watchTasting':
@@ -19541,8 +21484,13 @@ function act(action){
   return success(D.milk(s),'Молоковоз везет '+q+' л на завод.','milk','farm','+'+q+' л')
  }
  case 'buildNow':
-  if(success(D.build(s,a),'Бригада начала работу.','tools'))Valley.center(atSite[a],true)
+  if(success(D.build(s,a),'Бригада начала работу.','tools')){Valley.center(atSite[a],true);sound('wood')}
   return
+ case 'dryHay':{
+  const info=D.dryHayInfo(s)
+  return success(D.harvest(s,0,true),'Сено сохнет. Привезем через '+info.time+' мин. Качество '+info.quality+' из 100.','hay','field','+'+s.today.harvested+' кг')
+ }
+ case 'power':case 'tariff':case 'gridTime':case 'gridSelect':case 'waitGrid':case 'saveGrid':return powerAction(id,a)
  case 'harvest':return success(D.harvest(s),'Трактор везет сено в коровник.','hay','field','+'+s.today.harvested+' кг')
  case 'less':case 'more':case 'max':return update({n:id==='max'?k:Math.max(1,n+(id==='less'?-1:1))})
  case 'makeChoice':return update({p:k,n:1})
@@ -19634,13 +21582,15 @@ document.addEventListener('click',e=>{
  const button=e.target.closest?.('button[data-act]')
  if(!button||button.disabled||e.defaultPrevented)return
  GameAudio.unlock()
- if(button.dataset.act!=='audio'&&!button.dataset.act.startsWith('speak'))sound('click')
+ const key=button.dataset.act.split(':')[0]
+ if(!['audio','speak','speakTask','touch','slide','pickMode','mixPart','stickers','toggleSeries','sampleSave','sampleFund'].includes(key))sound('click')
  act(button.dataset.act==='build'&&button.dataset.building?'build:'+button.dataset.building:button.dataset.act)
 })
 root.addEventListener('cancel',e=>{e.preventDefault();closePanel()})
 root.addEventListener('click',e=>{if(e.target===root)closePanel()})
 root.addEventListener('change',e=>{if(e.target.dataset?.volume)persist();if(e.target.id==='rawVolume')update({n:+e.target.value})})
 root.addEventListener('input',e=>{
+ if(e.target.id==='lookHour')return exploreHour(e.target)
  const control=e.target.dataset?.volume
  if(control&&Object.hasOwn(GameAudio.presets,control)&&s){
   const value=D.clamp(Number(e.target.value),0,100)
@@ -19672,7 +21622,7 @@ document.addEventListener('keydown',e=>{
   }
   return
  }
- if(!s)return
+ if(!s||s.booklet)return
  if(e.key==='Escape'&&journey)return clearJourney('План остановлен.')
  if(e.key==='Escape')mapScreen.classList.remove('scenic')
  if(e.key==='+'||e.key==='=')act('plus')

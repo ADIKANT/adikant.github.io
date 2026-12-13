@@ -86,7 +86,7 @@ function field(){
  const a=D.harvestInfo(s),b=D.harvestInfo(s,100)
  return sheet(s.buildings.field?'Наше поле':'Общий луг','hay',
   strip('field')+metrics(['Запас',s.feed+' кг'],['Нужно',D.feedNeed(s)+' кг'],['В пути',D.reserved(s,'feed')+' кг'])+
-  feedLesson()+
+  feedLesson()+hayWeather(a)+
   (s.today.cut?note('Собрано '+s.today.harvested+' кг. Трава отрастет к утру.'):
    card(row('<b>Заготовить сено</b>',flag((a.qty===b.qty?a.qty:a.qty+'–'+b.qty)+' кг')),small('Получим корм через 22 минуты игрового времени. Сбор доступен раз в день.'),whyNote(a.why)))+
   line('hay','Купить корм','Поставщик выручит, когда одного сбора мало. Сравните цены и сроки.','buy:feed',flag('Купить'))+
@@ -150,6 +150,7 @@ function coopSizes(p,n,select,a){
 function factory({p=0,n=1,select=false,forOrder}){
  const t=pr(p),a=D.plan(s,p,n,select),raw=D.raw(s),need=a.litres>raw
  const stock=D.stock(s,p),pending=a.queue>0
+ if(simpleVisit()&&p===0&&n===1&&!select&&!a.why&&a.max===1&&!stock&&!pending)return firstFill(a)
  const reason=({recipe:'lab:'+p,limit:'end',space:'warehouse',raw:milkReady()?'watch':D.unmilked(s).length?'farm':'buy:raw',cash:'finance'})[a.reason]||'warehouse'
  const why=a.blocked.map(x=>whyNote(x.text)).join('')+(need&&milkReady()?jobLink():'')
  const fitting=a.max>0&&n>a.max
@@ -168,7 +169,7 @@ function factory({p=0,n=1,select=false,forOrder}){
   small('Цех сам докупает недостающее. Заранее заказанные материалы снижают плату за розлив.'),
   link('buy:pack','Найти поставщика'))
  return sheet(s.buildings.works?'Молокозавод':'Кооператив','plant',
-  lineWindow(p)+recipeList(p,'makeChoice')+
+  lineWindow(p)+recipeList(p,'makeChoice')+gridDoor(a,p,n)+seriesCard(p)+
   (s.orders.some(o=>o.trial&&o.p===p)?line('truck','Один ящик на пробу','Добрая лавка заберет новинку бесплатно. Отзывы помогут продажам.','order:'+s.orders.find(o=>o.trial&&o.p===p).id,flag('Сегодня','yellow')):'')+
   (isFirst()&&s.guide&&!a.why?tip('Для магазина «У дома» нужен один ящик. Соседи разольют 20 л по бутылкам и довезут до склада.'):'')+
   line('p'+p,article(p),t.pack+' в ящике',s.buildings.lab?'lab:'+p:'',flag('Есть · '+stock))+
@@ -200,7 +201,7 @@ function warehouse(){
  const raw=D.raw(s),cnt=D.boxes(s)
  const list=s.lots.slice().sort((a,b)=>a.end-b.end||a.id-b.id).map(l=>line(
   l.p===-1?'milk':'p'+l.p,l.p===-1?'Сырое молоко':article(l.p),
-  'Качество '+l.quality+' · '+(l.end===s.day?'последний день':'до дня '+l.end),
+  (l.edition?'Свой рецепт · ':'')+'Качество '+l.quality+' · '+(l.end===s.day?'последний день':'до дня '+l.end),
   'lot:'+l.id,flag(l.p===-1?l.qty+' л':plural(l.qty),l.end===s.day?'yellow':''))).join('')
  return sheet('Склад','case',
   metrics(['Молоко',raw+' / '+D.tank(s)+' л'],['Ящики',cnt+' / '+D.space(s)],['Корм',s.feed+' кг'])+
@@ -216,7 +217,7 @@ function lotPage({lotId,confirm}){
  if(!l)return warehouse()
  const raw=l.p<0
  return sheet('Паспорт партии','journal',hero(raw?'milk':'p'+l.p,'Партия № '+l.id,raw?'Молоко с фермы':article(l.p),raw?l.qty+' л':plural(l.qty))+
-  card(count('Поступила','День '+l.day),count('Годна по','День '+l.end),count('Качество',quality(l.quality)),
+  lotRecipe(l)+card(count('Поступила','День '+l.day),count('Годна по','День '+l.end),count('Качество',quality(l.quality)),
    l.fat?count('Жирность сырья',num(l.fat)+'%'):'',count('Себестоимость',rub(l.cost)),count('За '+(raw?'литр':'ящик'),rub(l.cost/l.qty)))+
   (l.end===s.day?note('Сегодня последний день. Вечером спишем остаток на сумму до '+rub(l.cost)+'.','warn'):'')+
   (l.sources?.length?note('Откуда молоко · '+l.sources.map(safe).join(', ')):'')+

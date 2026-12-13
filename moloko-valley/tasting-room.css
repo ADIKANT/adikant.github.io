@@ -1,0 +1,56 @@
+/* Tasting counter. The preview works at touch scale, including in offline files. */
+.bench-letter{padding:12px 17px 18px;border:1px solid #eed183;border-radius:18px;background:linear-gradient(155deg,#fffef5,#fff1bd);box-shadow:0 3px 0 #f0d89bab,inset 0 1px white}
+.blend-name{display:flex;gap:10px;align-items:center}
+.blend-name>b,.blend-name>div>b{font-size:1.16rem}
+.blend-name>div{min-width:0;display:grid;gap:4px}
+.bench-letter p{margin:3px 0 6px}
+.bench-letter strong{color:#88440c}
+.blend-name .sample-cup{flex:none;width:83px}
+.sample-cup{display:block;height:auto;width:clamp(76px,23vw,106px)}
+.mix-tray,.sample-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.mix-item,.vial{display:flex;flex-direction:column;align-items:center;border-radius:18px;border:1px solid #b1dba0;background:linear-gradient(160deg,#f0fbd8,#f0ffee);padding:9px 9px 8px;min-width:0}
+.mix-item>b,.vial>b{font-size:1rem}
+.mix-item:first-child{background:linear-gradient(150deg,#e2f4ff,#f0fafc);border-color:#b2d5e0}
+.mix-tray>.mix-item+div .dollop{transform-origin:center 78px;animation:dollop .55s cubic-bezier(.3,1.6,.44,.87) both}
+@keyframes dollop{0%{transform:scaleY(.68) skew(2deg)}56%{transform:scaleY(1.08) skew(-1deg)}100%{transform:none}}
+.blend-attr{font-weight:680;line-height:1.24;font-size:.85rem;width:100%;min-height:21px;display:flex;align-items:center;justify-content:space-between;gap:4px}
+.blend-attr i{display:flex;gap:2px}
+.blend-attr em{border-radius:4px;width:clamp(9px,2.8vw,16px);height:12px;background:#1b4d3a1a}
+.blend-attr em.painted{background:#279459;box-shadow:0 -2px #166b38 inset}
+.mix-tray>.mix-item:first-child .painted{background:#198fc1;box-shadow:0 -2px #176b86 inset}
+.wrap-chip{margin-top:3px;padding:2px 7px;border-radius:10px;background:#fffefaab;font-size:.86rem;font-weight:710}
+.blend-status{font-size:.95rem;font-weight:710;color:#84440c;background:#fff3cc;border-radius:14px;padding:10px 12px}
+.blend-status.ideal{color:#1d6835;background:#d7f2cb}
+.blend-controls{display:grid;gap:9px}
+.blend-input>div{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:4px}
+.mix-choice{min-height:44px;border-radius:15px;background:#fffffc;border:1px solid #d3dac5;box-shadow:0 2px #dfe6ce;font-size:.91rem;padding:4px 2px;color:#32533c}
+.mix-choice.selected{background:#247a44;color:white;border-color:#2b7a43;box-shadow:0 2px #124c32}
+.mix-choice.wanted{box-shadow:inset 0 0 0 2px #fab63b,0 2px #e89c24;background:#fff3c9}
+.vial{gap:8px;background:white;border-color:#dae0c9;box-shadow:0 3px #e3e8d1;text-align:center}
+.vial .mix-item{width:100%;background:transparent;border:0;padding:0}
+.vial .flag{font-size:.86rem}
+.vial small{flex:1}
+.vial>button{width:100%;padding:9px 2px;font-size:.96rem}
+.empty-sample{justify-content:center;align-self:stretch;background:#f1f5e4;border:1.5px dashed #abc799}
+.empty-sample small{flex:none}
+.empty-sample img{width:64px;height:64px}
+@media(max-width:380px){
+ .mix-item,.vial{padding:7px}
+ .sample-pair,.mix-tray{gap:6px}
+ .blend-attr{font-size:.77rem}
+ .blend-attr i{gap:1px}
+ .mix-choice{font-size:.81rem}
+ .mix-item>b,.vial>b{font-size:.92rem}
+}
+@media(max-height:680px){
+ .sample-cup{width:64px}
+ .blend-controls{gap:7px}
+ dialog[data-view=kitchen] .content{gap:9px}
+}
+@media(max-height:470px) and (min-width:640px){
+ .mix-tray .sample-cup{width:48px}
+ .mix-tray>.mix-item{display:grid;grid-template-columns:55px auto;padding:7px;gap:0 4px}
+ .mix-tray>.mix-item>.sample-cup{grid-row:2/5}
+ .mix-tray>.mix-item>b{grid-column:1/-1;text-align:center}
+}
+.offer-sum{white-space:nowrap}

@@ -108,15 +108,91 @@ const GameAudio=(()=>{
   g.gain.exponentialRampToValueAtTime(.00001,t+dur)
   o.connect(g).connect(channels.fx);o.start(t);o.stop(t+dur+.01)
  }
+ // Short foley uses one reusable grain, resonant filters and gently detuned
+ // partials. No extra audio file, game state or gameplay RNG is involved.
+ let grain=null
+ function rustle(start,end,length,amount,delay=0,pan=0,resonance=1.35){
+  if(!ac.createBuffer||!ac.createBiquadFilter)return
+  if(!grain){
+   grain=ac.createBuffer(1,Math.ceil(ac.sampleRate*.58),ac.sampleRate)
+   const a=grain.getChannelData(0)
+   for(let i=0;i<a.length;i++)a[i]=Math.random()*2-1
+  }
+  const t=ac.currentTime+.003+delay,source=ac.createBufferSource(),filter=ac.createBiquadFilter(),g=ac.createGain()
+  const pos=ac.createStereoPanner?.()
+  source.buffer=grain;filter.type='bandpass'
+  filter.frequency.setValueAtTime(start,t);filter.frequency.exponentialRampToValueAtTime(end,t+length)
+  filter.Q.value=resonance
+  g.gain.setValueAtTime(.0001,t);g.gain.linearRampToValueAtTime(amount,t+Math.min(.058,length*.29))
+  g.gain.exponentialRampToValueAtTime(.0001,t+length)
+  source.connect(filter);filter.connect(g)
+  if(pos){pos.pan.value=pan;g.connect(pos);pos.connect(channels.fx)}
+  else g.connect(channels.fx)
+  source.start(t,Math.random()*.041,length)
+ }
+ function clink(hz,level=.061,at=0,dur=.57){
+  for(const [ratio,amount,decay] of [[1,1,1],[2.012,.29,.55],[3.78,.076,.24]]){
+   key(hz*ratio,hz*ratio*.999,dur*decay,level*amount,at)
+  }
+ }
+ function glug(hz,level,offset){
+  key(hz,hz*2.36,.131,level,offset)
+  key(hz*1.91,hz*3.52,.091,level*.27,offset)
+ }
+ function foley(id){
+  const r=.94+Math.random()*.12
+  switch(id){
+   case 'page':
+    rustle(1140,3840,.182,.108,0,-.23)
+    rustle(2480,615,.282,.136,.095,.26)
+    key(228,141,.127,.036,.178,'triangle');break
+   case 'wash':
+    rustle(3650,2410,.506,.107,0,-.19,.63);rustle(1800,3614,.373,.083,.21,.19,.64)
+    for(let i=0;i<6;i++)glug((275+Math.random()*330)*r,.026,i*.097)
+    break
+   case 'bubble':glug(348*r,.074,0);glug(503*r,.048,.084);break
+   case 'pop':glug(296*r,.074,0);break
+   case 'gold':clink(1318,.044,0,.62);clink(1760,.034,.067,.51);break
+   case 'bell':clink(880*r,.069,.02,.88);clink(884*r,.022,.018,.86);break
+   case 'chime':
+    ;[587,740,880,1175].forEach((n,i)=>clink(n,.063,i*.092,.84));break
+   case 'try':key(392,348,.21,.063);key(330,392,.29,.053,.104);break
+   case 'bottle':
+    glug(235*r,.066,0);rustle(1536,880,.24,.115,.022,.13)
+    clink(1035*r,.042,.123,.54);clink(1540*r,.024,.154,.47);break
+   case 'shop':clink(1046.5,.062,0,.62);clink(783.99,.064,.187,.89);break
+   case 'turn':
+    for(let i=0;i<3;i++){
+     rustle(515,740,.235,.113,.18*i,-.24+.22*i)
+     key(175+8*i,96,.21,.048,i*.18,'triangle')
+    }
+    break
+   case 'beep':
+    for(const offset of [0,.183])for(const hz of [392,493.88])key(hz*.976,hz,.27,.044,offset,'triangle')
+    break
+   case 'brush':
+    rustle(1300,543,.32,.123,.03,-.12)
+    rustle(910,1360,.212,.082,.18,.21);break
+   case 'tap':case 'click':key(463*r,252*r,.081,.042);break
+   case 'wood':
+    for(const i of [0,1,2]){
+     key(232+i*42,131,.125,.067,.161*i,'triangle');rustle(940,620,.103,.211,.161*i)
+    }
+    break
+   default:return false
+  }
+  return true
+ }
  function effect(id,cow=0){
   if(!audioOn||document.hidden)return
   if(!ac)unlock()
   if(!ac||!volume('fx'))return
+  if(foley(id))return
   let sample='',amount=.41
   switch(id){
    case 'moo':
     if(ac.currentTime-lastMoo<(priorCow===cow?2.1:.72))return
-    lastMoo=ac.currentTime;priorCow=cow
+    lastMoo=ac.currentTime;priorCow=cow;foley('brush')
     moo=moo?(moo+Math.floor(Math.random()*3))%4+1:1+Math.floor(Math.random()*4)
     sample='moo-'+moo;amount=moo===3?.49:.56;break
    case 'new':case 'success':case 'sell':
@@ -230,7 +306,7 @@ const GameAudio=(()=>{
  }
  // The practice drive has its own clock. Only a rolling truck makes
  // engine noise, including the last stretch on the result card.
- let roll=null
+ let roll=null,bookDrive=null,bookStart=0
  function motor({from,to,duration}){
   if(!ac||!audioOn||document.hidden)return
   roll={from,to,duration,at:performance.now()*.001}
@@ -254,19 +330,26 @@ const GameAudio=(()=>{
    playing=true;zero=ac.currentTime;terrainUntil=zero+2
   }
   // Prioritise small effects and speech until the first landscape arrives.
-  const loading=ac.currentTime<terrainUntil&&typeof Terrain!=='undefined'&&!Terrain.ready(s)
+  const loading=!s.booklet&&ac.currentTime<terrainUntil&&typeof Terrain!=='undefined'&&!Terrain.ready(s)
   const t=performance.now()*.001
   const w=D.sky(s,t),dark=w.night>.29,storm=!!(w.rain||w.snow)
-  const inside=['cow','farm','factory','lineView','lab','workshop','warehouse'].includes(view.id)||view.id==='mini'&&['milk','lab','load','trade'].includes(activity?.kind)
+  const page=view.id==='book'?s.booklet?.page:''
+  const inside=['wash','milk','fill','berry','pack'].includes(page)||['cow','farm','factory','lineView','lab','kitchen','workshop','warehouse'].includes(view.id)||view.id==='mini'&&['milk','lab','load','trade'].includes(activity?.kind)
   const p=view.job,openJob=p&&!view.hold&&D.now(s)>=p.start&&D.now(s)<p.end&&s.today.minutes<839
   const live=!root.open&&s.today.minutes<839&&s.speed!==0
   const truck=live&&s.jobs.find(j=>j.start<=D.now(s)&&j.end>D.now(s)&&j.type!=='make')
   if(roll&&(t>=roll.at+roll.duration||view.id!=='mini'&&view.id!=='result'))roll=null
   const rolling=roll&&(view.id==='mini'&&activity?.kind==='drive'||view.id==='result'&&currentResult?.kind==='drive')
-  const engine=rolling||view.id==='ride'&&openJob||truck
+  const inWindow=!root.open&&!!smallJob
+  const story=(page==='shop'||inWindow&&!smallJob.line)&&!reduced()
+  const tripView=inWindow?smallJob:view
+  if(!story)bookDrive=null
+  else if(bookDrive!==tripView){bookDrive=tripView;bookStart=t}
+  const seconds=inWindow?5:4,onRoad=story&&t-bookStart<seconds
+  const engine=onRoad||rolling||view.id==='ride'&&openJob||truck
   const job=view.id==='ride'?p:truck
   const u=rolling?Math.min(1,Math.max(0,(t-roll.at)/roll.duration)):0
-  const position=rolling?(roll.from+(roll.to-roll.from)*u*u*(3-2*u))/540:job?(D.now(s)-job.start)/Math.max(1,job.end-job.start):.5
+  const position=onRoad?(t-bookStart)/seconds:rolling?(roll.from+(roll.to-roll.from)*u*u*(3-2*u))/540:job?(D.now(s)-job.start)/Math.max(1,job.end-job.start):.5
   desired.clear()
   if(!loading){
    const wet=w.rain||0
@@ -285,14 +368,15 @@ const GameAudio=(()=>{
     stem('fx-birds','nature',birds*(.94+.24*Math.sin(t*.107)),.971+w.season*.018,.31*Math.sin(t*.095))
    }
   }
-  const near=view.id==='ride'||rolling
-  const speed=rolling?.81+.31*Math.sin(u*Math.PI)/roll.duration:(job?.route==='fast'?1.055:job?.origin==='field'?.855:.946)+.06*Math.sin(position*Math.PI)
+  const near=onRoad||view.id==='ride'||rolling
+  const speed=onRoad?.82+.223*Math.sin(Math.PI*position):rolling?.81+.31*Math.sin(u*Math.PI)/roll.duration:(job?.route==='fast'?1.055:job?.origin==='field'?.855:.946)+.06*Math.sin(position*Math.PI)
   stem('fx-engine','fx',engine?(rolling?.14+.086*Math.sin(u*Math.PI):near?.183:.124):0,speed,near?(position-.5)*.45:.14)
   stem('fx-mill','fx',view.id==='mill'||activity?.kind==='mill'?.22:0,.89+.077*w.wind)
-  stem('fx-pour','fx',view.id==='lineView'&&openJob?.135:0)
+  stem('fx-pour','fx',view.id==='lineView'&&openJob?.135:inWindow&&smallJob.line?.085:0)
   if(volume('fx')){
-   if(['cow','farm','yard'].includes(view.id))for(let i=1;i<=4;i++)buffer('fx-moo-'+i)
-   if(activity?.kind==='milk')buffer('fx-milk')
+   if(['cow','farm','yard'].includes(view.id)||page==='stroke')for(let i=1;i<=4;i++)buffer('fx-moo-'+i)
+   if(activity?.kind==='milk'||['wash','milk'].includes(page))buffer('fx-milk')
+   if(page==='ride'){buffer('fx-start');buffer('fx-engine')}
   }
   for(const [k,loop] of loops){
    if(!loop)continue
@@ -303,7 +387,7 @@ const GameAudio=(()=>{
     loops.delete(k);decoded.delete(k)
    }
   }
-  timer=setTimeout(environment,rolling?105:loading?160:w.rain&&ambienceOn&&volume('nature')?288:volume('music')?835:1750)
+  timer=setTimeout(environment,rolling||onRoad?105:loading?160:w.rain&&ambienceOn&&volume('nature')?288:volume('music')?835:1750)
  }
  function speechState(on){
   for(const b of document.querySelectorAll('button[data-act^="speak"]')){
@@ -356,6 +440,11 @@ const GameAudio=(()=>{
   narrating.node=node
   node.source.onended=end
  }
- return {unlock,effect,motor,environment,stopVoice,speak,localVoice,presets,mix}
+ function syncVoice(target){
+  if(!narrating)return
+  if(target!==narrating.target)stopVoice()
+  else speechState(true)
+ }
+ return {unlock,effect,motor,environment,stopVoice,speak,localVoice,presets,mix,syncVoice}
 })()
 function sound(name,id){GameAudio.effect(name,id)}

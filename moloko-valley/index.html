@@ -28,8 +28,8 @@ document.addEventListener('error',event=>{
  else resume()
 },true)
 </script>
-<link rel="stylesheet" href="valley-game.css?v=3.3.0.97e1b80ea93d">
-<script defer src="valley-game.js?v=3.3.0.51353da99c2f"></script>
+<link rel="stylesheet" href="valley-game.css?v=3.4.0.f5a2e9ba401b">
+<script defer src="valley-game.js?v=3.4.0.aa87d12e488a"></script>
 </head>
 <body>
 <section id="welcome" aria-label="Главное меню">
@@ -45,7 +45,7 @@ document.addEventListener('error',event=>{
 <main id="screen" hidden aria-label="Молочная долина">
  <div id="camera">
   <div id="world">
-   <img id="valley" data-season="0" src="assets/land-spring-quick.webp" fetchpriority="low" alt="Долина с рекой, пастбищем, полями и деревенским магазином" draggable="false" >
+   <img id="valley" loading="lazy" data-season="0" src="assets/land-spring-quick.webp" fetchpriority="low" alt="Долина с рекой, пастбищем, полями и деревенским магазином" draggable="false" >
    <div id="additions"></div>
    <canvas id="life" aria-hidden="true"></canvas>
    <div id="targets"></div>

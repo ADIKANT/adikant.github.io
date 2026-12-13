@@ -193,9 +193,10 @@ function create(kind,c={}){
   break
  }
  case 'milk':
-  m.manual=Boolean(c.reduced)
+  m.manual=Boolean(c.reduced||c.untimed)
   m.trust=clamp(int(m.cow.trust,50),0,100)
   m.hand=50;m.machine=!!c.machine;m.gold=0;m.cups=0;m.held=false
+  m.hands=!!c.untimed&&!m.machine;m.strokeTime=0;m.lockedPress=null
   m.training=c.teachMilk?1:m.machine?3:0
   m.rhythm=Array.from({length:milkSteps},(_,i)=>i%2?70+rng(9):22+rng(9))
   break
@@ -292,13 +293,19 @@ function press(m,action){
    }
    return
   }
+  if(action==='hands'&&!m.machine){
+   m.hands=!m.hands;m.held=false;m.grip=null;m.strokeTime=0;m.feedback=''
+   return
+  }
   if(action==='mode'&&!m.c.reduced){
    m.manual=!m.manual
    m.hand=50
    return
   }
   if(!confirm)return
-  const diff=abs((m.grip??milkPosition(m,m.t))-milkGoal(m))
+  // In the hand game a tap always works. A comfortable squeeze earns
+  // the same optional gold bonus as a precise stop on the slider.
+  const diff=m.hands?(m.c.reduced||m.strokeTime>=.32?0:8):abs((m.grip??milkPosition(m,m.t))-milkGoal(m))
   m.grip=null
   const score=percent(100-3*max(0,diff-milkWidth(m)))
   scores.push(score)
@@ -407,7 +414,8 @@ const shapes={
  box:'<path fill="#edb75a" d="M3 12L23 5 45 12V36L23 44 3 36Z"/><path d="M23 20 45 12V36L23 44Z" fill="#b4703b"/><path d="M3 12L23 5 45 12 23 20Z" fill="#ffdc83"/><path d="M13 9 34 16V26" stroke="#fff0b8" fill="none" stroke-width="5"/>'
 }
 const foodIcons=['hay','carrot','apple']
-const icon=k=>'<svg aria-hidden="true" class="mini-icon" viewBox="0 0 48 48">'+shapes[k]+'</svg>'
+const icon=k=>foodIcons.includes(k)&&typeof asset==='function'&&!document.body?.classList?.contains?.('missing-toys')?
+ '<span class="mini-icon mini-fruit" aria-hidden="true" style="background-position:'+({hay:0,apple:100/3,carrot:200/3})[k]+'% 0"></span>':'<svg aria-hidden="true" class="mini-icon" viewBox="0 0 48 48">'+shapes[k]+'</svg>'
 function button(key,body,cls='',disabled=false,aria='',picked){
  return '<button type="button" data-mini="'+key+'" class="mini-btn '+cls+'"'+
   (disabled?' disabled':'')+(aria?' aria-label="'+text(aria)+'"':'')+(picked==null?'':' aria-pressed="'+picked+'"')+'>'+body+'</button>'
@@ -478,12 +486,23 @@ function milkPanel(m){
   button('prepare',m.machine?'Установить аппарат':'Начать дойку','mini-main')+smallSkip
  if(m.training===3)return label('Закрепите четыре стакана')+row([0,1,2,3].map(i=>button('pick'+i,(m.cups&1<<i)?'✓':String(i+1),'mini-cup',!!(m.cups&1<<i),'Стакан '+(i+1))))+smallSkip
  const hand=m.scores.length%2?'Правая':'Левая'
+ if(m.hands){
+  const keys=['Левая','Правая'].map((name,i)=>{
+   const active=i===m.scores.length%2
+   return button(active?'next':'rest',icon('drop')+'<span>'+name+'</span>','squeeze'+(active?' live':''),!active,name+' рука')
+  }).join('')
+  return progress(m,'Капля',milkSteps)+prompt('Руки работают по очереди. Сожмите и отпустите каплю.')+
+   '<div class="two-hands">'+keys+'</div>'+
+   note(m,m.c.reduced?'Нажимайте на активную каплю.':'Удерживайте до золотого блеска, и молока будет чуть больше.')+
+   pair(button('explain','Как доить?','mini-text'),button('hands','Со шкалой','mini-text'))
+ }
  return progress(m,m.machine?'Пульс':'Такт',milkSteps)+prompt(m.manual?'Передвиньте каплю в зеленую полоску. Затем нажмите кнопку.':m.machine?'Включайте импульс, когда капля в зеленой полоске.':'Нажмите, когда капля в зеленой полоске. Сожмите и отпустите.')+
  '<div class="mini-sync">'+gauge(from,d*2,milkPosition(m,m.t),m.manual,true)+
  (m.manual?line('<span>Цель '+from+'–'+to+'</span><output data-read="hand">'+m.hand+'</output>'):'')+
  '</div>'+note(m,'Желтая серединка дает до 3% молока сверху. Чем больше доверие, тем легче попасть.')+
  primary(m.machine?'Дать импульс':hand+' рука · Сжать')+
- pair(button('explain','Как доить?','mini-text'),m.c.reduced?'':button('mode',m.manual?'Вернуть ритм':'Без таймера','mini-text'))
+ '<div class="milk-options">'+button('explain','Как доить?','mini-text')+(m.machine?'':button('hands','Две руки','mini-text'))+
+  (m.c.reduced?'':button('mode',m.manual?'В ритме':'Без таймера','mini-text'))+'</div>'
 }
 function millPanel(m){
  const speed=rpm(m),target=ideal(m)
@@ -845,74 +864,196 @@ function glass(g,x,y,scale,level,fill,t,kind){
  }
  g.restore()
 }
-// A magnified teaching view. Fingers close in order, with no downward pulling.
-function milk(g,m,age){
- const t=m.t,n=m.scores.length,show=m.training===2
- const pumping=m.flash==='next'&&n>0&&age<.8,flow=(n-(pumping?1-clamp(age/.58):0))/milkSteps
- const side=m.held?n%2:(n+1)%2,pulse=m.held?clamp((t-m.heldAt)*5):pumping?max(0,1-age*2.2):0
- PastureArt.cow(g,int(m.cow.id),167,184,1.44,t,1,0,0,0,pumping&&m.success,m.cow,'milk')
- g.save();g.translate(386,101)
- oval(g,0,3,106,103,'#40382448')
- oval(g,0,0,104,103,'#fff4cf')
- oval(g,0,0,99,98,grad(g,0,-98,0,94,'#2d6e74','#80b3ae','#ffe0a8'))
- g.beginPath();g.arc(0,0,98,0,2*PI);g.clip()
- const peach=grad(g,-44,0,57,0,'#c15c55','#fdaf8e','#ffd2ad','#ea9276','#c26459')
- const metal=grad(g,-45,0,46,0,'#475f70','#e7fcfc','#84adbc','#b9d6de','#fcfbeb','#578596')
- for(let i=0;i<4;i++){
-  const x=[-41,41,-20,20][i],a=i<2?7:9,y=i<2?-57:-48
-  box(g,x-a,y,a*2,36,a,peach,'#ad5a4b',1.3)
- }
- shape(g,'M-80 -108Q-80 -50 -47 -41Q-34 -38 -25 -43Q-7 -32 10 -42Q34 -35 49 -44Q75 -52 80 -108Z',peach,'#af6052',1.7)
- shape(g,'M-96 -113L-98 -58Q-72 -49 -68 -74Q-38 -83 -18 -73Q18 -62 47 -71Q89 -63 89 -54L106 -112Z','#fff7df')
- shape(g,'M-68 -107L-37 -76Q-14 -66 13 -79Q36 -83 57 -76L74 -105Z','#51443d')
- if(m.training===1){
-  g.save();g.translate(46*sin(3*t),-25+4*cos(4*t));g.rotate(.21)
-  box(g,-24,-17,48,34,6,'#ebfbff','#6599b1',2)
-  for(let y=5;y<14;y+=4)stroke(g,-22,y,22,y,'#41a0c3',2)
+// Milk is drawn from live joint positions. All contours are local to a single
+// hand and mirrored, so the thumb meets the top first and the palm never pulls down.
+const easeMilk=x=>clamp(x)**2*(3-2*clamp(x))
+function milkingHand(g,d,close,t){
+ const ink='#28596c',c=easeMilk(close),open=1-c
+ g.save();g.scale(d,1)
+ g.translate(28+open*8,68+open*(1.35*sin(t*2.1+d)))
+ const glove=grad(g,0,-24,-1,33,'#e7ffff','#9edee6','#61b9ce','#3392b2','#2e718b')
+ // Sleeve, placket, folded cuff and palm behind the fingers.
+ shape(g,'M49 2 C79 -1 112 14 169 47 L166 102 Q127 75 92 56 Q59 39 37 36 Z',grad(g,67,3,50,50,'#ffed9d','#ffbc44','#de7620','#a95322'),'#99441f',1.8)
+ shape(g,'M104 19Q92 34 95 54M119 27Q107 39 109 64M66 28Q98 31 154 73',null,'#8d391c44',3)
+ shape(g,'M114 32Q141 41 160 56M88 17Q79 18 80 39',null,'#fff7b36c',3)
+ shape(g,'M-4 -15 Q9 -30 32 -14 Q44 -6 69 -5 Q81 -1 76 14 L65 40 Q60 46 38 32 Q24 30 7 26 Q-9 19 -16 -2 Q-16 -12 -4 -15Z',glove,ink,2)
+ shape(g,'M49 0Q58 2 58 9M48 5Q49 8 49 11M35 26Q45 22 51 24',null,'#3486a37f',1.6)
+ shape(g,'M72 -8 Q80 -7 88 -1 Q94 4 85 23 Q81 40 70 49 Q59 45 54 40 Q65 27 66 10Q67 -4 72 -8Z',glove,ink,1.7)
+ shape(g,'M75 -4Q83 -2 85 2Q82 18 73 30',null,'#e6ffff',1.6)
+ // Four individually hinged fingers. Tip overlap hides the teat in a full grip.
+ for(let i=3;i>=0;i--){
+  const bend=easeMilk((close-i*.125)*1.9)
+  const x=-4+7*i/3+(1-bend)*(7+i*2)-5*bend
+  g.save();g.translate(x,-12+i*11.2);g.rotate(-.06+(.19-.095*i)*(1-bend)-bend*.065)
+  g.scale((i===3?.77:1)*(.86+.12*bend),i===3?.91:1)
+  shape(g,'M37 3Q36 -5 28 -6Q18 -8 4 -6C-5 -5 -8 1 -5 6Q-2 11 7 10L25 11Q36 11 37 3Z',
+   grad(g,0,-7,0,11,'#edffff','#b9eef3','#81cfde','#469bb8','#347998'),ink,1.4)
+  shape(g,'M0 -2Q5 -4 16 -3',null,'#fff9',1.7)
+  shape(g,'M16 9Q18 6 16 2M21 8L21 5',null,'#318aa77d',1.3)
   g.restore()
  }
- // The visible opening rises as milk accumulates in the pail.
- shape(g,'M-47 45L-37 89Q0 100 37 89L47 45Z',metal,'#415d71',2)
- oval(g,0,45,47,13,'#e8f7f0');oval(g,0,45,43,10,'#466474')
- if(flow||pumping)oval(g,0,50-flow*5,30+12*flow,5+4*flow,'#fff9e9')
- stroke(g,-37,78,37,78,'#557286',2)
- if(m.machine&&m.training!==1){
-  for(let i=0;i<4;i++){
-   const x=[-41,41,-20,20][i],engaged=m.training!==3||!!(m.cups&(1<<i))
-   const y=(i<2?-45:-35)+(engaged?0:19)
-   stroke(g,x,y+20,x*.3,29,'#345d6b',7)
-   stroke(g,x,y+20,x*.3,29,pumping?'#f7fef3':'#74a4b7',4)
-   box(g,x-8,y,16,29,6,grad(g,x-8,0,x+8,0,'#5a7187','#fff','#81969f'),'#344858',1.5)
-   box(g,x-9,y-2,18,7,3,!engaged?'#ffb53d':pulse>.2?'#52e897':'#223f4e')
-  }
-  box(g,-18,23,36,13,6,metal,'#4f6770')
+ // The thumb lies obliquely over the index finger.
+ g.save();g.translate(6-10*easeMilk(close*2.2),-19)
+ g.rotate(-.49*.5+c*.23)
+ shape(g,'M32 16 Q27 11 22 9L5 6C-5 5 -7 -5 0 -9Q7 -12 22 -6Q37 -3 42 9 Q47 24 39 26Z',glove,ink,1.5)
+ shape(g,'M1 -5 Q8 -8 21 -2',null,'#f4ffffbb',2.5)
+ shape(g,'M15 4 Q17 1 15 -3',null,'#3595a775',1.4)
+ g.restore();g.restore()
+}
+function dairyPail(g,level,t,impact,showCup){
+ const top=showCup?134:147
+ const metal=grad(g,-73,0,73,0,'#29495f','#a5beca','#ecf7fc','#7598b1','#e4f5f4','#8ea8b8','#fffefa','#537184','#324b62')
+ g.save();g.translate(0,top)
+ if(showCup)g.scale(.64,.86)
+ shadow(g,0,48,88,13)
+ shape(g,'M-67 -1L-54 44 C-49 58 49 58 54 44L67 -1Z',metal,'#294a5a',2.2)
+ shape(g,'M-56 39Q-8 55 55 39M-59 28Q-7 43 59 28',null,'#28475e75',2)
+ shape(g,'M-56 41Q-8 57 55 41M-59 30Q-7 45 59 30',null,'#f8ffffb3',1.5)
+ for(const d of [-1,1]){
+  oval(g,61*d,16,6,8,'#243f53')
+  oval(g,61*d,14,4,6,metal)
  }
- if(!m.machine&&m.training!==1){
-  for(const d of [-1,1]){
-   const hand=Number(d>0),closing=show?max(0,sin(t*3.3+d*PI*.5)):hand===side?pulse:0
-   const gloved=grad(g,0,-38,0,4,'#e0fcff','#8bd3e0','#378ea2')
-   g.save();g.scale(d,1)
-   box(g,51,-20,59,27,9,'#ffa536','#905324',2)
-   box(g,30,-34,48,36,14,gloved,'#2d7a8b',1.6)
-   for(let i=0;i<4;i++){
-    const x=23-clamp(closing*1.6-.18*i)*12+i*1.4
-    box(g,x,-37+8*i,50-x,10,5,gloved,'#2d7a8b',1.2)
-   }
-   box(g,40,-41,14,25,6,gloved,'#2d7a8b',1.2)
-   g.restore()
+ oval(g,0,.5,68,15.8,'#375065');oval(g,0,0,67,14,metal)
+ oval(g,0,0,62,11.1,grad(g,-59,0,59,0,'#486878','#1f374b','#67808b'))
+ g.save();g.beginPath();g.ellipse(0,0,61.8,11,0,0,PI*2);g.clip()
+ const y=(1-level)*11+1
+ if(level>0||impact>.1){
+  oval(g,0,y,51+10*level,7+3.1*level,'#fdf7dc')
+  oval(g,0,y-.65,49+7*level,5+3*level,'#fffef8')
+  for(let k=0;k<9;k++){
+   const a=k*2.36,b=sin(t*3+k)
+   oval(g,(26+k*3)*cos(a),y+sin(a)*(4.5+b),1.6+b*.5,.95,'#8aa2b75e')
   }
- }
- if(pumping||show){
-  const stream=m.machine?0:20*((show?cos(t*3.3)>0:side)?1:-1)
-  const u=m.machine?32:-9,v=show?1:clamp(age*6)
-  if(show||age<.44)stroke(g,stream,u,stream*.5,u+(45-u)*v,'#fffef7',4)
-  if(v>=1)for(let i=0;i<6;i++){
-   const q=((show?t:age)*2.6+i*.17)%1
-   oval(g,stream*.5+(i%2?1:-1)*(7+3*i)*q,45-11*sin(PI*q),1.7,2.1,'#fff')
+  if(impact){
+   g.strokeStyle='#afcfdb9c';g.lineWidth=1.25
+   g.beginPath();g.ellipse(0,y,12+(t*24%24),2.3+(t*8%4),0,0,PI*2);g.stroke()
   }
  }
  g.restore()
- if(m.gold&&pumping)shine(g,446,139,7)
+ // The handle sits in front, held by rivets at both sides.
+ shape(g,'M-61 16 C-47 51 47 51 61 16',null,'#365468',3.9)
+ shape(g,'M-61 15 C-47 49 47 49 61 15',null,'#eeffff',1.7)
+ shape(g,'M-18 41Q0 45 18 41',null,'#774225',8.8)
+ shape(g,'M-17 40Q0 43 17 40',null,'#d6883c',6.3)
+ shape(g,'M-14 39Q0 41 14 39',null,'#ffd38c',1.8)
+ g.restore()
+}
+function jet(g,from,x,y,pressure,clock){
+ if(pressure<=0)return
+ // Front and tail travel with a short delay. Falling milk gathers speed.
+ const end=clamp(clock/.155),tail=clamp((clock-.33)/.19)
+ if(tail>=end)return
+ const sx=q=>x*(1-.54*q)+.53*sin(q*6+clock*11)
+ const sy=q=>from+(y-from)*(.39*q+.61*q*q)
+ const w=(1+pressure*3.1)*(.85+.15*sin(clock*11))
+ for(let k=0;k<7;k++){
+  const f=tail+(end-tail)*k/7,l=tail+(end-tail)*(k+1)/7
+  stroke(g,sx(f),sy(f),sx(l),sy(l),'#fdf9ec',w*(1-.38*f))
+ }
+ if(clock<.13)return
+ for(let i=0;i<10;i++){
+  const a=clamp((clock-.13-i*.017)/(.21+.055*(i%4)))
+  if(a===0||a===1)continue
+  const u=sx(1)+(i%2?-1:1)*(7+2.7*i)*a,v=y-(9+i*1.62)*sin(PI*a)
+  oval(g,u,v,1.32,2.8-a,'#fffef5',(i%2?1:-1)*a*.64)
+ }
+}
+function milk(g,m,age){
+ const t=m.t,n=m.scores.length,clean=m.training===1,tutor=m.training===2,small=m.c.tiny
+ const goal=small?3:milkSteps
+ const press=m.flash==='next'&&n>0&&age<.69
+ const side=m.held?n%2:Math.max(0,n-1)%2
+ const duration=m.strokeTime||0
+ const preview=t%2.32
+ function squeeze(hand){
+  if(m.c.reduced)return m.held&&hand===side?1:.07
+  if(tutor||!n&&!m.held&&small){
+   const beat=preview-hand*1.16
+   return easeMilk(beat/.42)*(1-easeMilk((beat-.54)/.38))
+  }
+  if(hand!==side)return 0
+  if(m.held)return easeMilk((t-m.heldAt)/.35)
+  if(!press)return 0
+  return easeMilk((age+duration)/.16)*(1-easeMilk((age-.2)/.36))
+ }
+ const wet=clean&&(t%3.6)>2.24
+ const flow=press?(n-1+easeMilk((age-.075)/.42))/goal:n/goal
+ const beat=tutor||!n&&small?preview%1.16-.26:wet?t%3.6-2.43:press?age-.02:-1
+ const action=beat>=0&&beat<.66&&!m.c.reduced
+ const hit=action&&beat>.13
+ PastureArt.cow(g,int(m.cow.id),99,184,1.38,t,1,0,0,0,press&&m.success,m.cow,'milk')
+ // The close-up has its own light but shares the barn's time and weather.
+ g.save();g.translate(368,2)
+ box(g,-165,3,335,204,25,'#3c281d59')
+ box(g,-166,0,334,204,24,grad(g,0,0,0,204,'#fffdf0','#efd29b'),'#7b5428',1)
+ g.beginPath();g.roundRect(-161,5,324,194,20);g.clip()
+ const dim=(m.weather.night||0)>.5
+ box(g,-164,3,332,203,0,grad(g,0,0,0,201,dim?'#355577':'#56a9b1','#c6e3ce','#f3dc9c','#936138'))
+ for(let i=0;i<7;i++){
+  const x=-165+i*49
+  box(g,x,5,6,131,2,'#14496518')
+  stroke(g,x+3,139,x-14,201,'#8151214d',3)
+ }
+ stroke(g,-178,130,178,130,'#c38f53',9)
+ stroke(g,-178,132,178,132,'#88562b',3)
+ // Fur, quarters and four separate teats. The far pair is in half shade.
+ const peach=grad(g,0,6,0,62,'#d08960','#ffbe87','#ffcca1','#faac86','#db725e')
+ const steel=grad(g,-14,0,14,0,'#38566d','#c9ebf4','#fff','#6292a6','#385369')
+ shape(g,'M-148 -13Q-118 31 -89 42L-106 151Q-98 166 -76 153L-55 53 65 54 80 145Q94 160 108 148L91 34 147 -14Z',
+  grad(g,-90,26,-63,68,'#cba174','#fff5dc','#ecd5b3','#baa07a'),'#9e6d4b',1.3)
+ for(const d of [-1,1]){
+  g.save();g.scale(d,1)
+  box(g,50,31,18,47,10,grad(g,49,0,68,0,'#a54e49','#ec8d76','#c2564d'),'#a45e4c',1.5)
+  g.restore()
+ }
+ shape(g,'M-98 -4 C-95 25 -73 45 -58 47 Q-30 61 -5 53 Q10 63 46 50 Q85 48 99 -6Z',peach,'#b46854',1.6)
+ shape(g,'M-117 -10Q-105 23 -62 25L-69 20Q-38 31 -12 16Q9 8 35 16 Q82 40 107 -9Z',grad(g,0,4,0,26,'#fff9ed','#f4e3bc','#d89661'))
+ shape(g,'M-15 -7Q-17 14 0 13Q23 8 41 18Q66 24 75 -3Z',m.cow.breed===1?'#926141':m.cow.breed===2?'#a45c36':'#473734')
+ for(let i=0;i<2;i++){
+  const d=i?1:-1,pressure=clean||m.machine?0:squeeze(i)
+  g.save();g.translate(d*28,49);g.scale(1-.14*pressure,1)
+  shape(g,'M-20 -7 C-6 3 -16 39 -11 46 Q-6 55 3 52 Q12 51 12 40 C11 15 8 1 20 -7',
+   grad(g,-15,0,15,0,'#d26e5a','#ffb68f','#ffbc96','#f5947a','#c35b56'),'#c57362',1.35)
+  oval(g,-3,41,4.5,5,'#fff4db68')
+  g.restore()
+ }
+ dairyPail(g,clean?.42:tutor?.58:flow,t,hit,clean)
+ if(clean&&!wet){
+  g.save();g.translate(sin(t*3.5)*47,70+8*cos(t*7));g.rotate(.16*cos(t*3.5))
+  box(g,-48,-26,96,51,11,grad(g,0,-25,0,22,'#fff','#d4f8fb','#a7d6ef'),'#468c9e',2)
+  for(let i=0;i<3;i++)stroke(g,-44,10+i*4,44,10+i*4,'#40a8c8',2)
+  for(let i=0;i<2;i++)shine(g,54+i*9,-20+i*14,5+cos(6*t+i))
+  g.restore()
+ }else if(m.machine){
+  for(let i=0;i<4;i++){
+   const d=i%2?1:-1,x=d*(i<2?59:28),attached=m.training!==3||!!(m.cups&1<<i)
+   const y=(i<2?47:64)+(attached?0:21)
+   g.save();g.translate(x,y)
+   const tube='M0 31Q0 '+(i<2?70:52)+' '+(-x)+' '+(i<2?78:61)
+   shape(g,tube,null,'#234451',10);shape(g,tube,null,press?'#fffcec':'#8bbdc3',5.7)
+   box(g,-12,1,24,35,7,steel,'#1c4754',1.6)
+   box(g,-13,0,26,10,4,attached?squeeze(d===1?1:0)>.45?'#47e29c':'#275866':'#f8af3a','#27424d',1.4)
+   if(!attached){
+    g.fillStyle='#2a4156';g.font='bold 14px sans-serif';g.textAlign='center';g.fillText(String(i+1),0,25)
+   }
+   g.restore()
+  }
+  box(g,-22,116,44,15,7,steel,'#2b4950',1.6)
+ }else{
+  milkingHand(g,-1,wet?.82:squeeze(0),t)
+  milkingHand(g,1,squeeze(1),t)
+ }
+ const stream=m.machine?0:(wet?-1:tutor||!n&&small?preview>1.16?1:-1:side?1:-1)*28
+ if(action)jet(g,m.machine?131:100,stream,clean?136:150+(1-flow)*6,1,beat)
+ if(m.gold&&press)shine(g,63,150,9*(1-age/.69))
+ // The progress column is outside the pail, so the metal itself remains opaque.
+ if(!m.training){
+  box(g,127,119,21,69,9,'#255464c2','#ffffe8',1.7)
+  const q=clamp(flow)*60
+  if(q)box(g,131,184-q,13,q,min(5,q/2),m.gold===n&&n?'#ffd54a':'#fffdee')
+  for(let j=1;j<goal;j++)stroke(g,128,184-60*j/goal,134,184-60*j/goal,'#81bac7',1)
+ }
+ g.restore()
 }
 function mill(g,m,age){
  const t=m.t
@@ -1302,6 +1443,10 @@ function mount(host,kind,context={},finish,ending=null){
  function shift(){
   if(pointer)pointer.style.left=(m.grip??milkPosition(m,m.t))+'%'
   if(beatButton){
+   if(m.hands){
+    if(m.held&&!m.c.reduced)beatButton.classList.toggle('glow',m.t-m.heldAt>=.32)
+    return
+   }
    const hold=!m.manual&&m.flash==='next'&&m.t-m.fx<.4
    if(hold!==beatButton.disabled){
     beatButton.disabled=hold
@@ -1350,7 +1495,17 @@ function mount(host,kind,context={},finish,ending=null){
    speech.textContent=offerText(m)
   }
   form.innerHTML=views[kind](m)
-  if(kind==='milk')context.guideVoice?.(m.training===1?'cleanMilk':m.training?m.machine?'machine':'milk':m.manual?'easyRhythm':m.machine?'machine':'rhythm')
+  if(kind==='milk')context.guideVoice?.(m.training===1?'cleanMilk':m.training?m.machine?'machine':'handsDemo':m.hands?m.scores.length%2?'handsRight':'handsLeft':m.manual?'easyRhythm':m.machine?'machine':'rhythm')
+  if(context.point){
+   let target=''
+   if(kind==='feed'){
+    const want=m.recipes[m.scores.length]
+    target=m.picks.some((x,i)=>want[i]!==x)?'undo':m.picks.length===want.length?'next':'pick'+want[m.picks.length]
+    if(target!=='undo')context.guideVoice?.(target==='next'?'juniorYes':'nextFood')
+   }
+   if(kind==='milk')target=m.training===1?'clean':m.training===2?'prepare':m.training===3?'pick'+[0,1,2,3].find(i=>!(m.cups&1<<i)):'next'
+   if(target)get('[data-mini="'+target+'"]')?.classList?.add('take-step')
+  }
   if(kind==='drive')context.guideVoice?.(m.started?'drivePractice':'drive')
   const noteEl=get('.mini-note')
   const detail=kind==='feed'?m.picks.map(i=>names[i]).join(', '):
@@ -1369,7 +1524,7 @@ function mount(host,kind,context={},finish,ending=null){
    next.focus({preventScroll:true})
   }
   pointer=kind==='milk'?get('.mini-pointer'):null
-  beatButton=pointer?get('[data-mini="next"]'):null
+  beatButton=pointer||kind==='milk'&&m.hands?get('[data-mini="next"]'):null
   shift();draw()
  }
  function move(e){
@@ -1389,7 +1544,11 @@ function mount(host,kind,context={},finish,ending=null){
  }
  function take(key){
   if(stopped)return
-  if(kind==='milk'&&key==='next'&&!m.manual&&m.flash==='next'&&m.t-m.fx<.4)return
+  if(kind==='milk'&&key==='next'&&!m.hands&&!m.manual&&m.flash==='next'&&m.t-m.fx<.4)return
+  if(kind==='milk'){
+   m.strokeTime=key==='next'?m.lockedPress??0:0
+   m.lockedPress=null
+  }
   const result=press(m,key)
   if(kind==='drive'&&m.started&&key.startsWith('pick')&&!m.c.reduced)context.motor?.(m.motion)
   if(result){
@@ -1397,7 +1556,10 @@ function mount(host,kind,context={},finish,ending=null){
    finish(result,['feed','milk','drive','load'].includes(kind)?m:null)
    return
   }
-  context.sound?.(key==='next'?kind==='milk'?'milk':kind==='feed'?'chew':m.success?'success':'tick':kind==='load'?'crate':'tick')
+  const fx=key==='next'?kind==='milk'?'milk':kind==='feed'?'chew':m.success?'success':'tick':
+   key==='clean'?'wash':key==='prepare'?'bell':kind==='load'?'crate':kind==='lab'?'bubble':kind==='feed'?'pop':'tick'
+  context.sound?.(fx)
+  if(kind==='milk'&&key==='next'&&m.feedback.startsWith('Золотая'))context.sound?.('gold')
   render()
  }
  // Capture the position on first contact. Players may hold the button without losing their mark.
@@ -1410,7 +1572,8 @@ function mount(host,kind,context={},finish,ending=null){
    b.setPointerCapture?.(e.pointerId)
    return
   }
-  if(kind!=='milk'||!beatButton||beatButton.disabled||e.target.closest?.('[data-mini="next"]')!==beatButton||m.held)return
+  if(kind!=='milk'||e.isPrimary===false||e.button>0||!beatButton||beatButton.disabled||e.target.closest?.('[data-mini="next"]')!==beatButton||m.held)return
+  m.heldStamp=e.timeStamp;m.contact=e.pointerId;m.lockedPress=null
   m.grip=milkPosition(m,m.t);m.held=true;m.heldAt=m.t
   beatButton.setPointerCapture?.(e.pointerId);beatButton.classList.add('pressed')
  }
@@ -1422,7 +1585,7 @@ function mount(host,kind,context={},finish,ending=null){
   if(!drag.ghost){
    const ghost=doc.createElement('span')
    ghost.className='mini-carry';ghost.setAttribute('aria-hidden','true')
-   ghost.innerHTML=drag.b.querySelector('svg').outerHTML
+   ghost.innerHTML=drag.b.querySelector('.mini-icon').outerHTML
    drag.ghost=ghost
    root.append(ghost)
   }
@@ -1446,9 +1609,10 @@ function mount(host,kind,context={},finish,ending=null){
    }
    return
   }
-  if(!m.held)return
-  m.held=false;beatButton?.classList.remove('pressed')
-  if(e.type==='pointercancel')m.grip=null
+  if(!m.held||e.pointerId!==m.contact)return
+  m.held=false;beatButton?.classList.remove('pressed','glow')
+  if(e.type==='pointercancel'){m.grip=null;m.lockedPress=null}
+  else m.lockedPress=clamp(((e.timeStamp-m.heldStamp)||0)/1000,0,3)
  }
  function click(e){
   if(skipClick&&e.detail){skipClick=false;return}
@@ -1463,7 +1627,9 @@ function mount(host,kind,context={},finish,ending=null){
    target.dataset?.slide==='ask'&&e.key==='Enter'
   if(!submit&&target.matches?.('input,textarea,[contenteditable="true"]'))return
   const hotkey=['Digit1','Digit2','Digit3','Digit4','Digit5','Digit6'].indexOf(e.code)
-  const key=submit?'next':hotkey>=0?'pick'+hotkey:e.key==='Backspace'?'undo':
+  const handKey=m.hands&&!m.training&&['Digit1','Digit2','ArrowLeft','ArrowRight'].includes(e.code)
+  const isNext=handKey&&Number(['Digit2','ArrowRight'].includes(e.code))===m.scores.length%2
+  const key=submit||isNext?'next':hotkey>=0?'pick'+hotkey:e.key==='Backspace'?'undo':
    e.code==='Space'&&kind==='milk'&&target.dataset?.mini!=='mode'?'next':
    e.key==='Enter'&&target===root?'next':''
   if(!key){
@@ -1512,5 +1678,10 @@ function mount(host,kind,context={},finish,ending=null){
 }
 if(typeof module!=='undefined'&&module.exports)module.exports={create,press,input,views,paint,backdrop,mount,destroy,
  tripFrame,qualities,limit,milkGoal,milkWidth,milkPosition,rpm,ideal,askUnit,sets}
-return {mount,destroy,backdrop}
+function visitMilk(host,c,n){
+ const m=create('milk',c)
+ m.training=0;m.scores=Array(n).fill(100)
+ mount(host,'milk',c,null,m)
+}
+return {mount,destroy,backdrop,visitMilk}
 })()

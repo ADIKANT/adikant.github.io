@@ -11,7 +11,7 @@ function beginRound(kind,id,easy=false){
  const rates=o?Object.fromEntries(Object.keys(D.paths).map(r=>[r,D.shipInfo(s,o,mode,r)])):{}
  const product=article(p),unitCost=D.stock(s,p)?D.take(s,p,1).cost:D.unitCost(s,p)+pr(p).raw*24
  const machine=s.buildings.barn>=2
- const context={machine,guideVoice:roundVoice,teachMilk:s.guide&&!s.lessons.includes(machine?'milkMachine':'milkHand'),seed:s.seed,day:s.day,weather:D.sky(s),sky:t=>D.sky(s,t),yard:asset('yard-seasons'),journey:asset('journey'),cow,reduced:reduced(),sound,
+ const context={machine,untimed:D.junior(s),point:D.pointsOut(s),guideVoice:roundVoice,teachMilk:s.guide&&!s.lessons.includes(machine?'milkMachine':'milkHand'),seed:s.seed,day:s.day,weather:D.sky(s),sky:t=>D.sky(s,t),yard:asset('yard-seasons'),journey:asset('journey'),cow,reduced:reduced(),sound,
    price:bid.price,minUnit:bid.minUnit,quantity:o?.q??bid.q,cost:unitCost,product,buyer:buyer.name,
    roadIcon:r=>roadPic(r,D.roadImpact(s)>1.005),motor:motion=>GameAudio.motor(motion),route,routeLocked:false,rates,mode,bridge:D.district(s,0),intro:s.day===1,quickFeed:!!cow?.breakfast}
  activity={kind,id,p,mode,route,tech,context,sample:v.id==='workshop'?v.sample:undefined}
@@ -24,16 +24,24 @@ function miniPage(){
  return sheet(activityNames[kind],activityPics[kind],'<div id="playScene"></div>', '',cap)
 }
 // The same control follows the current task inside a round. Changing
-// steps never starts a recording and cannot restart a finished tutorial.
+// steps may request a new cue once. A repeated click never restarts it.
 function roundVoice(key){
  if(view.id!=='mini'||!Object.hasOwn(AnyaLines,key))return
  const speaker=panel.querySelector('.head .voice-control')
  if(!speaker||speaker.dataset.act==='speak:'+key)return
  GameAudio.stopVoice()
  speaker.dataset.act='speak:'+key
+ if(D.narrates(s)){
+  const spoken=activity.cues||(activity.cues=new Set())
+  if(!spoken.has(key)){spoken.add(key);autoRead(key)}
+ }
 }
 function playRound(){
  const a=activity
+ if(a.kind==='feed')previewArt('stickers')
+ if(a.kind==='milk'&&D.junior(s)&&s.day===1){
+  prefetchScene('journey');prefetchScene('creamery')
+ }
  MiniScenes.mount($('#playScene'),a.kind,a.context,(result,ending)=>{
   if(activity===a&&root.open&&view.id==='mini')finishRound(a,result,false,ending)
  })

@@ -89,7 +89,7 @@
 .trip-game small,.trip-option small,.trip-road small{font-weight:600;font-size:.8rem;line-height:1.2;display:block;margin-top:3px}
 .trip-road small{font-size:.75rem}
 @media(max-width:374px){.trip-game{display:block;text-align:center}.trip-roads .trip-road{font-size:.78rem}.trip-games .thumb{margin:auto}.trip-roads .trip-road small{font-size:.7rem}}
-.postcard #farmPostcard{display:block;aspect-ratio:1268/656;width:100%;height:auto;background-size:cover;background-position:center}
+.postcard #farmPostcard{display:block;aspect-ratio:1110/862;width:100%;height:auto;background-size:cover;background-position:center}
 .postcard{background:#b7dda2}
 
 /* Illustrated experiment book */

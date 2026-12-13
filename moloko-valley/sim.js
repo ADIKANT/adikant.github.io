@@ -3,8 +3,8 @@ const Dairy=(()=>{
 'use strict'
 const server=typeof module!=='undefined'&&module.exports
 const data=server?require('./content.js'):MilkBook
-const mixins=server?['calendar','herd','works','market','dispatch','fleet','village','awards','neighbors','strategy','homestead'].map(name=>require('./'+name+'.js')):
- [DairyCalendar,DairyHerd,DairyWorks,DairyMarket,DairyDispatch,DairyFleet,DairyVillage,DairyAwards,DairyNeighbors,DairyStrategy,DairyHome]
+const mixins=server?['calendar','herd','works','market','dispatch','fleet','village','awards','neighbors','strategy','homestead','modes','power','kitchen'].map(name=>require('./'+name+'.js')):
+ [DairyCalendar,DairyHerd,DairyWorks,DairyMarket,DairyDispatch,DairyFleet,DairyVillage,DairyAwards,DairyNeighbors,DairyStrategy,DairyHome,DairyModes,DairyPower,DairyKitchen]
 const {products,buildings,staff,levels}=data
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x))
 const sum=(a,f)=>a.reduce((r,x)=>r+f(x),0)
@@ -54,8 +54,10 @@ function create(seed=Date.now(),options={}){
   market:products.map(()=>({shelf:0,loyal:1,buyers:9,filled:0,lastSold:0,rivalSales:0})),rivals:D.initRivals(),recipes:[0],research:null,contract:null,
   today:today(),total:{ship:0,qty:0,milk:0,made:0,deals:0,supply:0,brands:[],profit:0,waste:0,fairs:0,series:0,research:0},badges:[],lessons:[],tips:[],seasonGoal:20}
  s.cows.push(D.makeCow(s,[0,1,2].includes(options.breed)?options.breed:0,options.cow,[0,1,2,3].includes(options.coat)?options.coat:0))
- if(options.build){s.buildings.barn=0;D.build(s,'barn')}
+ if(options.build&&options.play!=='little'){s.buildings.barn=0;D.build(s,'barn')}
  s.orders=D.orders(s);s.nextStory=D.schedule(s,4+Math.floor(rand(s,'story')*3))
+ D.preparePlay(s,options.play)
+ if(typeof options.narrate==='boolean')s.narrate=options.narrate
  s.base=assetValue(s);return s
 }
 function assetValue(s){
@@ -65,7 +67,8 @@ function assetValue(s){
 }
 function overhead(s){
  const b=s.buildings
- return 78+42*s.cows.length+48*b.works+32*b.cold+34*b.garage+24*b.lab+10*b.mill+D.wages(s)
+ const upkeep=78+42*s.cows.length+48*b.works+32*b.cold+34*b.garage+24*b.lab+10*b.mill
+ return (D.junior(s)&&s.day<=7?upkeep/2:upkeep)+D.wages(s)
 }
 function credit(s,pay=false){
  if(pay){
@@ -104,7 +107,7 @@ function process(s,j){
  D.milestone(s,j)
 }
 function advance(s,minutes){
- if(!Number.isSafeInteger(minutes)||minutes<=0||s.today.minutes>=maxMinutes)return false
+ if(s.booklet||!Number.isSafeInteger(minutes)||minutes<=0||s.today.minutes>=maxMinutes)return false
  const target=Math.min(maxMinutes,s.today.minutes+minutes),base=now(s)-s.today.minutes
  while(nextAt(s)<=base+target){
   const t=nextAt(s)
@@ -140,6 +143,7 @@ function forecast(s,complete=true){
  return {receipts:t.in,rev:t.rev,bonus:t.bonus,cogs:t.cogs,freight:t.freight,extra:t.extra,expire,waste,costs,fines,interest,profit,overhead:fixed,cash:s.cash-costs}
 }
 function closeDay(s){
+ if(s.booklet)return false
  advance(s,maxMinutes)
  if(s.story?.chosen===null)D.decide(s,0)
  const a=forecast(s,false),t=s.today
@@ -152,8 +156,10 @@ function closeDay(s){
  s.streak=t.done.length&&!a.fines?s.streak+1:0;s.bestStreak=Math.max(s.streak,s.bestStreak)
  const record={...a,rainEnd:D.climate(s,839).rain,expire:a.expire.length,day:s.day,quotes:products.map((_,i)=>D.quote(s,i)),event:s.story?.id??-1,
   sent:t.sent,litres:t.litres,made:t.made,cash:s.cash}
+ if(D.expert(s))record.power={grid:t.grid||'flat',delta:t.energyDelta||0}
  s.history.unshift(record);s.history.length=Math.min(30,s.history.length)
  s.day++;s.today=today()
+ if(s.nextGrid){s.today.grid=s.nextGrid;delete s.nextGrid}
  D.moveMorning(s);D.morningStory(s);D.nextMarket(s,t);D.nextVisit(s)
  for(const d of s.due.filter(d=>d.day<=s.day)){
   book(s,d.value,'Поступление · '+d.name);note(s,d.name+' · получена оплата '+d.value+' ₽','coin')

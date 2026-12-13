@@ -112,7 +112,7 @@ function weatherPage(){
   const w=D.climate(s,m),ahead=m>s.today.minutes
   return `<div class="weather-row ${w.slot===c.slot?'active':''}">${weatherIcon(w)}<div class="flex"><b>${w.phase} · ${formatTime(m)}</b>${small(w.name+' · '+w.temp+'°C')}</div>${ahead?btn('skip:'+m,'Перейти'):w.slot===c.slot?flag('Сейчас'):''}</div>`
  }).join('')
- return sheet('Время и погода','sun',tip(weatherAdvice())+outlook+small('Кнопка «Перейти» промотает часы. За это время завершатся начатые работы и поездки.')+
+ return sheet('Время и погода','sun',skyPanel(c)+tip(weatherAdvice())+outlook+small('Кнопка «Перейти» промотает часы. За это время завершатся начатые работы и поездки.')+
   tabs([['speed:0','Пауза'],['speed:1','Обычно'],['speed:3','Быстро']],'speed:'+s.speed)+
   small('Время идет на карте до 21:59. На скрытой вкладке и в окнах время стоит. Исключения — просмотр работающей линии и рейса. В первый день часы идут только во время работы и поездок.')+
   (s.story?line('journal',D.events[s.story.id].name,'Событие долины','event'):s.nextStory.day===s.day+1?note('Завтра · '+D.events[s.nextStory.id].name):'')+
@@ -177,13 +177,14 @@ function eveChoice(){
 }
 function endPage(){
  const end=D.dayEnd(s),summary=D.calendar(s,end),a=summary.f,first=isFirst()&&!s.jobs.some(j=>j.type==='order'&&j.end<s.day*840)
+ if(earlyExit()||D.junior(s)&&s.guide&&s.day===1&&s.total.ship&&!view.full&&!s.jobs.length&&!a.expire.length&&!a.fines)return firstEvening(a)
  const unsettled=s.jobs.some(j=>j.end>=s.day*840)
  const unfed=end.cows.filter(c=>c.lastFeed!==end.day)
  const yesterday=s.history[0]?.cash??2400
- return sheet('Вечер на ферме','sun',
+ return sheet('Вечер на ферме','sun',morningArt(D.climate(s))+
   (s.day===1&&a.rev?hero('trophy',s.today.rev?'Магазин получил молоко':'Машина привезет молоко до закрытия','Первая поставка!',small('Теперь можно расширять хозяйство и выбирать заказы на каждый день.')):'')+
   metrics(['Поступления',rub(a.receipts)],['После закрытия',rub(a.cash)],['Прибыль',signed(a.profit)])+
-  medalNews()+
+  gridReceipt()+medalNews()+
   (s.league?.until===s.day?cupLink():'')+
   (first?whyNote('Магазин ждет первый заказ. Можно вернуться и привезти молоко сегодня.'):'')+
   (a.fines?protectOrders(end,a.fines):'')+
@@ -199,7 +200,7 @@ function endPage(){
 function morning(){
  const y=s.history[0],hint=lessons.find(a=>a[0]===s.day),c=D.climate(s),suggest=s.guide&&districtSuggestion()
  return sheet('День '+s.day+' · '+D.seasons[c.season],'sun',
-  morningArt(c)+visitDoor()+row('<b>'+c.name+' · '+c.temp+'°C</b>',link('weather','Погода по часам'))+small(weatherAdvice())+
+  morningArt(c)+discoveryDoor()+visitDoor()+row('<b>'+c.name+' · '+c.temp+'°C</b>',link('weather','Погода по часам'))+small(weatherAdvice())+
   (s.story?.chosen===null?line('journal',D.events[s.story.id].name,'Нужно ваше решение','event',flag('Новость','yellow')):'')+
   (s.research?.ready<=s.day?line('lab','Образец готов','Запустим новую технологию','lab'):'')+
   (hint&&s.guide?tip(s.day===2&&!s.total.ship?'Первая поставка еще впереди. Покормите корову и соберите молоко, затем загляните в кооператив.':hint[2]+link(hint[3],hint[1])):'')+
@@ -242,7 +243,7 @@ function profile(){
   metrics(['Коровы',s.cows.length],['Поставки',s.total.ship],['Репутация',s.rep])+
   card(row('<b>'+D.seasons[c.season]+' · день '+(1+(s.day-1)%14)+' из 14</b>',flag(countSeason+' / '+s.seasonGoal)),track(countSeason*100/s.seasonGoal),
    small('Поставьте '+plural(s.seasonGoal)+' за сезон. Кооператив выплатит 1 200 ₽ и еще 20 ₽ за каждый проданный ящик.'))+
-  revengeDoor()+awardLine()+cupLink()+tastingDoor()+villageDoor()+row('<h3>Достижения</h3>',flag(Object.keys(s.honors||{}).length+' / '+achievements.length))+achievements.map(([pic,title,hint,limit,fn],i)=>{
+  discoveryDoor(true)+revengeDoor()+awardLine()+cupLink()+tastingDoor()+villageDoor()+row('<h3>Достижения</h3>',flag(Object.keys(s.honors||{}).length+' / '+achievements.length))+achievements.map(([pic,title,hint,limit,fn],i)=>{
    const current=Math.min(limit,fn(s)),day=s.honors?.[i]
    return line(pic,title,day?hint+' · День '+day:hint,'',day||current===limit?flag(icon('check')):small(num(current)+' / '+num(limit)))
   }).join(''),
@@ -284,7 +285,7 @@ function settings(){
   (storeWarning?whyNote(safe(storeWarning)):small('Включено автосохранение. Резервная копия обновляется при переходе на следующий день.'))+
   line('journal','Мои хозяйства','Перенос, резервная копия и другие фермы','slots')+
   card(toggleRow('sound','Звук',s.sound),toggleRow('ambient','Звуки природы',s.ambient),toggleRow('motion','Анимация',!reduced()),toggleRow('guide','Советы Ани',s.guide))+
-  speakerOptions()+group(link('manual','Как играть'),link('about','Об игре')),
+  styleSettings()+speakerOptions()+group(link('manual','Как играть'),link('about','Об игре')),
   btn('home','Главное меню')+mainBtn('close','К игре'))
 }
 function directory(){
@@ -372,7 +373,7 @@ function riverPage(){
 
 function morningArt(c){
  const key=['land-spring','land-meadow','land-autumn','land-winter'][c.season]
- return `<div class="event-art postcard"><canvas id="farmPostcard" width="1268" height="656" role="img" aria-label="Ваша ферма утром · ${c.name}" style="background-image:url('${asset(key)}')"></canvas></div>`
+ return `<div class="event-art postcard"><canvas id="farmPostcard" width="1110" height="862" role="img" aria-label="Ваша ферма · ${view.id==='end'?'закат':c.name}" style="background-image:url('${asset(key)}')"></canvas></div>`
 }
 function medalNews(){
  const names=achievements.filter((a,i)=>s.honors?.[i]===s.day).map(a=>a[1])

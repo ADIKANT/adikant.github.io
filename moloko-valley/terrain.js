@@ -12,7 +12,7 @@ const art={
  // one sprite must never expose part of a neighbouring building.
  shed:['land-starter',23,1,589,442], barn1:['land-shelter',0,0,1402,1122],
  barn2:['land-dairy',134,15,528,492], barn3:['land-dairy',815,2,697,502],
- coop:['land-starter',24,456,576,387], tent:['land-starter',638,17,585,416],
+ coop:['land-cooperative',0,0,1536,1024], tent:['land-starter',638,17,585,416],
  works1:['land-dairy',102,555,565,437], works2:['land-dairy',798,518,695,485],
  works3:['land-industrial',17,0,1218,600],
  cold1:['land-services',32,52,509,344], cold2:['land-services',569,27,663,363],
@@ -24,7 +24,7 @@ const art={
 }
 const plots={
  barn:  {x:493,y:533,w:[250,287,365,473],a:'farm'},
- works: {x:1091,y:500,w:[190,271,342,413],a:'factory'},
+ works: {x:1091,y:500,w:[226,271,342,413],a:'factory'},
  cold:  {x:1294,y:704,w:[185,240,322,390],a:'warehouse'},
  garage:{x:967,y:704,w:[122,153,179,192],a:'garage'},
  lab:   {x:790,y:378,w:[138,144,183,201],a:'lab'},
@@ -49,7 +49,7 @@ function attach(element,onChange) {
  element.classList.add('landscape')
  refresh=onChange
 }
-const compactFiles={'land-shelter':'shelter-small','land-starter':'starter-small'}
+const compactFiles={'land-cooperative':'cooperative-small','land-shelter':'shelter-small','land-starter':'starter-small'}
 function getImage(id,priority='auto'){
  if(images.has(id))return images.get(id)
  const img=new Image()
@@ -72,6 +72,7 @@ function getImage(id,priority='auto'){
 // starts a fresh attempt. HD tiles never keep the player waiting.
 function backdrop(index){
  const base=typeof document!=='undefined'?document.querySelector?.('#valley'):null
+ if(base&&base.loading==='lazy')base.loading='eager'
  if(base&&base.dataset?.season!==String(index)){
   base.dataset.season=String(index)
   base.fetchPriority='high'
@@ -88,7 +89,7 @@ function warm(s,full=false){
  backdrop(index)
  const next=new Set([season])
  if(full){
-  if(!s){next.add('land-starter');next.add('land-shelter')}
+  if(!s){next.add('land-starter');next.add('land-shelter');next.add('land-cooperative')}
   else{
    for(const id of ['barn','works','cold','lab','garage']){
     const sheet=art[stage(s,id).key]?.[0]
@@ -129,17 +130,28 @@ function sprite(g,id,x,y,w,alpha=1){
  const h=w*sh/sw
  g.save()
  g.globalAlpha*=alpha
- // Contact shadow under the footprint, independent of the atlas' alpha.
+ // The painted sprites already have turf and stones at their base. Keep
+ // occlusion within their footprint, off the road and between the posts.
  g.translate(x,y)
- if(id!=='tractor'){
-  g.save();g.translate(-.02*w,-.065*h);g.scale(w*.60,w*.14)
-  const shadow=g.createRadialGradient(0,0,0,0,0,1)
-  shadow.addColorStop(0,'#28190cc9');shadow.addColorStop(.7,'#27201061');shadow.addColorStop(1,'#15270e00')
-  g.beginPath();g.ellipse(0,0,1,1,0,0,TAU);g.fillStyle=shadow;g.fill();g.restore()
+ if(!['tractor','tools'].includes(id)){
+  const base=(u,v,a,b,alpha)=>{
+   g.save();g.translate(u*w,v*h);g.scale(a*w,b*w)
+   const dark=g.createRadialGradient(0,0,0,0,0,1)
+   dark.addColorStop(0,'#39270c'+alpha);dark.addColorStop(.57,'#49320f48');dark.addColorStop(1,'#36280800')
+   ellipse(g,dark,0,0,1,1);g.restore()
+  }
+  if(id==='barn1'||id==='shed'){
+   base(-.20,-.092,.30,.079,'a3')
+   base(.015,-.032,.32,.044,'8c')
+   base(.27,-.066,.22,.051,'86')
+  }else{
+   base(.005,-.058,.505,.069,'aa')
+   base(-.15,-.047,.36,.038,'92')
+  }
  }
  if(high)g.drawImage(img,-w/2,-h,w,h)
  else{
-  const scale=original?1:sheet==='land-starter'?774/1254:sheet==='land-shelter'?428/1402:1
+  const scale=original?1:sheet==='land-cooperative'?444/1536:sheet==='land-starter'?774/1254:sheet==='land-shelter'?428/1402:1
   g.drawImage(img,sx*scale,sy*scale,sw*scale,sh*scale,-w/2,-h,w,h)
  }
  g.restore()
@@ -420,6 +432,60 @@ function surface(g,v,season){
   requestBake()
  }
 }
+// Shared threshing and loading aprons. Fan the compacted dirt out into
+// the wheel tracks. A hard line across the main road looks like a speed bump.
+function loadingBay(g,cx,cy,width,depth,winter,stone){
+ g.save()
+ g.translate(cx,cy);g.scale(width/124,depth/42)
+ const earth=new Path2D('M-64 -7Q-48 0 -42 14C-37 29 -65 33 -85 41L-54 44Q-5 36 63 36C51 29 40 26 39 11Q42 1 58 -10Z')
+ const wash=g.createLinearGradient(0,-12,3,38)
+ const tint=winter?['#beb9a5','#e7d5b7','#e1ccad']:['#c8864f','#e4a468','#ffcc85']
+ wash.addColorStop(0,tint[0]);wash.addColorStop(.37,tint[1])
+ wash.addColorStop(.7,tint[2]+'ed');wash.addColorStop(1,tint[2]+'00')
+ g.fillStyle=wash;g.fill(earth)
+ g.save();g.clip(earth)
+ for(const dx of [-1,1]){
+  const d=new Path2D('M'+(23*dx)+' -6C'+(23*dx)+' 19 '+(17*dx)+' 30 '+(14*dx-51)+' '+(39+dx*4))
+  for(const [color,thick] of [['#b9672e',9],['#fff2ca',6],['#f0aa5d',3]]){
+   const z=g.createLinearGradient(0,-2,0,39)
+   z.addColorStop(0,color+'46');z.addColorStop(.55,color+'82');z.addColorStop(1,color+'00')
+   g.strokeStyle=z;g.lineWidth=thick;g.stroke(d)
+  }
+ }
+ for(let j=0;j<197;j++){
+  const y=hash(j,219)*42-4,x=(hash(27,j)-.5)*102
+  g.globalAlpha=(.38+.46*hash(j,48))*min(1,(39-y)/21)
+  ellipse(g,hash(j,118)>.49?'#ffe6b2':'#b47239',x,y,.3+hash(j,609)*1.27,.21+hash(146,j)*.45)
+ }
+ g.restore()
+ if(stone){
+  for(let row=0;row<3;row++){
+   for(let j=-3;j<=2;j++){
+    const seed=hash(j+13,row+15),x=j*17.8+(row%2?5:-2),y=row*6.1-8
+    g.fillStyle='#96693c';g.beginPath();g.roundRect(x,y+.7,17.8,6.3,1.6);g.fill()
+    g.fillStyle=['#e3bf8e','#efcea4','#dfb98a','#efc795'][floor(seed*4)]
+    g.beginPath();g.roundRect(x+.22,y,17.39,5.84,1.46);g.fill()
+    g.fillStyle='#ffedcfa6';g.fillRect(x+1,y+.83,14.25,.81)
+    ellipse(g,'#af73414a',x+4+seed*9,y+3.6,seed*1.7+.35,.53)
+   }
+  }
+ }
+ // Grass clumps, stones and edge flowers interrupt the artificial symmetry.
+ for(const side of [-1,1])for(let i=0;i<22;i++){
+  const h=hash(i+56,32+side),y=i*1.25+1,x=side*((stone&&i<9?57:42)+h*16+max(0,y-17)*.82)
+  if(winter){
+   ellipse(g,'#a0b5c9',x,y,5.1,2.2);ellipse(g,'#fafdff',x,y-.8,4.7,2.1)
+  }else{
+   ellipse(g,'#614d1573',x,y,4.4,1.15)
+   for(let k=0;k<4;k++)ellipse(g,['#758c16','#92af15','#c9db33','#e5ed58'][k],x+k-1,y-1.5,.89,1.5+hash(k,i)*2.65,.34*(k-1))
+   if(h>.8){
+    for(let k=0;k<5;k++)ellipse(g,'#fffce8',x+cos(k*1.26)*1.56,y-4+sin(k*1.26)*1.45,1.08,1.14)
+    ellipse(g,'#eda128',x,y-4,1.1,1.02)
+   }
+  }
+ }
+ g.restore()
+}
 function serviceYard(g,s){
  const b=s.buildings,fast=s.total?.ship||s.jobs?.some(j=>j.route==='fast')
  const field=b.field||s.jobs?.some(j=>j.origin==='field')
@@ -460,16 +526,12 @@ function serviceYard(g,s){
   }
  }
  path([[989,778],[1043,768],[1103,760],[1157,754],[1221,751],[1295,743],[1336,735]],32,true)
- // A short spur ends at the loading apron, clear of the through road.
- path([[1272,745],[1283,731],[1291,714],[1294,698]],27)
  g.globalAlpha=1
- ellipse(g,'#948361',1294,697,94,15)
- ellipse(g,'#d3c1a0',1294,695,92,14)
- for(let n=-2;n<=2;n++){
-  g.fillStyle='#eee3c8';g.fillRect(1294+n*26,697,16,3)
- }
- path([[1090,531],[1104,518],[1111,501],[1111,485]],27)
- if(b.garage)path([[971,776],[965,752],[962,732],[963,711],[969,690]],25)
+ const winter=Dairy.climate(s).season===3
+ // The warehouse pad tucks under the actual building, leaving the thru lane open.
+ loadingBay(g,1291,700,108,50,winter,!!b.cold)
+ loadingBay(g,b.works?1106:1128,493,b.works?143:111,35,winter,true)
+  if(b.garage)path([[971,776],[965,752],[962,732],[963,711],[969,690]],25)
  if(b.lab)path([[798,578],[804,554],[800,517],[790,482],[788,442],[792,401],[799,362]],19)
  if(typeof Landscape!=='undefined'){
   if(fast)path(Landscape.routes.fast.points.filter(p=>p.y>=446).map(p=>[p.x,p.y]),29,true)
@@ -497,7 +559,7 @@ const eaves={
  barn1:[[363,397,425,397],[389,380,447,375],[418,359,492,349],[444,344,597,309]],
  barn2:[[383,387,444,399],[425,299,497,312],[436,278,516,291],[455,239,519,239],[385,377,449,389]],
  barn3:[[339,397,394,409],[355,388,414,399],[401,310,449,318],[394,285,463,295],[606,395,706,383],[619,382,690,372]],
- coop:[[1038,388,1132,387]],
+ coop:[[992,414,1058,409],[1062,409,1131,357],[1131,357,1192,407],[1082,417,1179,417]],
  works1:[[1014,326,1043,326],[1073,326,1109,324],[1130,325,1173,321],[1044,376,1071,375],[1168,370,1204,369]],
  works2:[[989,354,1072,347],[1013,383,1081,379],[1079,286,1114,298],[1158,338,1204,334],[1193,373,1233,372]],
  works3:[[975,396,1090,396],[999,378,1083,377],[1122,325,1159,336],[1188,364,1227,365],[1218,389,1245,387]],
@@ -599,7 +661,7 @@ function surroundings(g,s,v,season){
 }
 // Cache the illustrated ground separately. Only the small live layer needs
 // a frame, and the dialog closes its loop on every exit or view change.
-function postcard(el,s,c,still=false){
+function postcard(el,s,c,still=false,kind='morning',moment){
  if(!el)return
  const g=el.getContext('2d')
  if(!g)return
@@ -608,13 +670,37 @@ function postcard(el,s,c,still=false){
  const ctx=ground.getContext('2d'),season=c.season
  const scene=typeof Landscape==='undefined'?null:Landscape.morningScene()
  const box={left:0,top:0,right:W,bottom:820,pixelWidth:el.width}
+ const rim=typeof Outskirts!=='undefined'?Outskirts:null
+ const view={...box,top:-447}
+ const scale=el.width/W
+ ground.height=Math.ceil(820*scale)
+ const started=performance.now()
+ const copy={...s,today:{...s.today}}
+ // A preview uses its own time of day. Orders and animal state stay exactly
+ // where they were, including if the player closes the card mid-transition.
+ function lightAt(ms,t){
+  const preview=moment?.()
+  const elapsed=still?100:Math.max(0,(ms-started)*.001)
+  let minute=preview??s.today.minutes
+  if(kind==='end'&&preview===undefined){
+   const u=Math.min(1,elapsed/8)
+   minute=minute+(838-minute)*u*u*(3-2*u)
+  }
+  copy.today.minutes=Math.round(minute)
+  const a=Dairy.sky(copy,t)
+  if(kind==='morning'&&!still&&elapsed<4.7&&Dairy.sunlight){
+   const u=elapsed/4.7,hr=a.sunrise-.42+Math.max(0,a.hour-a.sunrise+.42)*(1-(1-u)**2)
+   return {...a,...Dairy.sunlight(hr,a.season,a.clouds,a.rain,a.snow,a.fog),hour:hr}
+  }
+  return a
+ }
  const backdrop=document.querySelector('#valley')
- let closed=false,frameId=0,prior=-500,baked=-1
- const queue=()=>{if(!closed&&!frameId&&!document.hidden)frameId=requestAnimationFrame(render)}
+ let closed=false,frameId=0,prior=-500,baked=-1,inView=true,observer
+ const queue=()=>{if(!closed&&inView&&!frameId&&!document.hidden)frameId=requestAnimationFrame(render)}
  const bake=()=>{
   const source=getImage(seasons[season])||(backdrop?.complete&&backdrop.naturalWidth&&backdrop.dataset.season===String(season)?backdrop:null)
   if(!source)return false
-  ctx.setTransform(el.width/W,0,0,el.height/820,0,0)
+  ctx.setTransform(scale,0,0,scale,0,0)
   ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high'
   ctx.drawImage(source,0,0,W,H)
   surroundings(ctx,s,box,season)
@@ -628,19 +714,32 @@ function postcard(el,s,c,still=false){
   if(ms-prior<70&&!still)return
   if(baked!==revision&&!bake())return
   prior=ms
-  g.setTransform(1,0,0,1,0,0)
-  g.drawImage(ground,0,0)
-  if(scene){
-   g.setTransform(el.width/W,0,0,el.height/820,0,0)
-   const t=still?0:ms*.001
-   scene(g,s,still?c:Dairy.sky(s,t),t,still)
-  }
+  // The first RAF timestamp can predate the click that opened this card
+  // when the landscape finishes decoding between two tasks in one frame.
+  const t=still?0:Math.max(0,(ms-started)*.001)
+  const climate=lightAt(ms,t)
+  g.setTransform(scale,0,0,scale,0,Math.round(447*scale))
+  g.drawImage(ground,0,0,W,820)
+  if(rim)rim.paint(g,{s,c:climate,t,reduce:still,bounds:view})
+  if(scene)scene(g,s,climate,t,still)
+  if(kind==='end'&&climate.night>.98&&frameId){cancelAnimationFrame(frameId);frameId=0}
  }
  render(performance.now())
+ if(typeof IntersectionObserver!=='undefined'&&!still){
+  observer=new IntersectionObserver(([entry])=>{
+   inView=!!entry?.isIntersecting
+   if(!inView&&frameId){cancelAnimationFrame(frameId);frameId=0}
+   else if(inView)queue()
+  })
+  observer.observe(el)
+ }
  const images=[...downloads.values(),backdrop].filter(Boolean)
  if(still)for(const image of images)image.addEventListener?.('load',queue)
  document.addEventListener('visibilitychange',queue)
+ el.repaint=queue
  return ()=>{
+  el.repaint=null
+  observer?.disconnect()
   closed=true
   if(frameId)cancelAnimationFrame(frameId)
   for(const image of images)image.removeEventListener?.('load',queue)

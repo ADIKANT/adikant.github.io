@@ -39,6 +39,7 @@ function labInvitation(p){
  const pending=s.orders.find(o=>o.p===p&&o.trial)
  const review=s.reviews?.[p],feedback=review&&review.quality>=92
  return line('lab','Как это делают?','Опыт с Аней · 1–2 минуты. Первые шаги бесплатны.','workshop:'+p,flag('Открыть'))+
+  kitchenDoor(p)+
   (p===7?'<div class="dessert-door">'+ingredient(5)+btn('curd','Из творога в сырок · попробовать','link')+'</div>':'')+
   (pending?line('truck','Новинка для «Доброй лавки»','Доставьте 1 ящик до вечера, чтобы получить отзыв.','order:'+pending.id,flag('На пробу','yellow')):'')+
   (review?card(row('<b>Отзыв из лавки</b>',flag('День '+review.day)),
@@ -115,6 +116,7 @@ function workshop(v){
    small('Выбран '+(sample?'отборный':'обычный')+' образец. '+(right?'Длинный опыт займет на день меньше. ':'Можно вернуться и поменять образец. ')+(k<0?'Когда внедрите рецепт, лавка попросит один ящик на пробу.':techDetails[k]+'.'))+
    (a.why?note(a.why+'. Все шаги до запуска бесплатны.','warn'):'')+
    small('Платим один раз при запуске. Ингредиенты образца входят в цену опыта. Производство ящиков оплачивается отдельно.')
+  if(!D.edition(s,p)?.current&&!s.research)body+=line('lab','Соберите свой рецепт',k<0?'Используйте образец для открытия продукта.':'Создайте серию вместо улучшения технологии.','kitchen:'+p,flag('К пробам'))
   if(!a.why)body+=btn('mini:lab','Попробовать еще и дегустацию · '+rub(a.fee),'quiet')+small('Четыре хода. После дегустации опыт запустится автоматически.')
   buttons=backOne+(a.why?mainBtn('back','В лабораторию'):mainBtn('fundLab','Начать опыт · '+rub(a.fee)))
  }

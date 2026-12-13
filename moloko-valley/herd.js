@@ -213,12 +213,12 @@ const DairyHerd=E=>{
     field:field<3?compare('field',evaluate(field,mill,0),evaluate(field+1,mill,0)):null,
     mill:mill<3?compare('mill',evaluate(Math.max(1,field),mill,100),evaluate(Math.max(1,field),mill+1,100)):null}
  }
- function harvest(s,score=0){
-  if(!validScore(score))return false
-  const a=harvestInfo(s,score)
-  if(a.why)return false
+ function harvest(s,score=0,dry=false){
+  if(!validScore(score)||typeof dry!=='boolean')return false
+  const a=harvestInfo(s,score),sun=dry?E.dryHayInfo(s):null
+  if(a.why||sun?.why)return false
   book(s,-a.cost,'Заготовка корма');s.today.cut=true;s.today.harvested=a.qty;s.total.supply++;s.xp+=8+Math.round(score/20)
-  E.job(s,'feed',a.qty+' кг с поля',22,{kind:'feed',qty:a.qty,cost:a.cost,quality:94,origin:'field'})
+  E.job(s,'feed',a.qty+(dry?' кг · сушка':' кг с поля'),sun?.time??22,{kind:'feed',qty:a.qty,cost:a.cost,quality:sun?.quality??94,origin:'field'})
   return true
  }
  return {walkInfo,stroll,showCandidate,walkNames,herd,beds,cow,cowLevel,points,makeCow,purchaseInfo,purchase,skill,pet,rest,feedNeed,unmilked,feedCow,milkFactors,milkInfo,milk,herdNight,buildInfo,build,finishBuild,harvestInfo,forageBudget,harvest,validScore}
