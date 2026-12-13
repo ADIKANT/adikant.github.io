@@ -17098,7 +17098,6 @@ function voiceKey(id=view.id,ref){
  if(id==='kitchen'&&id===view.id)return kitchenVoice()
  if(id==='sampleOffer'&&view.id===id)return letters[D.edition(s,view.p)?.aim]?.[2]
  if(id==='lab'&&s?.buildings.lab&&!s.research&&!D.edition(s,view.p)?.current&&id===view.id)return 'labBrief'
- if(id==='factory'&&D.edition(s,view.p??0)?.current&&!D.edition(s,view.p??0).made&&id===view.id)return 'labLaunch'
  if(id==='power')return view.key==='roof'?'lightShift':'solarChoice'
  if(id==='yard'&&!D.litter(s).some(a=>!a.found))return 'yardClean'
  if(id==='tasting')return 'tasting'
@@ -17107,8 +17106,13 @@ function voiceKey(id=view.id,ref){
  if(id==='garage'&&!s.buildings.garage)return 'upgrade'
  if(id==='factory'&&s){
   const p=id===view.id?view.p||0:Number(ref)||0
-  if(D.capacity(s)<=s.today.made)return 'limit'
-  if(!p&&!s.buildings.works&&D.plan(s,0).max>=2)return 'coopTwo'
+  const cur=id===view.id?view:{}
+  const a=D.plan(s,p,cur.n||1,!!cur.select)
+  if(a.queue&&s.jobs.some(j=>j.type==='make'&&j.lot?.p===p))return 'queue'
+  if(!a.line)return 'limit'
+  if(a.why||a.queue)return 'dairyLine'
+  if(a.blend&&!D.edition(s,p).made)return 'labLaunch'
+  if(!p&&!s.buildings.works&&a.max>=2&&(cur.n||1)===1&&!cur.forOrder)return 'coopTwo'
   if(p||s.buildings.works)return 'dairyLine'
  }
  if(id==='order'||id==='orderRoute'||id==='cookFor'){
@@ -17553,8 +17557,11 @@ function coopSizes(p,n,select,a){
 }
 function factory({p=0,n=1,select=false,forOrder}){
  const t=pr(p),a=D.plan(s,p,n,select),raw=D.raw(s),need=a.litres>raw
- const stock=D.stock(s,p),pending=a.queue>0
+ const stock=D.stock(s,p),pending=a.queue>0,trial=s.orders.find(o=>o.trial&&o.p===p)
  if(simpleVisit()&&p===0&&n===1&&!select&&!a.why&&a.max===1&&!stock&&!pending)return firstFill(a)
+ // Keep the letter's action within thumb reach even when the long recipe
+ // card is below the fold. Never replace the action for a tracked order.
+ const pickup=!forOrder&&stock&&s.editions?.[p]&&!D.pickupInfo(s,p).why
  const reason=({recipe:'lab:'+p,limit:'end',space:'warehouse',raw:milkReady()?'watch':D.unmilked(s).length?'farm':'buy:raw',cash:'finance'})[a.reason]||'warehouse'
  const why=a.blocked.map(x=>whyNote(x.text)).join('')+(need&&milkReady()?jobLink():'')
  const fitting=a.max>0&&n>a.max
@@ -17573,8 +17580,8 @@ function factory({p=0,n=1,select=false,forOrder}){
   small('Цех сам докупает недостающее. Заранее заказанные материалы снижают плату за розлив.'),
   link('buy:pack','Найти поставщика'))
  return sheet(s.buildings.works?'Молокозавод':'Кооператив','plant',
-  lineWindow(p)+recipeList(p,'makeChoice')+gridDoor(a,p,n)+seriesCard(p)+
-  (s.orders.some(o=>o.trial&&o.p===p)?line('truck','Один ящик на пробу','Добрая лавка заберет новинку бесплатно. Отзывы помогут продажам.','order:'+s.orders.find(o=>o.trial&&o.p===p).id,flag('Сегодня','yellow')):'')+
+  lineWindow(p)+recipeList(p,'makeChoice')+gridDoor(a,p,n)+seriesCard(p,!pickup)+
+  (trial?line('truck','Один ящик на пробу','«Добрая лавка» заплатит '+rub(trial.unit)+' за ящик. Самовывоз · 0 ₽.','order:'+trial.id,flag('Сегодня','yellow')):'')+
   (isFirst()&&s.guide&&!a.why?tip('Для магазина «У дома» нужен один ящик. Соседи разольют 20 л по бутылкам и довезут до склада.'):'')+
   line('p'+p,article(p),t.pack+' в ящике',s.buildings.lab?'lab:'+p:'',flag('Есть · '+stock))+
   ticketForOrder(forOrder,p,n,a)+
@@ -17588,8 +17595,10 @@ function factory({p=0,n=1,select=false,forOrder}){
   (a.reason==='limit'&&!a.line?(stock?link('orders','Отгрузить готовые ящики'):'')+link('end','Посмотреть итоги и сроки'):'')+
   (select?small('Дополнительная проверка дает +7 к качеству и еще сутки свежести. Это поможет попасть на полку в кофейне и на ярмарке.'):'')+
   info+group(link('build:works',s.buildings.works?'Расширить':'Свой завод'),link('lab','Рецепты'),link('warehouse','Склад')),
-  fitting?mainBtn('max:'+a.max,'Выбрать доступное · '+plural(a.max)):pending&&a.why?mainBtn('watch','К конвейеру'):!a.why?mainBtn('produce',(a.busyUntil>D.now(s)?'В очередь · ':'Выпустить ')+plural(n)+' · '+rub(a.fee)):
-    mainBtn(stock?'orders':reason,stock?'К заказам':{'farm':'К коровам','buy:raw':'Купить молоко','warehouse':'На склад','end':'К итогам дня','finance':'К финансам','watch':'К молоковозу'}[reason]||'К исследованиям'),
+  pickup&&a.why&&!fitting&&!pending?btn('orders','К заказам')+mainBtn('sampleOffer:'+p,'Самовывоз'):
+  (pickup?btn('sampleOffer:'+p,'Самовывоз'):'')+
+  (fitting?mainBtn('max:'+a.max,'Выбрать доступное · '+plural(a.max)):pending&&a.why?mainBtn('watch','К конвейеру'):!a.why?mainBtn('produce',(a.busyUntil>D.now(s)?'В очередь · ':'Выпустить ')+plural(n)+' · '+rub(a.fee)):
+    mainBtn(stock?'orders':reason,stock?'К заказам':{'farm':'К коровам','buy:raw':'Купить молоко','warehouse':'На склад','end':'К итогам дня','finance':'К финансам','watch':'К молоковозу'}[reason]||'К исследованиям')),
   s.buildings.works?'Уровень '+s.buildings.works+' · '+cashCaption():cashCaption())
 }
 function freshnessAlert(){
@@ -19512,10 +19521,44 @@ function feedLesson(){
   wait?'Дождитесь разгрузки перед кормлением.':full?'Пока покупать корм не нужно.':'Можно заготовить сено заранее.'
  return card('<b>'+title+'</b>',small('Стадо съедает '+daily+' кг в день. '+(inbound?'К '+eta(arrival)+' привезут '+inbound+' кг. ':'')+tip),
   wait?link('fast','К ближайшему событию'):'',
-  details(rough+' · как это влияет на молоко?',small('Качество смеси зависит от веса каждой порции. У сена с поля 94 балла.'+(s.feed?' В запасе '+num(grade)+' из 100.':'')+' Каждые 10 баллов сверх 92 добавляют 3% к базовому удою. У плохого сена эффект обратный.')))+
+  details(rough+' · как это влияет на молоко?',small('Качество смеси зависит от веса каждой порции. После обычного покоса у сена 94 балла.'+(s.feed?' В запасе '+num(grade)+' из 100.':'')+' Каждые 10 баллов сверх 92 добавляют 3% к базовому удою. У плохого сена эффект обратный.')))+
   (field?line('hay',s.buildings.field?'Улучшить поле':'Зачем свое поле?',field.before.qty+' кг за '+rub(field.before.cost)+' сейчас. После покупки — '+field.after.qty+' кг за '+rub(field.after.cost)+' за сбор. '+investmentSummary(field),'build:field',flag(rub(field.invest))):'')+
   (!s.buildings.field?small('Свой участок открывает мельницу. За точный помол можно собрать больше корма.'):'')+
   (mill&&s.buildings.field?line('mill',s.buildings.mill?'Улучшить мельницу':'Зачем мельница?','При точном помоле получим еще '+(mill.after.qty-mill.before.qty)+' кг к одному сбору. '+investmentSummary(mill),'build:mill',flag(rub(mill.invest))):'')
+}
+
+// Re-evaluate the selected product, quantity and bottling option every
+// time. "In production", "on the way" and "no slots today" are distinct.
+function productionCoach({p=0,n=1,select=false,forOrder}){
+ const a=D.plan(s,p,n,select),t=pr(p),unit='На ящик нужно '+t.raw+' л. '
+ if(a.reason==='recipe')return 'Сначала откройте этот рецепт в лаборатории. До оплаты можно бесплатно смешать пробу.'
+ const offer=!forOrder&&s.editions?.[p]&&D.pickupInfo(s,p)
+ if(offer&&!offer.why)return 'Есть готовый ящик по письму. «'+offer.name+'» заплатит '+rub(offer.value)+'. Нажмите «Самовывоз» внизу.'
+ if(a.queue){
+  const making=s.jobs.some(j=>j.type==='make'&&j.lot?.p===p)
+  const next=!a.line?'Новые места появятся утром.':a.max?'Можно добавить еще '+plural(a.max)+'.':'Повторять заказ не нужно.'
+  return (making?'В работе':'По дороге на склад')+' · '+plural(a.queue)+'. На складе к '+eta(a.readyAt)+'. '+next
+ }
+ if(!a.line)return 'Дневной лимит исчерпан. Новая партия будет доступна утром. А сейчас проверьте заказы.'
+ if(a.max&&n>a.max)return 'Сейчас можно выпустить '+plural(a.max)+'. Выберите меньшую партию.'
+ if(a.reason==='space')return 'На складе нет свободных мест. Отправьте готовые ящики магазинам или расширьте холодильник.'
+ if(a.reason==='cash')return 'Для розлива не хватает '+rub(a.fee-s.cash)+'. Проверьте, что можно продать со склада.'
+ if(a.reason==='raw'){
+  const need=-a.after
+  const trucks=s.jobs.filter(j=>j.kind==='raw')
+  if(trucks.length){
+   let left=need,etaTime
+   for(const j of trucks){left-=j.qty;etaTime=j.end;if(left<=0)break}
+   return 'Не хватает '+need+' л. '+(left>0?'К '+eta(etaTime)+' привезут '+(need-left)+' л. Понадобится еще '+left+' л.':'Молоко уже в пути. К '+eta(etaTime)+' хватит на партию. Нажмите перемотку на карте.')
+  }
+  const cows=D.unmilked(s),choice=cows.some(c=>!D.milkInfo(s,c.id).why)
+  const next=choice?'Можно подоить корову на ферме.':cows.length?'Проверьте корм и место в танке.':'Стадо отдыхает. Молоко можно купить у соседей.'
+  return 'Для партии нужно '+a.litres+' л. Не хватает '+need+' л. '+next
+ }
+ if(a.blend)return 'Выбран свой рецепт. На партию уйдет '+a.litres+' л. Ящики поступят на склад к '+eta(a.finish)+'.'
+ if(a.busyUntil>D.now(s))return 'Сейчас разливают другой продукт. Можно встать в очередь. Начнем в '+eta(a.busyUntil)+'.'
+ if(!p&&!s.buildings.works&&n===1&&a.max>=2&&!forOrder)return unit+'Молока и места хватит сразу на '+plural(a.max)+'. Выберите количество перед розливом.'
+ return unit+'Сейчас можно выпустить '+plural(a.max)+'. Выбранная партия будет на складе к '+eta(a.finish)+'.'
 }
 
 // Show a small explanation once per topic. Closing it only changes this farm's tutorial state.
@@ -19524,14 +19567,16 @@ function coachCard(id){
  const hints={
   orders:s.day<4?'Свободный заказ можно пропустить. Если пообещали поставку, проверьте срок. За опоздание есть штраф.':'Сначала выполните обещания. Несколько близких заказов можно объединить в один рейс.',
   warehouse:'Сначала отгружаем партии с коротким сроком. Сегодня последний день? Ищите покупателя до закрытия дня.',
-  factory:s.buildings.works?'Ящики в очереди уже заняли место на линии. Нажмите на работающую линию, чтобы увидеть время готовности.':'В один ящик идет 20 л молока. Выберите количество до розлива. Суточный лимит обновится утром.',
+  factory:id==='factory'?productionCoach(view):'',
   tour:'Добавьте магазины. Если изменить порядок остановок, могут измениться расходы и время в дороге.',
   market:'Когда у магазина полная полка, он не заказывает товар. Проверьте оптовую цену или дождитесь утра.',
   spot:'Попробуйте снизить цену на пару делений. Сравните, сколько ящиков купят и сколько денег останется.',
   buy:'Недорогой товар может приехать только завтра. Сравните дату поставки со сроком заказа.',
-  lab:'В «Опыте с Аней» можно собрать рецепт и сравнить две пробы. Молоко и деньги потратим только после подтверждения.',
+  lab:!s.buildings.lab?'В лаборатории откроются новые продукты. А пока можно бесплатно пройти опыт с Аней.':
+   s.research?s.day>=s.research.ready?'Опыт завершен. Внедрите технологию, чтобы применить ее в цехе.':'Лаборатория занята до дня '+s.research.ready+'. Пока можно сравнивать бесплатные образцы.':
+   'В пробной кухне можно сравнить два образца по письму магазина. Молоко и деньги потратим только после подтверждения.',
   planner:'Сначала посмотрите план без покупок. Если чего-то не хватает, разрешите закупки и сравните итог.',
-  staff:'Начните с одного помощника. Платим за смену, даже если все сделали сами.',
+  staff:D.staff.some(a=>s.staff[a.id])?'Проверьте, кто вышел на смену. За начатую смену платим, даже если закончить ее раньше.':'Начните с одного помощника. Платим за смену, даже если все сделали сами.',
   build:view.key==='barn'?'Расширение дает больше мест и помогает коровам легче переносить непогоду.':'Новая постройка может увеличить стоимость содержания. Оставьте деньги на утро.'
  }
  const message=hints[id]
@@ -20931,13 +20976,13 @@ function pickupPage({p}){
   small('Предложение действует по день '+e.until+'. Можно отказаться без штрафа.'),
   btn('back','Назад')+mainBtn('sampleSend:'+p,'Отдать 1 ящик'),pr(p).name)
 }
-function seriesCard(p){
+function seriesCard(p,showOffer=true){
  const e=D.edition(s,p)
  if(!e?.current)return ''
- const label=e.enabled?'Включена':'На паузе'
+ const label=e.enabled?'Активен':'На паузе'
  return card(row('<b>Свой рецепт · по день '+e.until+'</b>',flag(label)),
   small(seriesDescription(e)),
-  seriesTrail(p,e),pickupDoor(p,e),
+  seriesTrail(p,e),showOffer?pickupDoor(p,e):'',
   details('Состав серии',blendLabel(p,e.code,'blend','Образец из лаборатории')),
   btn('toggleSeries:'+p,e.enabled?'Вернуть обычный рецепт':'Включить свой рецепт','link'))
 }

@@ -149,8 +149,11 @@ function coopSizes(p,n,select,a){
 }
 function factory({p=0,n=1,select=false,forOrder}){
  const t=pr(p),a=D.plan(s,p,n,select),raw=D.raw(s),need=a.litres>raw
- const stock=D.stock(s,p),pending=a.queue>0
+ const stock=D.stock(s,p),pending=a.queue>0,trial=s.orders.find(o=>o.trial&&o.p===p)
  if(simpleVisit()&&p===0&&n===1&&!select&&!a.why&&a.max===1&&!stock&&!pending)return firstFill(a)
+ // Keep the letter's action within thumb reach even when the long recipe
+ // card is below the fold. Never replace the action for a tracked order.
+ const pickup=!forOrder&&stock&&s.editions?.[p]&&!D.pickupInfo(s,p).why
  const reason=({recipe:'lab:'+p,limit:'end',space:'warehouse',raw:milkReady()?'watch':D.unmilked(s).length?'farm':'buy:raw',cash:'finance'})[a.reason]||'warehouse'
  const why=a.blocked.map(x=>whyNote(x.text)).join('')+(need&&milkReady()?jobLink():'')
  const fitting=a.max>0&&n>a.max
@@ -169,8 +172,8 @@ function factory({p=0,n=1,select=false,forOrder}){
   small('Цех сам докупает недостающее. Заранее заказанные материалы снижают плату за розлив.'),
   link('buy:pack','Найти поставщика'))
  return sheet(s.buildings.works?'Молокозавод':'Кооператив','plant',
-  lineWindow(p)+recipeList(p,'makeChoice')+gridDoor(a,p,n)+seriesCard(p)+
-  (s.orders.some(o=>o.trial&&o.p===p)?line('truck','Один ящик на пробу','Добрая лавка заберет новинку бесплатно. Отзывы помогут продажам.','order:'+s.orders.find(o=>o.trial&&o.p===p).id,flag('Сегодня','yellow')):'')+
+  lineWindow(p)+recipeList(p,'makeChoice')+gridDoor(a,p,n)+seriesCard(p,!pickup)+
+  (trial?line('truck','Один ящик на пробу','«Добрая лавка» заплатит '+rub(trial.unit)+' за ящик. Самовывоз · 0 ₽.','order:'+trial.id,flag('Сегодня','yellow')):'')+
   (isFirst()&&s.guide&&!a.why?tip('Для магазина «У дома» нужен один ящик. Соседи разольют 20 л по бутылкам и довезут до склада.'):'')+
   line('p'+p,article(p),t.pack+' в ящике',s.buildings.lab?'lab:'+p:'',flag('Есть · '+stock))+
   ticketForOrder(forOrder,p,n,a)+
@@ -184,8 +187,10 @@ function factory({p=0,n=1,select=false,forOrder}){
   (a.reason==='limit'&&!a.line?(stock?link('orders','Отгрузить готовые ящики'):'')+link('end','Посмотреть итоги и сроки'):'')+
   (select?small('Дополнительная проверка дает +7 к качеству и еще сутки свежести. Это поможет попасть на полку в кофейне и на ярмарке.'):'')+
   info+group(link('build:works',s.buildings.works?'Расширить':'Свой завод'),link('lab','Рецепты'),link('warehouse','Склад')),
-  fitting?mainBtn('max:'+a.max,'Выбрать доступное · '+plural(a.max)):pending&&a.why?mainBtn('watch','К конвейеру'):!a.why?mainBtn('produce',(a.busyUntil>D.now(s)?'В очередь · ':'Выпустить ')+plural(n)+' · '+rub(a.fee)):
-    mainBtn(stock?'orders':reason,stock?'К заказам':{'farm':'К коровам','buy:raw':'Купить молоко','warehouse':'На склад','end':'К итогам дня','finance':'К финансам','watch':'К молоковозу'}[reason]||'К исследованиям'),
+  pickup&&a.why&&!fitting&&!pending?btn('orders','К заказам')+mainBtn('sampleOffer:'+p,'Самовывоз'):
+  (pickup?btn('sampleOffer:'+p,'Самовывоз'):'')+
+  (fitting?mainBtn('max:'+a.max,'Выбрать доступное · '+plural(a.max)):pending&&a.why?mainBtn('watch','К конвейеру'):!a.why?mainBtn('produce',(a.busyUntil>D.now(s)?'В очередь · ':'Выпустить ')+plural(n)+' · '+rub(a.fee)):
+    mainBtn(stock?'orders':reason,stock?'К заказам':{'farm':'К коровам','buy:raw':'Купить молоко','warehouse':'На склад','end':'К итогам дня','finance':'К финансам','watch':'К молоковозу'}[reason]||'К исследованиям')),
   s.buildings.works?'Уровень '+s.buildings.works+' · '+cashCaption():cashCaption())
 }
 function freshnessAlert(){

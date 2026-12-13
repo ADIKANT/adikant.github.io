@@ -144,7 +144,6 @@ function voiceKey(id=view.id,ref){
  if(id==='kitchen'&&id===view.id)return kitchenVoice()
  if(id==='sampleOffer'&&view.id===id)return letters[D.edition(s,view.p)?.aim]?.[2]
  if(id==='lab'&&s?.buildings.lab&&!s.research&&!D.edition(s,view.p)?.current&&id===view.id)return 'labBrief'
- if(id==='factory'&&D.edition(s,view.p??0)?.current&&!D.edition(s,view.p??0).made&&id===view.id)return 'labLaunch'
  if(id==='power')return view.key==='roof'?'lightShift':'solarChoice'
  if(id==='yard'&&!D.litter(s).some(a=>!a.found))return 'yardClean'
  if(id==='tasting')return 'tasting'
@@ -153,8 +152,13 @@ function voiceKey(id=view.id,ref){
  if(id==='garage'&&!s.buildings.garage)return 'upgrade'
  if(id==='factory'&&s){
   const p=id===view.id?view.p||0:Number(ref)||0
-  if(D.capacity(s)<=s.today.made)return 'limit'
-  if(!p&&!s.buildings.works&&D.plan(s,0).max>=2)return 'coopTwo'
+  const cur=id===view.id?view:{}
+  const a=D.plan(s,p,cur.n||1,!!cur.select)
+  if(a.queue&&s.jobs.some(j=>j.type==='make'&&j.lot?.p===p))return 'queue'
+  if(!a.line)return 'limit'
+  if(a.why||a.queue)return 'dairyLine'
+  if(a.blend&&!D.edition(s,p).made)return 'labLaunch'
+  if(!p&&!s.buildings.works&&a.max>=2&&(cur.n||1)===1&&!cur.forOrder)return 'coopTwo'
   if(p||s.buildings.works)return 'dairyLine'
  }
  if(id==='order'||id==='orderRoute'||id==='cookFor'){

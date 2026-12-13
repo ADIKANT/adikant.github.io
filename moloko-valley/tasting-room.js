@@ -125,13 +125,13 @@ function pickupPage({p}){
   small('Предложение действует по день '+e.until+'. Можно отказаться без штрафа.'),
   btn('back','Назад')+mainBtn('sampleSend:'+p,'Отдать 1 ящик'),pr(p).name)
 }
-function seriesCard(p){
+function seriesCard(p,showOffer=true){
  const e=D.edition(s,p)
  if(!e?.current)return ''
- const label=e.enabled?'Включена':'На паузе'
+ const label=e.enabled?'Активен':'На паузе'
  return card(row('<b>Свой рецепт · по день '+e.until+'</b>',flag(label)),
   small(seriesDescription(e)),
-  seriesTrail(p,e),pickupDoor(p,e),
+  seriesTrail(p,e),showOffer?pickupDoor(p,e):'',
   details('Состав серии',blendLabel(p,e.code,'blend','Образец из лаборатории')),
   btn('toggleSeries:'+p,e.enabled?'Вернуть обычный рецепт':'Включить свой рецепт','link'))
 }
