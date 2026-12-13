@@ -148,3 +148,109 @@ function workshopAction(id,i,b){
   }else render(true)
  }
 }
+
+// Collectible ratings refer to actual paid deliveries. The album never
+// reserves stock, accepts a penalty or alters the saved market on its own.
+function tastingProgress(){
+ const list=Object.values(s.reviews||{})
+ return {tried:list.length,gold:list.filter(a=>a.quality>=92).length}
+}
+function tastingDoor(p){
+ if(!s.buildings.lab&&!s.reviews)return ''
+ const {gold,tried}=tastingProgress()
+ const selected=s.recipes.includes(p)?':'+p:''
+ return line('journal','Книга вкусов',tried?'Отзывы · '+tried+' из '+D.products.length:'Отправьте ящик на пробу в лавку.','tasting'+selected,flag(gold?'★ '+gold:'Открыть','yellow'))
+}
+function viewSample(){
+ if(D.products[view.p])return view.p
+ return s.orders.find(o=>o.trial)?.p??learnOrder.find(i=>!D.tastingInfo(s,i).why)??0
+}
+// One short line per stable product ID. These are notes from the in-game shop.
+const shopNotes=[
+ 'С этим молоком у нас вышла целая гора блинчиков!',
+ 'Попробовали вслепую. Клубнику угадали все!',
+ 'Маленькая бутылочка как раз поместилась в рюкзак.',
+ 'Сначала попробовали оба слоя по отдельности, потом смешали.',
+ 'Взбили сливки и украсили ими пирог.',
+ 'Кефир с легкой кислинкой. Приберегли бутылку для оладий.',
+ 'Положили по ложке сметаны в каждую тарелку борща.',
+ 'Часть творога пошла в сырники, а часть съели с медом.',
+ 'По кремовому цвету сразу узнали ряженку!',
+ 'Подумать только, вчера у нас был творог, а сегодня напиток из сыворотки!',
+ 'Поспорили, что вкуснее, персик или клубника. Ничья!',
+ 'На дне стаканчика нас ждала вишня. Вот это сюрприз!'
+]
+function tastingStep(p,q){
+ if(q.pending)return ['order:'+q.pending.id,'К заявке']
+ if(q.road)return ['seeRide:'+q.road.id,'К машине']
+ if(!q.why)return ['inviteTasting:'+p,'Позвать лавку']
+ if(!s.buildings.lab)return ['build:lab','К стройке']
+ if(!s.recipes.includes(p))return ['lab:'+p,'К рецепту']
+ const waiting=s.orders.find(o=>o.trial)
+ if(waiting)return ['order:'+waiting.id,'К заявке']
+ const active=s.jobs.find(j=>j.order?.trial)
+ if(active)return ['seeRide:'+active.id,'К машине']
+ const next=learnOrder.find(i=>!D.tastingInfo(s,i).why)
+ if(next!==undefined)return ['tasting:'+next,'Следующая проба']
+ if(tastingProgress().gold===D.products.length)return ['profile','К награде']
+ const learn=learnOrder.find(i=>!s.recipes.includes(i)&&s.recipes.includes(pr(i).prev))
+ return learn!==undefined?['lab:'+learn,'Новый рецепт']:['close','На карту']
+}
+function collectingTastes(){
+ return s.guide&&s.tips.includes('tasteQuest')
+}
+// No operations or purchases are committed by an album suggestion. Set aside
+// the daily overhead and check the whole trip, including the store's pickup.
+function tastingTip(){
+ if(!s.guide||s.day<5||!s.buildings.lab||s.tastingDay===s.day||s.tips.includes('tasting:'+s.day)||
+    s.jobs.length||s.orders.some(o=>o.accepted||o.trial)||s.replay&&s.replay.week===s.league?.start)return
+ const collecting=collectingTastes()
+ if(!collecting&&(s.recipes.length<6||s.day%5||playingCup()))return
+ const dayEnd=s.day*840
+ for(const p of learnOrder){
+  if(!s.recipes.includes(p)||s.reviews?.[p]?.quality>=92)continue
+  const a=D.tastingInfo(s,p)
+  if(a.why)continue
+  const now=D.shipInfo(s,{id:-1,trial:true,p,q:1,store:1,unit:a.unit,standard:a.standard,until:s.day})
+  if(!now.why&&now.quality<92)continue
+  if(now.why){
+   if(!now.short)continue
+   const plan=D.plan(s,p),best=plan.quality<92?D.plan(s,p,1,true):plan
+   if(best.why||best.quality<92||best.finish+21>=dayEnd||s.cash<best.fee+D.overhead(s)+580)continue
+  }
+  return optionalStep(collecting?'За золотой отметкой':'Собрать отзывы','tasting:'+p,'lab','tasting')
+ }
+}
+function tasting(){
+ const p=viewSample(),t=pr(p),q=D.tastingInfo(s,p),{review,pending,road}=q
+ const {tried,gold}=tastingProgress(),excellent=review?.quality>=92,known=s.recipes.includes(p)
+ const label=pending?'Ждут ящик':road?'В пути':excellent?'Золотая отметка':review?'Можно улучшить':known?'Без оценки':'Рецепт закрыт'
+ const group=learnOrder.map(i=>{
+  const r=s.reviews?.[i],open=s.recipes.includes(i),top=r?.quality>=92
+  const mark=r?(top?'★ ':'')+r.quality:open?'На пробу':icon('lock')
+  const style=(i===p?' selected':'')+(r?top?' gold':' tasted':open?'':' locked')
+  return btn('tasting:'+i,img('p'+i,'')+'<b>'+mark+'</b>','stamp'+style,false,article(i)+(r?', оценка '+r.quality:open?', без оценки':', рецепт закрыт'))
+ }).join('')
+ const track=s.tips.includes('tasteQuest')
+ const reminder=gold===D.products.length||!s.buildings.lab?'':btn('watchTasting',icon(track?'check':'star')+(track?'Аня напомнит о пробе':'Собирать золото с Аней'),'quiet cup-watch'+(track?' selected':''))+
+  (track?small(s.guide?'Аня напомнит о пробе, когда хватит времени, денег и продуктов. Нажмите еще раз, чтобы выключить.':'Для напоминаний включите советы Ани в настройках.'):'')
+ const demand=Math.round((s.taste[p]-1)*100)
+ const active=review?small('За пробу в день '+review.day+' интерес к продукту вырос на '+review.boost+' п. Текущий эффект новинки и проб '+(demand>0?'+':'')+demand+'%. Он постепенно угасает.'):''
+ const why=road?'К '+eta(road.end)+' покупатели оценят партию.':pending?'Магазин ждет ваш ящик до вечера. Самовывоз за 21 мин.':excellent?'':q.why
+ const goal=review?'Улучшите качество до 92 и получите еще до 5 пунктов интереса.':'За оценку от 92 получите золото и до 9 пунктов интереса. За меньшую оценку дадут до 4 пунктов.'
+ const [action,next]=tastingStep(p,q)
+ const grade=known&&!excellent&&!road&&s.buildings.lab?D.shipInfo(s,pending||{id:-1,trial:true,p,q:1,store:1,unit:q.unit,standard:q.standard,until:s.day}):null
+ const stock=!grade?'':!grade.why?'В ящике для пробы качество '+grade.quality+' из 100.':grade.held?'Часть запаса уже обещана другим магазинам.':grade.short?'Заранее проверьте качество при розливе.':''
+ const improve=grade&&(grade.quality<92||grade.short)?' Режим «Отборный» дает +7 к качеству нового ящика.':''
+ return sheet('Книга вкусов','journal',
+  row('<b>Отзывы · '+tried+' из '+D.products.length+'</b>',flag('★ '+gold+' из '+D.products.length,'yellow'))+
+  reminder+'<div class="taste-pages">'+group+'</div>'+
+  card(line('p'+p,t.name,t.brand,'',flag(review?review.quality+' / 100':label,excellent?'yellow':''),'taste-selected'),
+   review?'<h2>'+label+'</h2>'+small('«'+shopNotes[p]+'»'):'',active,why?small(why):'',
+   grade?small(goal)+(stock?small(stock+improve):''):'',!q.why?note('«Добрая лавка» готова купить ящик за '+rub(q.unit)+'. Заберут сами. За пропуск штрафа нет. Можно позвать один раз за день.'):'')+
+  details('Как собрать коллекцию',small('Нажмите на любую упаковку. Сперва откройте рецепт в лаборатории. Первый отзыв запишем после доставки. Если оценка ниже 92, через три дня можно показать улучшенную партию.'),
+   small('За золото на всех двенадцати карточках в профиле появится награда «Золотая ложка».'))+
+  (gold===D.products.length?line('trophy','Золотая ложка','У всех рецептов высшая отметка!','profile'):''),
+  btn('workshop:'+p,'Как делают?')+mainBtn(action,next),
+  gold===D.products.length?'Коллекция собрана!':'Выберите продукт для пробы')
+}

@@ -20,11 +20,11 @@ function speakerOptions(){
 }
 function speakMission(){
  const g=guideStep(),cmd=g.action.split(':')[0]
- let key=voiceKey(cmd)
+ let key=voiceKey(cmd,g.action.split(':')[1])
  if(cmd==='cow')key=D.cow(s,+g.action.split(':')[1])?.lastFeed===s.day?s.buildings.barn>=2?'machine':'milk':'feed'
  if(!Object.hasOwn(AnyaLines,key))key=({plant:'factory',factory:'factory',orders:'orders',farm:'farm',warehouse:'warehouse',field:'field',lab:'lab'})[g.site]||'morning'
  if(cmd==='fast')key='watch'
- GameAudio.speak(key,GameAudio.localVoice()&&g.title?g.title+'. '+AnyaLines[key]:'')
+ GameAudio.speak(key,GameAudio.localVoice()&&g.title?g.title+'. '+AnyaLines[key]:'','speakTask')
 }
 function compareCows(b,coat){
  const fields=[['Удой','yieldL',27,' л'],['Жир','fat',5.4,'%'],['Корм','feed',22,' кг']]
@@ -38,24 +38,56 @@ function compareCows(b,coat){
 }
 function yardDoor(){
  const litter=D.litter(s),left=litter.filter(a=>!a.found).length
- return line('shed','Загон · '+D.beds(s)+' мест',left?'После ветра остался мусор. Поможем стаду?':'Где гуляют коровы и как расширить загон','yard',flag(left?'Убрать · '+left:'Осмотреть',left?'yellow':''))
+ return line('shed','Загон · '+D.beds(s)+' мест',left?'После ветра остался мусор. Поможем стаду?':'Погладить коров, заглянуть во двор','yard',flag(left?'Убрать · '+left:'Осмотреть',left?'yellow':''))
+}
+function cleanItem(a){
+ const shape=[
+ '<path d="M7 42L33 24L43 9M22 32L19 16M32 24L46 24" stroke="#88431d" stroke-width="6" stroke-linecap="round"/><path d="M9 42L33 24L43 9M22 32L19 16M32 24L46 24" stroke="#cb8140" stroke-width="2"/><path fill="#6fa42d" stroke="#376323" stroke-width="2" d="M19 19Q6 20 6 6Q19 5 19 19M25 27Q21 11 34 9Q36 23 25 27"/>',
+ '<path fill="#fff9eb" stroke="#91583a" stroke-width="2" d="M5 20L15 9L26 14L35 7L44 17L41 32L33 45L16 41L7 31Z"/><path stroke="#c5ac91" stroke-width="2" fill="#cec5af" d="M6 20L24 27L15 10M26 14L24 26L43 18M41 32L24 27L33 43M24 28L10 31L16 41"/>',
+ '<path fill="#d7a257" stroke="#734423" stroke-width="2.6" d="M14 6L25 10L37 6L33 15Q51 31 43 42Q23 48 8 41Q4 33 18 14Z"/><path d="M16 16L36 15M11 30L18 33M41 36L34 39" stroke="#74492c" stroke-width="3"/><path d="M29 21L24 40M28 28L22 21M27 31L36 23M25 35L18 28" stroke="#fff4bd" stroke-width="3" stroke-linecap="round"/>'
+ ][a.i]
+ const slot=(a.i+Math.floor(D.roll(s.seed,s.day,853)*3))%3
+ const x=12+slot*33+10*D.roll(s.seed,s.day,a.i,379),y=43+12*D.roll(s.seed,s.day,a.i,395)
+ if(a.found)return '<span class="yard-taken" aria-hidden="true" style="left:'+x+'%;top:'+y+'%">'+icon('check')+'</span>'
+ return '<button type="button" class="pick-waste" data-act="tidy:'+a.i+'" style="left:'+x+'%;top:'+y+'%;animation-delay:-'+slot+'s" aria-label="Убрать · '+a.name+'"><svg aria-hidden="true" viewBox="0 0 52 52">'+shape+'</svg></button>'
 }
 function yard(){
+ if(!s.buildings.barn)return buildPage({key:'barn'})
  const l=s.buildings.barn,next=D.buildInfo(s,'barn'),items=D.litter(s),left=items.filter(a=>!a.found)
- const names=['','Лужайка у сарая','Двор с поилкой','Просторное пастбище с навесом']
- const animals=s.cows.slice(0,6).map((c,i)=>'<div style="left:'+(4+(i%3)*31)+'%;bottom:'+(3+(i<3&&s.cows.length>3?26:0))+'%">'+pictureCow(c,'walk')+'</div>').join('')
- return sheet('Наш загон','shed','<div class="yard-panel level-'+l+'" style="background-image:url('+asset('land-'+['spring','meadow','autumn','winter'][D.climate(s).season])+')">'+
-  (l>2?img('land-shelter','canopy'):'')+animals+(l>1?'<i class="trough"></i>':'')+'<i class="boards"></i>'+
-  items.map((a,i)=>a.found?'':btn('tidy:'+i,['🌿','📄','🛍️'][i],'pick-waste spot-'+i,false,'Убрать · '+a.name)).join('')+'</div>'+
-  row('<b>'+names[l]+'</b>',flag(s.cows.length+' из '+D.beds(s)))+
-  (left.length?card(row('<b>Наведем порядок</b>',flag((3-left.length)+' / 3')),small('Нажмите на предметы во дворе. После уборки все стадо получит +5 к настроению. Можно вернуться позже.'),group(...left.map(a=>btn('tidy:'+a.i,a.name)))):note(items.length?'Спасибо! Во дворе чисто. Коровы довольны.':'Сегодня здесь чисто. Можно просто заглянуть к коровам.'))+
+ const names=['','Лужайка у сарая','Двор с поилкой','Пастбище с навесом']
+ const animals=s.cows.map(c=>btn('cow:'+c.id,'','yard-animal',false,'К корове · '+cowName(c))+
+  '<span class="yard-tag" aria-hidden="true">'+cowName(c)+' · '+D.breeds[c.breed].name+'</span>').join('')
+ const weather=D.climate(s),n=s.cows.filter(c=>c.lastCare===s.day).length
+ return sheet('Наш загон','shed','<div class="yard-scene"><div id="paddock"><canvas aria-hidden="true"></canvas>'+animals+'</div>'+
+  (items.length?'<div class="yard-edge season-'+weather.season+'" style="--shade:'+Math.min(.65,weather.night*.52+weather.rain*.23)+'">'+items.map(cleanItem).join('')+'</div>':'')+'</div>'+
+  row('<b>'+(names[l]||'Двор у фермы')+'</b>',flag(s.cows.length+' из '+D.beds(s)))+
+  '<div class="yard-hint">'+icon('heart')+'<div>'+small('Проведите пальцем по спинке или нажмите на корову, чтобы подойти поближе.')+'<b id="yardCare" aria-live="polite">Сегодня погладили '+n+' из '+s.cows.length+'</b></div></div>'+
+  (left.length?card(row('<b>Наведем порядок</b>',flag((3-left.length)+' / 3')),small('Нажмите на находки в траве. За чистый двор все стадо получит +5 к настроению.'),group(...left.map(a=>btn('tidy:'+a.i,a.name)))):items.length?note('Спасибо! Во дворе чисто. Коровы довольны.'):'')+
   (l<3?line('tools','Следующее улучшение',names[l+1]+'. Мест для коров — '+[0,2,5,12][l+1]+'. Больше комфорта и защита от непогоды.','build:barn',flag(rub(next.cost))):''),
-  btn('farm','К стаду')+(l<3?mainBtn('build:barn','Расширить загон'):mainBtn('shop','К породам')))
+  btn('farm','К стаду')+(l<3?mainBtn('build:barn','Расширить загон'):mainBtn('shop','К породам')),
+  D.seasons[weather.season]+' · '+weather.name+' · '+weather.temp+'°C')
+}
+function careFor(id,play=false){
+ const c=D.cow(s,id),before=c?.trust
+ if(!D.pet(s,id))return
+ if(play)sound('moo',id)
+ refresh(c.name+' · '+(c.trust>before?'доверие +'+(c.trust-before):'полное доверие!'),'cow')
+}
+function strokeYard(id){
+ if(view.id!=='yard')return
+ const c=D.cow(s,id),before=c.trust
+ sound('moo',id)
+ if(D.pet(s,id)){
+  persist();hud()
+  const n=s.cows.filter(c=>c.lastCare===s.day).length
+  $('#yardCare').textContent='Сегодня погладили '+n+' из '+s.cows.length
+  toast(c.name+' · '+(c.trust>before?'доверие +'+(c.trust-before):'полное доверие!'),'cow')
+ }
 }
 function rawDoor(){
  if(s.day<2||!s.total.ship)return ''
  const a=D.rawQuote(s)
- return line('milk','Сыроварня по соседству',a.why||'Заберут до '+a.cap+' л. Расчет сразу, везти не нужно.','surplus',flag('Продать'))
+ return line('milk','Сыроварня по соседству',a.why||'Заберут до '+a.cap+' л. Расчет сразу, везти не нужно.','surplus',flag(a.why?'Условия':'Продать',a.why?'subtle':''))
 }
 function surplus({n=0}){
  const cap=D.rawQuote(s).cap,qty=Math.max(1,Math.min(n||cap,cap)),a=D.rawQuote(s,qty)

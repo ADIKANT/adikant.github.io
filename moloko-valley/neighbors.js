@@ -21,12 +21,35 @@ const DairyNeighbors=D=>{
   const move=b.premium-full-pressure
   return {unit:round(unit*(1+move/100)),lag:b.lag,move,full,pressure}
  }
- function sample(s,p){
-  // A guaranteed small trial at launch, without a forced commitment.
+ // A launch always gets its own optional tasting. A missed debut, the base
+ // milk and a low-scoring recipe can also be presented through the album.
+ function tastingInfo(s,p){
+  if(!Number.isInteger(p)||!products[p])return {why:'Выберите продукт'}
+  const review=s.reviews?.[p],pending=s.orders.find(o=>o.p===p&&o.trial)
+  const road=s.jobs.find(j=>j.order?.trial&&j.p===p)
+  const next=review?review.day+3:s.day,standard=review?92:0
   const unit=round(D.quote(s,p)*1.07)
-  s.orders.unshift({id:s.seq++,store:1,p,q:1,unit,trial:true,accepted:false,until:s.day,lag:0})
-  D.note(s,'Добрая лавка заберет на пробу один ящик · '+products[p].name+'. Самовывоз до вечера.','p'+p)
+  const why=!s.recipes.includes(p)?'Сначала откройте рецепт':!s.buildings.lab?'Нужна лаборатория':
+   pending?'Лавка уже ждет ящик':road?'Образец в пути':review?.quality>=92?'Золотая отметка уже есть':
+   s.day<5?'Лавка начнет принимать заявки с пятого дня':s.day<next?'Повторим пробу в день '+next:
+   s.tastingDay===s.day?'Сегодня вы уже пригласили лавку. Новая заявка завтра.':
+   s.orders.some(o=>o.trial)?'Сначала отправьте другой пробный ящик':
+   s.today.minutes+21>=840?'Забрать сегодня уже не успеют, попробуйте утром':''
+  return {why,unit,standard,pending,road,review}
  }
+ function sample(s,p,repeat=false){
+  const a=tastingInfo(s,p)
+  if(!a.unit||a.pending||a.road||repeat&&a.why)return false
+  const o={id:s.seq++,store:1,p,q:1,unit:a.unit,trial:true,accepted:false,until:s.day,lag:0}
+  if(repeat){
+   s.tastingDay=s.day
+   if(a.standard)o.standard=a.standard
+  }
+  s.orders.unshift(o)
+  D.note(s,'Добрая лавка заберет на пробу один ящик · '+products[p].name+'. Самовывоз до вечера.','p'+p)
+  return true
+ }
+ function inviteTasting(s,p){return sample(s,p,true)}
  function served(s,o,batch){
   const a=customer(s,o.store)
   const same=a.last===s.day
@@ -37,7 +60,9 @@ const DairyNeighbors=D=>{
   a.stock[o.p]=min(60,a.stock[o.p]+o.q)
   if(o.trial){
    const before=s.taste[o.p]
-   s.taste[o.p]=min(1.35,before+(batch.quality>=92?.09:.04))
+   const prior=s.reviews?.[o.p]
+   const gain=prior?(prior.quality<92&&batch.quality>=92?.05:0):batch.quality>=92?.09:.04
+   s.taste[o.p]=min(1.35,before+gain)
    const boost=round((s.taste[o.p]-before)*100)
    ;(s.reviews??={})[o.p]={day:s.day,quality:batch.quality,boost}
    D.note(s,'Отзыв из лавки · '+products[o.p].name+' · качество '+batch.quality+'. Интерес к продукту +'+boost+' п.','p'+o.p)
@@ -151,6 +176,6 @@ const DairyNeighbors=D=>{
   const need=max(0,byVolume[0]-now[0]+1),medal=max(now[0]?0:1,byVolume[2]-now[0])
   return {points,now,sold,need,medal,leader:now.indexOf(byVolume[0],1),coming}
  }
- return {client,standard,payment,relation,storeTerms,sample,served,clientsNight,shelfLevels,pitches,currentShelf,shelfStores,sealCount,shelfBid,bookShelf,addShelfOrder,salesPace}
+ return {client,standard,payment,relation,storeTerms,sample,tastingInfo,inviteTasting,served,clientsNight,shelfLevels,pitches,currentShelf,shelfStores,sealCount,shelfBid,bookShelf,addShelfOrder,salesPace}
 }
 if(typeof module!=='undefined')module.exports=DairyNeighbors

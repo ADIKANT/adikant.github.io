@@ -15,7 +15,27 @@ const DairyFleet=D=>{
  const roadLeg=(from,to)=>network[from][to]
  const drops=s=>Math.max(2,s.buildings.garage+1)
  const runOrders=s=>s.orders.filter(o=>!o.trial&&(s.buildings.garage||o.store<2))
- const readyToLoad=(s,o)=>D.stock(s,o.p,D.standard(o))>=o.q
+ const readyToLoad=(s,o)=>D.stock(s,o.p,D.standard(o),D.keepFor(s,o.p,o.id))>=o.q
+ // Load the most demanding stop first, then assign the rest by expiry.
+ // Keep both the itinerary and the job ids in the driver's chosen order.
+ function manifest(s,stops,ids,consume=false){
+  const inventory=consume?s:{lots:s.lots.map(l=>({...l}))}
+  const list=stops.map(d=>({...d,standard:D.standard(d.o),keep:D.keepFor(s,d.o.p,ids)}))
+  const grade=d=>d.standard?d.standard+d.loss:0
+  const priority=list.slice().sort((a,b)=>grade(b)-grade(a)||b.arrival-a.arrival)
+  for(const d of priority){
+   const {o,keep,arrival,loss,standard}=d
+   const available=D.stock(inventory,o.p,standard,keep)
+   const batch=D.loadFor(inventory,o,keep,arrival,loss,true)
+   const quality=Math.max(0,batch.quality-loss)
+   const expires=available>=o.q&&batch.missing>0
+   const problem=batch.missing&&!expires?(keep?'Часть товара уже обещана. Не хватает ящиков · ':'Не хватает ящиков нужного качества · ')+batch.missing:
+    arrival>o.until?'Не успеем до закрытия':expires?'Истечет срок':
+    quality<standard?'Качество упадет до '+quality+' из '+standard+'. Выберите шоссе или поменяйте порядок':''
+   Object.assign(d,{batch,quality,missing:batch.missing,problem})
+  }
+  return list
+ }
  function tourInfo(s,ids,route='short'){
   if(!Array.isArray(ids)||!Object.hasOwn(D.paths,route)||ids.length>drops(s)||new Set(ids).size!==ids.length)return {why:'Проверьте остановки'}
   const orders=ids.map(id=>s.orders.find(o=>o.id===id))
@@ -28,27 +48,24 @@ const DairyFleet=D=>{
     mode==='own'&&!s.buildings.garage?'Без гаража можно везти до трех ящиков в два ближних магазина':
     qty>seats?'Освободите места в машине · '+(qty-seats):
     mode==='own'&&!free?s.today.used>=D.trips(s)?'Рейсы на сегодня закончились':'Все машины в пути':''
-  const start=D.now(s),lots={lots:s.lots.map(l=>({...l}))},stops=[]
+  const start=D.now(s),points=[]
   let minutes=0,km=0,freight=0,separate=0,net=0,revenue=0,from=depot
   for(const o of orders){
-   const leg=roadLeg(from,o.store),standard=D.standard(o),shop=D.shops[o.store]
-   const lot=D.take(lots,o.p,o.q,true,standard)
+   const leg=roadLeg(from,o.store)
    const direct=D.freight(s,o,mode,route)
    const cost=D.freight(s,o,mode,route,from===depot?null:leg.km,true)
    const begin=start+minutes
    minutes+=cost.minutes;km+=leg.km;freight+=cost.freight;separate+=direct.freight
    const end=start+minutes,arrival=Math.floor(end/840)+1,value=o.unit*o.q
    const {loss}=D.cooling(s,o,mode,route,minutes)
-   const quality=Math.max(0,lot.quality-loss)
-   const expires=lot.origin.some(id=>s.lots.find(l=>id===l.id).end<arrival)
-   const problem=lot.missing?'Не хватает ящиков нужного качества · '+lot.missing:
-    arrival>o.until?'Не успеем до закрытия':expires?'Истечет срок':
-    quality<standard?'Качество упадет до '+quality+' из '+standard+'. Выберите шоссе или поменяйте порядок':''
-   if(!why&&problem)why=shop.name+' · '+problem
-   stops.push({o,from,km:leg.km,start:begin,end,arrival,quality,loss,missing:lot.missing,
-    freight:cost.freight,value,lag:D.payment(o),problem})
-   from=o.store;net+=value-cost.freight-lot.cost;revenue+=value
+   points.push({o,from,km:leg.km,start:begin,end,arrival,loss,freight:cost.freight,value,lag:D.payment(o)})
+   from=o.store;revenue+=value
   }
+  const stops=manifest(s,points,ids).map(({batch,keep,standard,...d})=>{
+   if(!why&&d.problem)why=D.shops[d.o.store].name+' · '+d.problem
+   net+=d.value-d.freight-batch.cost
+   return d
+  })
   if(!why)why=orders.length<2?'Выберите минимум два магазина':s.cash<freight?'На дорогу не хватает '+(freight-s.cash)+' ₽. В кассе '+s.cash+' ₽.':''
   return {ids,route,mode,seats,qty,stops,km,minutes,freight,separate,saved:separate-freight,net,revenue,start,end:start+minutes,why}
  }
@@ -89,15 +106,16 @@ const DairyFleet=D=>{
   if(a.mode==='own')s.today.used++
   D.book(s,-a.freight,'Развозка · '+stores.map(i=>D.shops[i].name).join(' → '))
   s.today.freight+=a.freight
-  for(const [index,d] of a.stops.entries()){
-   const {o,freight,value,lag}=d,p=o.p,qty=o.q,name=D.shops[o.store].name
-   const batch=D.take(s,p,qty,true,D.standard(o))
+  const loading=manifest(s,a.stops,ids,true)
+  for(const [index,d] of loading.entries()){
+   const {o,freight,value,lag,batch}=d,p=o.p,qty=o.q,name=D.shops[o.store].name
    batch.quality=d.quality
    if(d.loss)batch.loss=d.loss
    const tour={id,start,end,stores,index,km:a.km,saved:a.saved}
    D.job(s,'order',qty+' ящ. · '+name,d.end-d.start,{name,p,qty,order:o,batch,mode:a.mode,route,freight,value,lag,tour},d.start)
   }
   s.orders=s.orders.filter(o=>!ids.includes(o.id))
+  if(ids.includes(s.focusOrder))delete s.focusOrder
   return true
  }
  function tourArrived(s,j){

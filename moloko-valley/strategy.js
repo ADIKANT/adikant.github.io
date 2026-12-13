@@ -20,11 +20,16 @@ const DairyStrategy=D=>{
  const reserve=s=>shift(s).buffer===-1?fixed(s):shift(s).buffer
  const spendable=s=>max(0,s.cash-reserve(s))
  const waiting=(s,p,q=0)=>sum(s.jobs,j=>j.lot?.p===p&&j.lot.quality>=q?j.qty:0)
- const need=(s,o)=>max(0,o.q-D.stock(s,o.p,D.standard(o))-waiting(s,o.p,D.standard(o)))
+ const need=(s,o)=>D.cover(s,o).missing
  function choices(s,o,quick=false){
   const mode=D.bestMode(s,o)
-  return Object.keys(D.paths).map(r=>D.shipInfo(s,o,mode,r)).filter(a=>!a.why)
-   .sort((a,b)=>quick?a.minutes-b.minutes:a.freight-b.freight||a.minutes-b.minutes)
+  const quotes=m=>Object.keys(D.paths).map(r=>D.shipInfo(s,o,m,r)).filter(a=>!a.why)
+  const options=quotes(mode)
+  // The hired driver can leave immediately. Check this escape route only
+  // if a collection run is too late, or the customer specifically needs speed.
+  if(mode==='pool'&&!o.trial&&(!options.length||quick)&&!(s.replay&&s.replay.week===s.league?.start))
+   options.push(...quotes('hire'))
+  return options.sort((a,b)=>quick?a.minutes-b.minutes||a.freight-b.freight:a.freight-b.freight||a.minutes-b.minutes)
  }
  // Estimate only from stock, orders in transit and fresh farm milk. The final
  // decision to ship always checks the real lot, cash, vehicle and deadline.
@@ -33,15 +38,16 @@ const DairyStrategy=D=>{
   if(!s.recipes.includes(o.p)||n>D.capacity(s)-s.today.made||n>D.space(s)-D.boxes(s)-D.reserved(s,'boxes'))return null
   const milk=D.milkInfo(s),fromBarn=s.staff[0]&&!milk.why?sum(milk.rows,r=>r.id!==a.care?r.liters:0):0
   if(n&&D.raw(s)+sum(s.jobs,j=>j.kind==='raw'?j.qty:0)+fromBarn-a.milk<n*t.raw)return null
-  const base=D.take(s,o.p,o.q,false,D.standard(o))
+  const base=D.take(s,o.p,o.q,false,D.standard(o),D.keepFor(s,o.p,o.id))
   const low=n&&D.raw(s)>=n*t.raw&&D.plan(s,o.p,n).quality<D.standard(o)
   const plan=n?D.recipe(s,o.p,n,!!low):{fee:0,cost:0}
   if(low&&D.plan(s,o.p,n,true).quality<D.standard(o))return null
-  const rates=Object.keys(D.paths).map(r=>D.freight(s,o,D.bestMode(s,o),r))
+  const mode=D.bestMode(s,o),duration=n?D.plan(s,o.p,n).minutes+10:0
+  const modes=mode==='pool'&&!o.trial?['pool','hire']:[mode]
+  const rates=modes.flatMap(m=>Object.keys(D.paths).map(r=>D.freight(s,o,m,r))).filter(a=>D.now(s)+duration+a.minutes<o.until*840)
+  if(!rates.length)return null
   const fee=min(...rates.map(r=>r.freight)),cost=fee+plan.fee
   if(cost>spendable(s))return null
-  const duration=n?D.plan(s,o.p,n).minutes+10:0
-  if(D.now(s)+duration+min(...rates.map(r=>r.minutes))>=o.until*840)return null
   const raw=D.take(s,-1,n*t.raw)
   const incoming=s.jobs.filter(j=>j.lot?.p===o.p&&j.lot.quality>=D.standard(o))
   const awaiting=round(sum(incoming,j=>j.lot.cost)*min(1,(base.missing-n)/max(1,sum(incoming,j=>j.qty))))
@@ -234,6 +240,6 @@ const DairyStrategy=D=>{
   }
   return {...a,deficit,fresh,incoming,ahead,supplier}
  }
- return {diary,prepareTomorrow,shiftGoals,shift,goodShift,configure,wages,reserve,spendable,choices,waiting,need,auto,nurse,picks,shiftReason,workingCapital,dayEnd,calendar}
+ return {diary,prepareTomorrow,shiftGoals,shift,goodShift,configure,wages,fixed,reserve,spendable,choices,waiting,need,auto,nurse,picks,shiftReason,workingCapital,dayEnd,calendar}
 }
 if(typeof module!=='undefined')module.exports=DairyStrategy

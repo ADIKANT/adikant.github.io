@@ -5,8 +5,9 @@ const newest=()=>vault.records.map((v,i)=>[i,v?.at||0]).filter(([i])=>vault.reco
 function cover(){
  const last=newest(),farm=vault.records[last]?.state
  if(!s&&!window.navigator?.connection?.saveData)Terrain.warm(farm)
- $('#coverTools').innerHTML=btn('audio',icon(audioOn?'sound':'muted'),'glass',false,audioOn?'Выключить звук':'Включить звук')+btn('about',icon('info'),'glass',false,'Об игре')
- $('#startButtons').innerHTML=(farm?btn('enter:'+last,icon('play')+'<span>Продолжить'+small(safe(farm.name)+' · День '+farm.day)+'</span>','sun-btn'):'')+
+ const greeting=audioOn?btn('speak:startMenu',img('guide','friend')+'<i>'+icon('sound')+'</i>','glass greet',false,'Послушать Аню'):''
+ $('#coverTools').innerHTML=greeting+btn('audio',icon(audioOn?'sound':'muted'),'glass',false,audioOn?'Выключить звук':'Включить звук')+btn('about',icon('info'),'glass',false,'Об игре')
+ $('#startButtons').innerHTML=(farm?btn('enter:'+last,icon('play')+'<span class="resume-label">Продолжить'+small('<span>'+safe(farm.name)+'</span> · День '+farm.day)+'</span>','sun-btn',false,'Продолжить · '+safe(farm.name)+' · День '+farm.day):'')+
  btn('newgame',icon(farm?'plus':'play')+'Новая ферма',farm?'cream-btn':'sun-btn')+
  btn('slots',icon('save')+'Мои хозяйства'+(storeWarning?'<strong class="storage-alert" aria-label="Есть сообщение о сохранении">!</strong>':''),farm?'under-btn':'cream-btn')
  $('#coverInfo').innerHTML=btn('about','Об игре','info-foot')+(demo?'<span>Демоверсия</span>':'')
@@ -55,7 +56,7 @@ function about(){
  return sheet('Молочная долина','cow',
   strip('pasture')+'<h2>От первой коровы до своего завода</h2><p>Ухаживайте за стадом, создавайте новые вкусы и везите свежие продукты в магазины. У каждого покупателя свои привычки, а у каждой коровы свой характер.</p>'+
   tip('Я Аня, ваша соседка. Помогу обустроить ферму и выполнить первый заказ.')+
-  small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.2.1.'),
+  small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.3.0.'),
   btn('river','Испытание «Ливень»')+mainBtn('close','Понятно'))
 }
 function slots({replaceMode}){
@@ -126,7 +127,7 @@ function enterFarm(i,initial=null,replace=false){
  if(s)Valley.suspend?.()
  mapScreen.classList.remove('scenic');currentSlot=i;s=JSON.parse(JSON.stringify(v));draft=pendingFarm=null
  home.hidden=true;mapScreen.hidden=false;cancelAnimationFrame(breeze)
- if(coverOverride!==null){s.sound=coverOverride;s.ambient=coverOverride;coverOverride=null}
+ if(coverOverride!==null){s.sound=coverOverride;coverOverride=null}
  else if(initial?.day===1&&!s.total.ship&&!s.migrated){s.sound=audioOn;s.ambient=ambienceOn}
  audioOn=s.sound;ambienceOn=s.ambient
  $('#freight').replaceChildren()

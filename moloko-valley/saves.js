@@ -204,6 +204,11 @@ function validate(s){
    for(const a of r.sales)ensure(exact(a,5)&&a.every(q=>num(q,0,10000)))
   }
  }
+ if(s.today.pursuit!==undefined){
+  const a=s.today.pursuit
+  ensure(a&&s.league&&num(a.foe,0,3)&&a.p===s.league.p&&num(a.until,s.day,s.league.until)&&
+   num(a.discount,1,10)&&num(a.cost,1,1000)&&range(a.weight,1,2))
+ }
  ensure(exact(s.rivals,4))
  for(const [i,a] of s.rivals.entries()){
   ensure(i===a.id&&num(a.size,1,100)&&num(a.quality,0,100)&&num(a.reliability,0,100)&&num(a.wallet,-1e12))
@@ -222,10 +227,12 @@ function validate(s){
  }
  for(const l of s.lots){lot(l);ensure(num(l.day,1,s.day)&&num(l.end,s.day,s.day+48)&&num(l.id,1,s.seq-1))}
  for(const o of [...s.orders,...s.today.done])order(o)
+ if(s.focusOrder!==undefined)ensure(num(s.focusOrder,1,s.seq-1)&&s.orders.some(o=>o.id===s.focusOrder))
  ensure(arr(s.orders,48)&&arr(s.jobs,480)&&arr(s.inbound,400)&&unique([...s.orders,...s.jobs,...s.lots,...s.inbound].map(a=>a.id)))
  for(const b of s.inbound)ensure(num(b.i,0,D.sellers.length-1)&&D.sellers[b.i].kinds.includes(b.kind)&&num(b.qty,1,2400)&&num(b.cost)&&num(b.day,s.day)&&num(b.quality,0,100))
  for(const x of s.due)ensure(num(x.value)&&num(x.day,s.day)&&str(x.name))
  if(s.contract){const a=s.contract;ensure(pid(a.p)&&num(a.store,0,D.shops.length-1)&&num(a.q,1,30)&&num(a.unit,1)&&num(a.start)&&a.end===a.start+2)}
+ if(s.tastingDay!==undefined)ensure(num(s.tastingDay,5,s.day))
  if(s.reviews!==undefined){
   ensure(s.reviews&&typeof s.reviews==='object'&&!Array.isArray(s.reviews))
   for(const [i,r] of Object.entries(s.reviews))ensure(pid(Number(i))&&String(Number(i))===i&&s.recipes.includes(Number(i))&&num(r.day,1,s.day)&&num(r.quality,0,100)&&num(r.boost,0,9))

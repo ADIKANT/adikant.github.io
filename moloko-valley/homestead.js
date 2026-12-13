@@ -97,19 +97,61 @@ const DairyHome=D=>{
   D.note(s,a.cow.name+' вернулась домой. Она вас узнала!','cow')
   return true
  }
- function rawHold(s){
-  // One allocated case cannot fulfill two different obligations.
-  const claims=s.orders.filter(o=>o.accepted).sort((a,b)=>D.standard(b)-D.standard(a))
-  let litres=0
-  const stock=[...s.lots,...s.jobs.map(j=>j.lot).filter(Boolean)].map(l=>({...l})).sort((a,b)=>a.quality-b.quality)
-  for(const o of claims){
-   let need=o.q
-   for(const l of stock)if(l.p===o.p&&l.quality>=D.standard(o)){
-    const n=min(need,l.qty);need-=n;l.qty-=n
-   }
-   litres+=D.products[o.p].raw*need
+ // Allocate each physical case or pending job once. A strict customer
+ // gets first choice on a shared deadline. Within the same grade the
+ // oldest viable lots leave first. This is always rebuilt after an action.
+ function promises(s,p=null){
+  const claims=s.orders.filter(o=>o.accepted&&(p===null||p===o.p))
+   .sort((a,b)=>a.until-b.until||D.standard(b)-D.standard(a)||a.id-b.id)
+  if(!claims.length)return []
+  const pool=s.lots.filter(l=>l.p>=0&&(p===null||p===l.p)).map(l=>({...l,at:0}))
+  for(const j of s.jobs)if(j.lot&&(p===null||j.lot.p===p)){
+   const at=j.end+(j.type==='make'?10:0)
+   pool.push({...j.lot,id:j.id,at,end:j.lot.end??floor(j.end/840)+j.lot.life})
   }
-  return litres
+  const group=claims.map((o,index)=>{
+   const grade=D.standard(o),parts=[]
+   let left=o.q,ready=0,queued=0
+   const strict=claims.slice(index+1).some(q=>q.p===o.p&&D.standard(q)>grade)
+   const fit=pool.filter(l=>l.p===o.p&&l.quality>=grade&&l.qty&&l.at<o.until*840&&l.end>=max(s.day,floor(l.at/840)+1))
+   fit.sort((a,b)=>(strict?a.quality-b.quality:0)||Number(!!a.at)-Number(!!b.at)||a.end-b.end||a.at-b.at||a.id-b.id)
+   for(const l of fit){
+    if(!left)break
+    const qty=min(left,l.qty)
+    l.qty-=qty;left-=qty
+    if(l.at)queued+=qty
+    else ready+=qty
+    parts.push({id:l.id,qty,at:l.at})
+   }
+   return {o,parts,ready,queued,left,litres:D.products[o.p].raw*left}
+  })
+  return group
+ }
+ const rawHold=s=>D.sum(promises(s),r=>r.litres)
+ const replay=s=>s.replay&&s.replay.week===s.league?.start&&s.day<=s.replay.week+6
+ function keepFor(s,p,exempt){
+  if(!s.orders?.some(o=>o.accepted&&o.p===p)||replay(s))return
+  const keep=new Map()
+  for(const row of promises(s,p)){
+   if(Array.isArray(exempt)?exempt.includes(row.o.id):row.o.id===exempt)continue
+   for(const a of row.parts)keep.set(a.id,(keep.get(a.id)||0)+a.qty)
+  }
+  return keep.size?keep:undefined
+ }
+ function cover(s,o){
+  const keep=keepFor(s,o.p,o.id),grade=D.standard(o)
+  const ready=D.stock(s,o.p,grade,keep),held=D.stock(s,o.p,grade)-ready
+  let waiting=0,at=0,job
+  for(const j of s.jobs){
+   if(!j.lot||j.lot.p!==o.p||j.lot.quality<grade)continue
+   const n=D.unlocked(j,keep),arrival=j.end+(j.type==='make'?10:0)
+   const expiry=j.lot.end??floor(j.end/840)+j.lot.life
+   if(!n||arrival>=o.until*840||expiry<floor(arrival/840)+1)continue
+   if(ready+waiting<o.q){at=arrival;job??=j}
+   waiting+=n
+  }
+  const missing=max(0,o.q-ready-waiting)
+  return {ready,held,waiting,missing,at,job,litres:missing*D.products[o.p].raw}
  }
  function rawQuote(s,n=1){
   const total=D.raw(s),hold=rawHold(s),extra=gift(s,'raw'),sold=s.today.rawSold||0
@@ -148,6 +190,6 @@ const DairyHome=D=>{
   }
   return true
  }
- return {nickname,locals,nextVisit,visitTypes,gift,moveOffer,offerStatus,acceptVisit,moveMorning,returnWhy,buyBack,rawHold,rawQuote,sellRaw,litter,tidy}
+ return {nickname,locals,nextVisit,visitTypes,gift,moveOffer,offerStatus,acceptVisit,moveMorning,returnWhy,buyBack,promises,cover,keepFor,rawHold,rawQuote,sellRaw,litter,tidy}
 }
 if(typeof module!=='undefined')module.exports=DairyHome

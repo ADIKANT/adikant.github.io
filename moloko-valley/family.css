@@ -21,15 +21,7 @@
 .choice-portrait canvas{flex:none;width:36%;height:122px}
 .choice-portrait small{display:block}
 #rawVolume{accent-color:#268455;width:100%;height:38px}
-.yard-panel{height:clamp(190px,28dvh,275px);position:relative;isolation:isolate;overflow:hidden;background-position:36% 44%;background-size:360%;border-radius:22px;box-shadow:inset 0 -46px 60px #39571052}
-.yard-panel.level-2{background-size:300%}.yard-panel.level-3{background-size:235%}
-.yard-panel>div{position:absolute;width:29%;height:48%;filter:drop-shadow(1px 5px 3px #354b2166)}
-.yard-panel>div canvas{width:100%;height:100%}
-.yard-panel .canopy{width:50%;position:absolute;top:-12%;left:3%;z-index:-1}
-.trough{position:absolute;top:23%;right:9%;width:19%;height:10%;border-radius:50%;background:#7bdbee;border:4px solid #819e9f;box-shadow:0 9px #476568,0 14px 8px #35492788;transform:rotate(-7deg)}
-.boards{position:absolute;left:0;right:0;bottom:0;height:14%;border-block:5px solid #e0a457;background:repeating-linear-gradient(90deg,transparent 0 11%,#b77539 11% 13%);box-shadow:0 -2px 0 #fff7c6aa,inset 0 2px 2px #66482888}
 .pick-waste{position:absolute;border:2px dashed white;background:#fff6d9eb;width:52px;height:52px;border-radius:50%;font-size:1.5rem;box-shadow:0 4px 8px #4a30094a;animation:hintWiggle 3s infinite}
-.spot-0{left:8%;bottom:22%}.spot-1{left:43%;top:21%;animation-delay:-1s}.spot-2{right:9%;bottom:19%;animation-delay:-2s}
 @keyframes hintWiggle{0%,75%,100%{transform:translateY(0)}84%{transform:translateY(-5px) rotate(4deg)}95%{transform:rotate(-4deg)}}
 @media(max-width:530px){
  .breed-grid{font-size:.825rem;gap:4px;padding:6px 5px;grid-template-columns:1.78fr .72fr .77fr .8fr 1fr;min-height:49px}
@@ -97,9 +89,8 @@
 .trip-game small,.trip-option small,.trip-road small{font-weight:600;font-size:.8rem;line-height:1.2;display:block;margin-top:3px}
 .trip-road small{font-size:.75rem}
 @media(max-width:374px){.trip-game{display:block;text-align:center}.trip-roads .trip-road{font-size:.78rem}.trip-games .thumb{margin:auto}.trip-roads .trip-road small{font-size:.7rem}}
-.postcard #farmPostcard{display:block;aspect-ratio:1112/456;width:100%;height:auto;background-size:cover;background-position:center}
-.postcard.rain canvas{filter:saturate(.82) brightness(.88)}
-.postcard.snow i:first-of-type{opacity:.25}
+.postcard #farmPostcard{display:block;aspect-ratio:1268/656;width:100%;height:auto;background-size:cover;background-position:center}
+.postcard{background:#b7dda2}
 
 /* Illustrated experiment book */
 .recipe-flow{display:flex;gap:5px;min-height:6px}
@@ -133,8 +124,8 @@
  body:not(.reduce) #modal[data-view=workshop] .dish .food-portrait,body:not(.reduce) .lab-success .food-portrait,body:not(.reduce) .lab-chain .filled:last-of-type{animation:snap-in .34s ease-out both}
 }
 .leader{display:none}
-#targets.compact .site:not(.outside) .leader{position:absolute;display:block;pointer-events:none;left:50%;top:50%;height:3px;border-radius:3px;background:#ffffef;box-shadow:0 1px 3px #332313cc;transform-origin:left}
-#targets.compact .site:not(.outside) .leader:not([style^="width: 0px"]):before{content:"";width:6px;height:6px;position:absolute;top:-3px;left:-3px;background:#429453;border:2px solid #fff;border-radius:50%;box-shadow:0 1px 3px #33231380}
+#targets .site.with-line:not(.outside) .leader{position:absolute;display:block;pointer-events:none;left:50%;top:50%;height:3px;border-radius:3px;background:#ffffef;box-shadow:0 1px 3px #332313cc;transform-origin:left}
+#targets .site.with-line:not(.outside) .leader:not([style^="width: 0px"]):before{content:"";width:6px;height:6px;position:absolute;top:-3px;left:-3px;background:#429453;border:2px solid #fff;border-radius:50%;box-shadow:0 1px 3px #33231380}
 #targets.compact .site .tag:after,#targets.compact .site.on .tag:before{display:none}
 #targets.compact .site{z-index:2}
 #targets.compact .site.on,#targets.compact .site:focus-visible{z-index:3}
@@ -180,7 +171,16 @@ body.reduce .speaking svg,body.reduce .pick-waste{animation:none}
 #modal{inset:var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);max-width:calc(100vw - var(--safe-l) - var(--safe-r) - 10px);max-height:none}
 #modal #panel{max-height:min(94dvh,968px,var(--safe-v))}
 #modal .bar{max-height:35dvh;overflow:auto}
-.cover-top{left:max(3%,var(--safe-l));right:max(3%,var(--safe-r));top:max(2%,var(--safe-t))}
+/* The transparent part of the title extends over the speaker button on
+   notched screens. Only the menu and the actual tools should intercept taps. */
+#welcome .start,.cover-top{pointer-events:none}
+#welcome .menu-buttons,.cover-top button{pointer-events:auto}
+.cover-top{left:max(3%,var(--safe-l));right:max(3%,var(--safe-r));top:max(2%,var(--safe-t));z-index:2}
+#coverTools .glass{min-height:44px;min-width:44px}
+@media(max-aspect-ratio:4/5){
+ #welcome .start{top:max(9%,calc(var(--safe-t) + 49px));bottom:max(5%,calc(var(--safe-b) + 12px))}
+}
+
 @media(max-height:540px) and (orientation:landscape){
  #welcome .start{left:max(4%,var(--safe-l));width:min(48%,calc(50vw - var(--safe-l)));bottom:max(5%,var(--safe-b))}
  #hud .rail{bottom:calc(72px + var(--safe-b))}

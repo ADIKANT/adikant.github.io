@@ -1,7 +1,8 @@
 // Stocks are costed in whole roubles. Lots with the earliest expiry leave first.
 const DairyWorks=E=>{
  const {sum,clamp,products,materials,book,rand,mods}=E
- const stock=(s,p,min=0)=>sum(s.lots,a=>a.p===p&&a.quality>=min?a.qty:0)
+ const unlocked=(l,keep)=>Math.max(0,l.qty-(keep?.get(l.id)||0))
+ const stock=(s,p,min=0,keep,day=0)=>sum(s.lots,a=>a.p===p&&a.quality>=min&&!(a.end<day)?unlocked(a,keep):0)
  const raw=s=>stock(s,-1)
  const boxes=s=>sum(s.lots,a=>a.p>=0?a.qty:0)
  const tank=s=>Math.max(s.legacy?.tank||0,[105,240,420,720][s.buildings.cold])
@@ -12,13 +13,15 @@ const DairyWorks=E=>{
  function reserved(s,kind){
   return sum(s.jobs,j=>j.kind===kind?j.qty:0)+sum(s.inbound,j=>j.kind===kind?j.qty:0)
  }
- function take(s,p,qty,consume=false,min=0){
-  const lots=s.lots.filter(l=>l.p===p&&l.quality>=min).sort((a,b)=>a.end-b.end||a.id-b.id)
+ // A hold is a read-only list of quantities assigned to other buyers.
+ // Compute a split directly from the original lot to avoid rounding twice.
+ function take(s,p,qty,consume=false,min=0,keep,day=0){
+  const lots=s.lots.filter(l=>l.p===p&&l.quality>=min&&!(l.end<day)&&unlocked(l,keep)>0).sort((a,b)=>a.end-b.end||a.id-b.id)
   let left=qty,cost=0,q=0,fat=0
   const origin=[],sources=[]
   for(const l of lots){
    if(left<=0)break
-   const n=Math.min(l.qty,left),value=Math.round(l.cost*n/l.qty)
+   const n=Math.min(unlocked(l,keep),left),value=Math.round(l.cost*n/l.qty)
    cost+=value;q+=l.quality*n;fat+=(l.fat||0)*n;origin.push(l.id)
    sources.push(...(l.sources||[]))
    if(consume){l.qty-=n;l.cost-=value}
@@ -212,6 +215,6 @@ const DairyWorks=E=>{
   else s.tech[a.p][a.track]++
   s.research=null;s.xp+=45;s.total.research++;return true
  }
- return {stock,raw,boxes,tank,space,seats,trips,capacity,reserved,take,supply,buyInfo,buy,suppliesMorning,receive,unitCost,recipe,plan,produce,pack,discard,project,prototypes,research,launch}
+ return {unlocked,stock,raw,boxes,tank,space,seats,trips,capacity,reserved,take,supply,buyInfo,buy,suppliesMorning,receive,unitCost,recipe,plan,produce,pack,discard,project,prototypes,research,launch}
 }
 if(typeof module!=='undefined')module.exports=DairyWorks

@@ -15,18 +15,18 @@ function farm(){
  const a=D.milkInfo(s)
  const list=s.cows.map(c=>{
   const fed=c.lastFeed===s.day,done=c.lastMilk===s.day,r=D.breeds[c.breed]
-  return btn('cow:'+c.id,pictureCow(c,fed&&!done?'eat':'idle')+'<span class="flex"><b>'+cowName(c)+'</b>'+small(r.name+' · Ур. '+D.cowLevel(c))+heartBar(c.trust)+'</span>'+
+  return btn('cow:'+c.id,pictureCow(c,fed&&!done?'eat':'idle')+'<span class="flex"><b>'+cowName(c)+'</b>'+small(r.name+' · Ур. '+D.cowLevel(c))+heartBar(c.trust)+'</span>'+
     flag(done?c.lastYield+' л':fed?'Подоить':'Покормить',done?'':'yellow')+(D.points(c)>0?'<i class="point">+</i>':''),'cow-line line action')
  }).join('')
  const next=s.cows.find(c=>c.lastMilk!==s.day)||s.cows[0]
  return sheet('Коровник','cow',
   metrics(['Стадо',s.cows.length+' из '+D.beds(s)],['Корм',num(s.feed)+' кг'],['Надоили',s.today.litres+' л'])+
   (isFirst()&&s.guide?tip('Загляните к буренке. Погладьте ее и угостите любимым лакомством.'):s.calf?note('Телочка подрастает. С '+s.calf.due+' дня ей понадобится свободное место.'):'')+
-  outingDoor()+list+(s.cows.length<D.beds(s)&&!isFirst()?line('cow','Купить корову','Шесть пород, у каждой свой характер','shop',icon('plus')):'')+
+  (s.cows.length>2?yardDoor():'')+outingDoor()+list+(s.cows.length<D.beds(s)&&!isFirst()?line('cow','Купить корову','Шесть пород, у каждой свой характер','shop',icon('plus')):'')+
   (a.feed>s.feed?line('hay','Нужен корм','Не хватает '+(a.feed-s.feed)+' кг','field',flag('За кормом')):'')+
   (a.free<a.qty?line('milk','Освободите танк','Вмещается еще '+a.free+' л','factory',flag('На розлив')):'')+
   (s.cows.length>1&&!a.why?small('Общее доение включает кормление. За личный уход коровы дадут больше молока. Израсходуем '+a.feed+' кг корма.'):'')+
-  (!isFirst()?yardDoor()+visitDoor():'')+
+  (!isFirst()?(s.cows.length>2?'':yardDoor())+visitDoor():'')+
   group(link('field','Поле'),link('buy:feed','Поставщики'),link('build:barn','Расширить')),
   s.cows.length===1&&!a.why?mainBtn('cow:'+next.id,'К корове · '+cowName(next)):
    !a.why?mainBtn('herdMilk','Подоить стадо · '+a.qty+' л'):milkReady()?mainBtn('watch','К молоковозу'):a.qty?mainBtn(a.feed>s.feed?'field':'factory',a.feed>s.feed?'Заготовить корм':'На завод'):mainBtn(D.raw(s)?'factory':'guide','Дальше'),
@@ -45,7 +45,7 @@ function cowPage({cowId}){
   blocked?mainBtn(!fed?'field':'factory',!fed?'Заготовить корм':'Освободить танк'):
    btn('easy:'+next+':'+c.id,'Поручить')+mainBtn('mini:'+next+':'+c.id,fed?'Подоить':'Покормить · '+b.feed+' кг')
  return sheet(cowName(c),'',
-  `<div class="cow-window" style="background-image:url('${asset('barn')}')"><div id="encounter">${pictureCow(c,loved?'happy':fed?'eat':'idle')}</div>${btn('pet:'+c.id,icon('heart')+(loved?'Довольна':'Погладить'),'coat pet',loved)}</div>`+
+  `<div class="cow-window" style="background-image:url('${asset('barn')}')"><div id="encounter">${pictureCow(c,loved?'happy':fed?'eat':'idle')}</div>${btn((loved?'nuzzle:':'pet:')+c.id,icon('heart')+(loved?'Еще раз':'Погладить'),'coat pet',false,loved?'Погладить еще раз':'Погладить')}</div>`+
   small(loved?'Можно гладить еще. Доверие снова вырастет завтра.':'Проведите пальцем по голове или спине. Корова узнает вас и замычит.')+
   row('<b>'+D.personalities[c.temper]+' · Ур. '+level+'</b>',heartBar(c.trust))+
   (c.ribbon?flag(c.ribbon===2?'Золотая лента выставки':'Участница выставки','yellow'):'')+
@@ -108,7 +108,7 @@ function upgrades(){
     flag(busy?'Строим':a.n===3?'Готово':rub(a.cost),a.why?'subtle':''))
  }).join('')
  return sheet('Строительство','tools',(isFirst()&&s.guide?tip('Начнем с коровника. После первых поставок откроются новые участки.'):'')+
-  (s.building?jobLink():'')+list+line('journal','Команда','Помощники для ежедневных дел','staff')+villageDoor(),mainBtn('close','К карте'),cashCaption())
+  (s.building?jobLink():'')+nextChapter()+list+line('journal','Команда','Помощники для ежедневных дел','staff')+villageDoor(),mainBtn('close','К карте'),cashCaption())
 }
 const cashCaption=()=>'В кассе '+rub(s.cash)
 function buildPage({key}){
@@ -128,7 +128,7 @@ function buildPage({key}){
 
 const learnOrder=[0,5,6,7,1,8,2,4,9,10,3,11]
 const article=p=>pr(p).name+' «'+pr(p).brand+'»'
-const recipeList=(p,a)=>s.recipes.length>1?shelf(s.recipes,p,a):''
+const recipeList=(p,a)=>s.recipes.length>1?shelf(learnOrder.filter(i=>s.recipes.includes(i)),p,a):''
 function classicLine(p){
  const active=s.jobs.find(j=>j.type==='make'&&j.start<=D.now(s)),open=!!active
  const lineProduct=active?.lot?.p??p
@@ -147,7 +147,7 @@ function coopSizes(p,n,select,a){
  }).join('')
  return '<div class="coop-sizes" role="group" aria-label="Сколько ящиков выпустить">'+choices+'</div>'
 }
-function factory({p=0,n=1,select=false}){
+function factory({p=0,n=1,select=false,forOrder}){
  const t=pr(p),a=D.plan(s,p,n,select),raw=D.raw(s),need=a.litres>raw
  const stock=D.stock(s,p),pending=a.queue>0
  const reason=({recipe:'lab:'+p,limit:'end',space:'warehouse',raw:milkReady()?'watch':D.unmilked(s).length?'farm':'buy:raw',cash:'finance'})[a.reason]||'warehouse'
@@ -172,6 +172,7 @@ function factory({p=0,n=1,select=false}){
   (s.orders.some(o=>o.trial&&o.p===p)?line('truck','Один ящик на пробу','Добрая лавка заберет новинку бесплатно. Отзывы помогут продажам.','order:'+s.orders.find(o=>o.trial&&o.p===p).id,flag('Сегодня','yellow')):'')+
   (isFirst()&&s.guide&&!a.why?tip('Для магазина «У дома» нужен один ящик. Соседи разольют 20 л по бутылкам и довезут до склада.'):'')+
   line('p'+p,article(p),t.pack+' в ящике',s.buildings.lab?'lab:'+p:'',flag('Есть · '+stock))+
+  ticketForOrder(forOrder,p,n,a)+
   (quick?'<div class="card coop-chooser">'+allowance+'</div>':card(allowance))+
   (pending?line('case','Уже в работе · '+plural(a.queue),'На складе к '+eta(a.readyAt)+'. Повторять заказ не нужно.','watch',flag('Следить')):'')+
   (!quick&&(a.max>1||n>1)?picker(n,Math.max(1,a.max)):'')+
@@ -203,11 +204,12 @@ function warehouse(){
   'lot:'+l.id,flag(l.p===-1?l.qty+' л':plural(l.qty),l.end===s.day?'yellow':''))).join('')
  return sheet('Склад','case',
   metrics(['Молоко',raw+' / '+D.tank(s)+' л'],['Ящики',cnt+' / '+D.space(s)],['Корм',s.feed+' кг'])+
-  freshnessAlert()+rawDoor()+jobLink()+(list||strip('warehouse')+note('Пока пусто. Молоковоз доставит сырье сюда, а из цеха приедут готовые ящики.'))+
+  freshnessAlert()+promisedDoor()+rawDoor()+jobLink()+(list||strip('warehouse')+note('Пока пусто. Молоковоз доставит сырье сюда, а из цеха приедут готовые ящики.'))+
   details('Сырье и запасы',...Object.entries(s.supplies).map(([k,v])=>line(D.materials[k].pic,D.materials[k].name,v.qty+' компл. на '+rub(v.cost),'buy:'+k,flag('Купить'))),
     count('Зарезервировано в танке',D.reserved(s,'raw')+' л'),count('Ждем из цеха',plural(D.reserved(s,'boxes'))))+
   link('build:cold',s.buildings.cold?'Увеличить холодильник':'Построить холодильник'),
-  btn('factory','В цех')+mainBtn(cnt?'orders':raw?'factory':'farm',cnt?'Отгрузить':raw?'На розлив':'К стаду'))
+  (cnt?btn('factory','В цех'):raw&&!D.rawQuote(s).why?btn('surplus','Продать молоко'):btn('buy','Закупки'))+
+  mainBtn(cnt?'orders':raw?'factory':'farm',cnt?'Отгрузить':raw?'На розлив':'К стаду'))
 }
 function lotPage({lotId,confirm}){
  const l=s.lots.find(a=>a.id===lotId)
@@ -236,7 +238,7 @@ function labPage({p,track:tech}){
    note(techDetails[k]+' · Ур. '+s.tech[p][k]+' из 3'):''
  return sheet('Лаборатория','lab',active+
   (!s.buildings.lab?tip('Здесь можно придумать десерт, усовершенствовать вкус и продлить свежесть. Начните со строительства лаборатории.'):'')+
-  shelf(learnOrder,p,'lab',true)+hero('p'+p,t.brand,t.name,small(t.raw+' л на ящик · '+t.pack))+labInvitation(p)+
+  tastingDoor(p)+shelf(learnOrder,p,'lab',true)+hero('p'+p,t.brand,t.name,small(t.raw+' л на ящик · '+t.pack))+labInvitation(p)+
   (!unlocked&&t.prev>=0?line('p'+t.prev,'Основа · '+pr(t.prev).name,'Нужна лаборатория ур. '+t.lab,'lab:'+t.prev,flag(s.recipes.includes(t.prev)?'Готово':'Изучить')):'')+
   unlockedInfo+(r?'':metrics(['Образец',a.litres+' л'],['Работа',days(a.days)],['Бюджет',rub(a.fee)])+whyNote(a.why)+
    (!a.why?details('Быстрый опыт',small('Соберите вкус за четыре шага. В конце спишем молоко и плату за опыт. Отличный образец ускорит долгий проект на день.'),btn('mini:lab','Дегустация · '+rub(a.fee))):'')+

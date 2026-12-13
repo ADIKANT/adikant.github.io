@@ -3,6 +3,13 @@
 const Routes=(D=>{
  'use strict'
  const copy=s=>JSON.parse(JSON.stringify({...s,log:[],journal:[],history:[]}))
+ function record(s,moves,action,params){
+  const start=D.now(s),spent=s.today.out,received=s.today.in,head=s.log[0]
+  if(!D[action](s,...params))return false
+  const entries=s.log.slice(0,head?s.log.indexOf(head):s.log.length).reverse().map(({amount,name})=>({amount,name}))
+  moves.push({action,params,start,end:D.now(s),cost:s.today.out-spent,paid:s.today.in-received,entries})
+  return true
+ }
  function attempt(state,id,buy=false,quick=false,pair=null){
   const s=copy(state),moves=[]
   const o=s.orders.find(o=>o.id===id)
@@ -11,10 +18,9 @@ const Routes=(D=>{
   const fail=why=>({why:why||'Нужно пересмотреть условия'})
   let floor=s.cash,info=null
   const run=(action,...params)=>{
-   const start=D.now(s),spent=s.today.out,received=s.today.in,head=s.log[0],before=s.cash
-   if(!D[action](s,...params))return false
-   const entries=s.log.slice(0,head?s.log.indexOf(head):s.log.length).reverse().map(({amount,name})=>({amount,name}))
-   moves.push({action,params,start,end:D.now(s),cost:s.today.out-spent,paid:s.today.in-received,entries})
+   const before=s.cash
+   if(!record(s,moves,action,params))return false
+   const {entries}=moves.at(-1)
    let cash=before
    for(const e of entries){cash+=e.amount;floor=Math.min(floor,cash)}
    floor=Math.min(floor,s.cash)
@@ -28,7 +34,7 @@ const Routes=(D=>{
    }
   }
   const ordered=()=>s.orders.some(a=>a.id===id)
-  const want=()=>D.take(s,o.p,o.q,false,standard).missing
+  const want=()=>D.take(s,o.p,o.q,false,standard,D.keepFor(s,o.p,o.id)).missing
   const purchase=(kind,n)=>{
    const a=D.buyInfo(s,0,kind,n)
    if(a.why)return a.cost>s.cash?'Для закупки не хватает '+(a.cost-s.cash)+' ₽':a.why
@@ -88,7 +94,7 @@ const Routes=(D=>{
   const done=s.today.done.find(a=>a.id===id)
   if(done)info={...info,mode:done.mode,freight:done.freight,net:done.net}
   const other=s.today.done.slice(state.today.done.length).filter(d=>d.id!==id)
-  return {s,item:{o,moves,info,other,floor,until:D.now(s),out:s.today.out-state.today.out,in:s.today.in-state.today.in,cash:s.cash}}
+  return {s,item:{o,moves,info,other,floor,later:s.due.slice(state.due.length),until:D.now(s),out:s.today.out-state.today.out,in:s.today.in-state.today.in,cash:s.cash}}
  }
  function suggest(s,allowBuy=false){
   const start=D.forecast(s),initial={state:copy(s),orders:[],f:start}
@@ -116,6 +122,150 @@ const Routes=(D=>{
    revenue:t.today.rev-s.today.rev,cash:t.cash-s.cash,freight:t.today.freight-s.today.freight,cogs:t.today.cogs-s.today.cogs,
    savedWaste:start.waste-best.f.waste,savedFines:start.fines-best.f.fines,due:t.due.slice(s.due.length)}
  }
- return {suggest,attempt}
+ // Market day uses the regular production queue, grade requirements, rival
+ // supply, weather, fees and delivery clock. Only plan the free part of the
+ // farm. In particular, never commit an unconfirmed purchase or use a box
+ // promised to a store. Call this only when the comparison panel is opened.
+ function cupIdeas(state){
+  const league=state.league
+  const fail=(why,action='cup',label='К кубку')=>({options:[],why,action,label})
+  if(!league||league.until<state.day)return fail('Дождитесь начала недели.')
+  const p=league.p,product=D.products[p],dayEnd=state.day*840
+  if(!state.recipes.includes(p))return fail('Сначала откройте рецепт.','lab:'+p,'В лабораторию')
+  if(state.jobs.length||state.building){
+   const today=D.nextAt(state)<dayEnd
+   return today?fail('Дождитесь ближайшей поставки или завершения работы. Пересчитаем запасы после нее.','fast','Дождаться'):
+    fail('Текущая работа закончится завтра. Сегодня можно торговать вручную.','market:'+p,'На рынок')
+  }
+  if(D.now(state)+15>=dayEnd)return fail('До закрытия дня груз уже не доедет. Новые торги откроются утром.','end','Итоги дня')
+  if(state.today.spot.includes(p)&&state.today.fair)return fail('Сегодня вы уже продали этот товар оптом и заняли место на ярмарке. Попробуйте доставку в магазин.','orders','К заказам')
+  if(state.replay?.week===league.start)return fail('В этом реванше сравниваем результаты по правилам исходной недели.','market:'+p,'К ценам')
+  const promises=D.promises(state)
+  const due=promises.filter(r=>r.o.until<=state.day)
+  if(due.length){
+   const blocked=fail('Сначала выполним обещания на сегодня. После доставки пересчитаем, что осталось для кубка.','planner','К заявкам')
+   // Try one due order in isolation. The general plan can legitimately use
+   // all the remaining milk on other (optional) orders and leave no cup lot.
+   for(const {o} of due){
+    const {item,why}=attempt(state,o.id,true,state.today.minutes>730)
+    if(item)return {...blocked,delivery:item,count:due.length}
+    if(due.length===1&&why)blocked.why+=' '+why
+   }
+   return blocked
+  }
+  const same=promises.filter(r=>r.o.p===p)
+  const rest=promises.filter(r=>r.o.p!==p)
+  const retained=D.sum(rest,r=>r.left)
+  const reserved=Math.max(D.sum(rest,r=>r.litres),D.shift(state).milk)
+  const raw=Math.max(0,D.raw(state)-reserved)
+  const plan=D.plan(state,p)
+  const room=Math.max(0,Math.min(plan.max,Math.floor(raw/product.raw),plan.line-retained,plan.room-retained))
+  const available=D.stock(state,p,0,D.keepFor(state,p))
+  if(!room&&!available){
+   if(retained&&Math.min(plan.line,plan.room)<=retained)return fail('Оставляем свободные места на линии и на складе для подтвержденных заказов.','orders','К заказам')
+   if(raw<product.raw){
+    const free=reserved?' Оставляем '+reserved+' л для заказов и команды.':''
+    return fail('Нужно еще '+(product.raw-raw)+' л молока для первого ящика.'+free,
+     D.unmilked(state).length?'farm':'buy:raw',D.unmilked(state).length?'К стаду':'К поставщикам')
+   }
+   return fail(plan.why||'Проверьте загрузку цеха.','factory:'+p,'В цех')
+  }
+  const best=new Map(),reserve=Math.max(D.fixed(state),D.reserve(state))+D.sum(promises,r=>r.left*D.unitCost(state,r.o.p,true))
+  let staffBusy=false,lowCash=false,late=false
+  // Use the full price ladder. Rounding the shares among five farms can
+  // change demand at a single price, so a binary search is not equivalent.
+  function consider(base,n,select,fair){
+   const s=fair?copy(base):base
+   // A fresh run can also finish tomorrow's order. Count that part once
+   // and leave it locked in storage for the promised customer.
+   const held=same.length?D.sum(same,r=>r.left)-D.sum(D.promises(s,p),r=>r.left):0
+   if(D.raw(s)<Math.max(D.rawHold(s),D.shift(state).milk))return
+   const stall=fair?D.fairInfo(s,p,fair):null
+   if(fair&&(stall.why||!D.fair(s,p,fair)))return
+   if(s.cash<reserve){lowCash=true;return}
+   const bid=s.today.spot.includes(p)||!D.stock(s,p,0,D.keepFor(s,p))?null:D.priceOptions(s,p)
+   const quotes=[null]
+   if(bid?.volume)quotes.push(bid.volume)
+   if(bid?.best&&bid.best.n!==bid.volume?.n)quotes.push(bid.best)
+   for(const q of quotes){
+    const sold=fair+(q?.n||0)
+    if(!sold||sold+held<n)continue
+    const net=(stall?.net||0)+(q?.net||0)
+    if(net<=0)continue
+    const key=fair?q?'both':'fair':'spot'
+    const item={p,key,n,select,held,fair,wholesale:q?.n||0,markup:q?.markup,sold,net,
+     value:(q?.value||0)+(stall?.value||0),fee:stall?.fee||0,unit:q?.unit||0,
+     fairUnit:stall?.unit||0,litres:n*product.raw,price:n?D.recipe(state,p,n,select).fee:0}
+    const old=best.get(key)
+    if(!old||item.sold>old.sold||item.sold===old.sold&&item.net>old.net)best.set(key,item)
+    const earning=best.get('margin')
+    if(!earning||net>earning.net||net===earning.net&&sold>earning.sold)best.set('margin',item)
+   }
+  }
+  for(let n=0;n<=room;n++){
+   const plain=n?D.plan(state,p,n):null
+   const choices=n&&plain.quality<95?[false,true]:[false]
+   for(const select of choices){
+    const s=copy(state)
+    if(n){
+     if(!D.produce(s,p,n,select)||s.cash<reserve){lowCash=true;continue}
+     // Exactly two handoffs: filler to van, van to storage. If an
+     // employee begins a different job, keep that out of this quote.
+     if(D.nextAt(s)+25>=dayEnd){late=true;continue}
+     if(!D.fast(s)||s.jobs.length!==1||s.jobs[0].type!=='boxes'||!D.fast(s)||s.jobs.length){
+      staffBusy=true;continue
+     }
+    }
+    if(s.cash<reserve){lowCash=true;continue}
+    if(D.now(s)+15<dayEnd)consider(s,n,select,0)
+    const fair=D.fairInfo(s,p)
+    if(D.now(s)+21<dayEnd&&!fair.why){
+     const count=Math.min(fair.max,fair.stockQty)
+     // Take the most crates that qualify for the premium stall first.
+     consider(s,n,select,count)
+    }
+   }
+  }
+  const ideas=[...new Set(best.values())].sort((a,b)=>b.net-a.net||b.sold-a.sold)
+  const options=ideas.map(item=>traceCup(state,item)).filter(Boolean)
+  if(options.length)return {options,reserved,available}
+  if(same.some(r=>r.left))return fail('Нужно отложить ящики для заказа. Пока нет свободной партии на продажу.','orders','К заказам')
+  if(staffBusy)return fail('Во время розлива сотрудники начнут другие дела. Можно приостановить их поручения или торговать вручную.','team','К команде')
+  if(late)return fail('Розлив и доставка не успеют до вечера.','end','Итоги дня')
+  if(lowCash)return fail('На работу фермы оставляем '+reserve+' ₽. Для этой партии денег пока мало.','finance','К деньгам')
+  return fail('Выгодного варианта сейчас нет. Для ярмарки нужно качество от 95, а на опте важны цена и свободный спрос.','market:'+p,'К ценам')
+ }
+ function traceCup(state,item){
+  const {p,n,select,sold,fair,wholesale,markup}=item
+  const s=copy(state),moves=[]
+  const run=(action,...params)=>record(s,moves,action,params)
+  if(n&&(!run('produce',p,n,select)||!run('fast')||!run('fast')))return null
+  if(fair&&!run('fair',p,fair))return null
+  if(wholesale&&!run('spot',p,markup))return null
+  for(let i=0;i<2&&s.jobs.length;i++){
+   if(!(D.nextAt(s)<s.day*840&&run('fast')))return null
+  }
+  const net=s.today.rev-state.today.rev-(s.today.cogs-state.today.cogs)-(s.today.freight-state.today.freight)
+  if(s.jobs.length||s.market[p].filled-state.market[p].filled!==sold||
+   net!==item.net||s.cash!==state.cash+item.value-item.fee-item.price)return null
+  return {...item,until:D.now(s),cash:s.cash,pace:D.salesPace(s).now,moves}
+ }
+ // Immediate mode goes through exactly the actions the player reviewed.
+ // Apply them to a private copy and compare every time and cash movement.
+ // A stale or impossible preview never leaves a half-spent farm behind.
+ function complete(state,moves){
+  if(!Array.isArray(moves)||!moves.length)return null
+  const farm=JSON.parse(JSON.stringify(state))
+  for(const m of moves){
+   if(!['fast','buy','harvest','milk','produce','departTour','ship','fair','spot'].includes(m.action)||!Array.isArray(m.params)||D.now(farm)!==m.start)return null
+   const {out,in:paid}=farm.today
+   if(m.action==='fast'&&D.nextAt(farm)!==m.end)return null
+   if((m.action==='fair'||m.action==='spot')&&(m.params.length!==2||m.params[0]!==state.league?.p))return null
+   if(!D[m.action](farm,...m.params)||D.now(farm)!==m.end||farm.today.out-out!==m.cost||farm.today.in-paid!==m.paid)return null
+   D.collectHonors(farm)
+  }
+  return farm
+ }
+ return {suggest,attempt,cupIdeas,complete}
 })(typeof module==='undefined'?Dairy:require('./sim.js'))
 if(typeof module!=='undefined')module.exports=Routes

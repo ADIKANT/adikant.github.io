@@ -49,6 +49,21 @@ const DairyMarket=E=>{
   const [self,...split]=allocate([{id:-1,qty:closing?0:cap,weight:ours},...offers],buyers,s.day,p)
   return {buyers,share:self.sold,split,demandQty:self.sold}
  }
+ // After a close season, one real contender may put a bigger share
+ // of its existing production behind next week's item. The campaign is
+ // settled from that farm's own wallet. It never changes booked prices.
+ function response(s,a){
+  const l=s.league,prior=l?.recent?.[0]
+  if(!prior||s.day<=l.start||s.day>l.until||s.replay?.week===l.start||
+     !prior.rank||prior.rank>2||prior.sold[0]<5||a.wallet<970||a.id===1&&s.story?.id===25)return null
+  const leader=max(...prior.sold.slice(1))
+  if(!leader||prior.sold.indexOf(leader,1)!==a.id+1)return null
+  const start=l.start+1+floor(roll(s.seed,l.start,a.id,3031)*3)
+  const until=start+1+Number(roll(s.seed,l.start,a.id,3032)>.48)
+  if(s.day<start||s.day>until)return null
+  const price=a.id===0||a.id===3
+  return {foe:a.id,p:l.p,until,discount:price?6:3,weight:price?1.38:1.74,cost:80+a.size*(price?8:5)}
+ }
  function rivalPlan(s,a){
   const brand=rivals[a.id],sales=sum(a.sold,n=>n),left=sum(a.stock,n=>n)
   // Rivals pay for operating their depots and carrying yesterday's stock.
@@ -57,11 +72,16 @@ const DairyMarket=E=>{
   if(a.wallet>7800&&a.size<24){a.size++;a.wallet-=4600;a.quality=min(99,a.quality+1)}
   if(a.wallet<0&&a.size>5){a.size--;a.wallet+=2400}
   a.reliability=clamp(a.reliability+round((rand(s,'rivals')-.48)*5),55,100)
+  const push=response(s,a)
+  if(push){
+   a.wallet-=push.cost
+   s.today.pursuit=push
+  }
   const noise=products.map(()=>[rand(s,'rivals'),rand(s,'rivals')])
   const weights=s.recipes.map(p=>{
    const showcase=E.currentShelf(s)
    const target=showcase&&showcase.p===p&&showcase.foe===a.id
-   const preference=(brand.family===products[p].family?2.85:1)*(target?(showcase.won?1.35:1.9):1)
+   const preference=(brand.family===products[p].family?2.85:1)*(target?(showcase.won?1.35:1.9):1)*(push?.p===p?push.weight:1)
    const trend=(a.sold[p]+1)/(a.sold[p]+a.stock[p]+2)
    return {id:p,qty:120,weight:preference*demand(s,p)*(.5+trend)*(.8+.4*noise[p][0])}
   })
@@ -77,7 +97,8 @@ const DairyMarket=E=>{
    const priceSignal=a.sold[p]&&a.stock[p]===0?.045:a.stock[p]>goal*.75?-.065:0
    const base=brand.price+(s.indices[p]-1)*.28+(noise[p][1]-.5)*.08
    a.stock[p]=offline?0:min(160,round(a.stock[p]*.55)+goal+(discount?3:0))
-   a.rates[p]=clamp(base+priceSignal-(discount?.11:0),.72,1.3)
+   const normal=clamp(base+priceSignal-(discount?.11:0),.72,1.3)
+   a.rates[p]=push?.p===p?max(.72,normal*(1-push.discount/100)):normal
   }
   a.sold.fill(0)
  }
@@ -98,6 +119,7 @@ const DairyMarket=E=>{
   return {totals,volume,shares,days:records.length,leader:volume?totals.indexOf(max(...totals)):-1}
  }
  function nextMarket(s,t){
+  delete s.today.pursuit
   const drift=(x,sigma,shift=0)=>clamp(1+.69*(x-1)+(rand(s,'market')-.5)*sigma+shift,.72,1.36)
   s.feedIdx=drift(s.feedIdx,.22);s.rawIdx=drift(s.rawIdx,.16,(s.feedIdx-1)*.16)
   if(active(s))for(const a of s.rivals)rivalPlan(s,a)
@@ -165,7 +187,7 @@ const DairyMarket=E=>{
  }
  function accept(s,id){
   const o=s.orders.find(a=>a.id===id)
-  if(!o||o.accepted)return false
+  if(!o||o.accepted||o.trial)return false
   o.accepted=true;return true
  }
  function tender(s,p){

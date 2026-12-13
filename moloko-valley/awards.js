@@ -23,7 +23,8 @@ const achievements=[
  ['trophy','Обаяние долины','Получить золотую ленту выставки',1,s=>s.cows.some(c=>c.ribbon===2)?1:0],
  ['journal','Нас здесь знают','Заслужить доверие трех магазинов',3,s=>s.clients?.filter(c=>c.trust>=55).length||0],
  ['star','Любимцы долины','Собрать знаки всех шести магазинов за витрины',6,s=>D.sealCount(s)],
- ['van','Один рейс на четверых','Развезти четыре заказа одной машиной',4,s=>s.tours?.max||0]
+ ['van','Один рейс на четверых','Развезти четыре заказа одной машиной',4,s=>s.tours?.max||0],
+ ['trophy','Золотая ложка','Собрать в Книге вкусов все оценки от 92',D.products.length,s=>Object.values(s.reviews||{}).filter(r=>r.quality>=92).length]
 ]
 function collectHonors(s){
  const earned=[]

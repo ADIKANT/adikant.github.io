@@ -90,7 +90,14 @@ function nextAt(s){
 }
 function process(s,j){
  if(j.type==='make')D.pack(s,j)
- else if(j.type==='boxes'){s.lots.push(j.lot);note(s,j.qty+' ящ. на складе · '+products[j.lot.p].name,'p'+j.lot.p)}
+ else if(j.type==='boxes'){
+  if(j.lot.end<s.day){
+   s.today.waste+=j.lot.cost
+   note(s,'Срок истек в пути. Списано '+j.qty+' ящ. · '+products[j.lot.p].name,'p'+j.lot.p)
+  }else{
+   s.lots.push(j.lot);note(s,j.qty+' ящ. на складе · '+products[j.lot.p].name,'p'+j.lot.p)
+  }
+ }
  else if(j.type==='order'||j.type==='sale')D.arrive(s,j)
  else D.receive(s,j)
  if(j.type==='milk'&&s.movingCow?.day<s.day)D.moveMorning(s)
@@ -149,12 +156,13 @@ function closeDay(s){
  s.day++;s.today=today()
  D.moveMorning(s);D.morningStory(s);D.nextMarket(s,t);D.nextVisit(s)
  for(const d of s.due.filter(d=>d.day<=s.day)){
-  book(s,d.value,'Поступление · '+d.name);note(s,d.name+' оплатил поставку · '+d.value+' ₽','coin')
+  book(s,d.value,'Поступление · '+d.name);note(s,d.name+' · получена оплата '+d.value+' ₽','coin')
  }
  s.due=s.due.filter(d=>d.day>s.day)
  D.suppliesMorning(s);D.villageMorning(s);D.leagueMorning(s)
  s.orders=s.orders.filter(o=>o.accepted&&o.until>=s.day).concat(D.orders(s))
  D.addShelfOrder(s)
+ if(s.focusOrder&&!s.orders.some(o=>o.id===s.focusOrder))delete s.focusOrder
  while(s.jobs.length&&s.jobs[0].end<=now(s))process(s,s.jobs.shift())
  D.finishBuild(s)
  if((s.day-1)%14===0){

@@ -778,5 +778,14 @@ function mount(host,cow,options={}){
  fit();queue()
  return {destroy(){if(live===v)destroy()}}
 }
-return {mount,destroy}
+// Accessible replay for players who cannot swipe. Only the first care
+// action goes to the simulation. This repeats the expression in place.
+function nuzzle(id){
+ const v=live
+ if(!v||v.cow.id!==id||!v.cared||v.drag)return false
+ v.touch={x:-11,y:-48,direct:false,hold:false,at:v.time}
+ if(v.still)render(v)
+ return true
+}
+return {mount,destroy,nuzzle}
 })()

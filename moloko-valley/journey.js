@@ -49,7 +49,7 @@ const palettes=[
  ['#253e31','#36673b','#669b32','#a3c941','#daea6b','#d2dc6a'],
  ['#184334','#327347','#72a934','#b0ca3b','#e9ed79','#cfdb5d'],
  ['#714537','#9d5023','#d46423','#efab32','#ffe15a','#e5a642'],
- ['#315576','#4a7692','#7da3ae','#c0d8eb','#fff','#c1d8ec']
+ ['#315576','#4a7692','#7da3ae','#c0d8eb','#ffffff','#c1d8ec']
 ]
 function leaves(g,x,y,r,p,z,t){
  for(let i=0;i<15;i++){
@@ -321,6 +321,22 @@ function walk(g,o,t,image){
  flowers(g,m.camera*1.3,o.weather.season,357,t)
  lighting(g,o,t)
 }
+// Rehearsals and real trips share the landscape, weather and road. The
+// rehearsal owns its signs, its truck and a distance driven by four choices.
+function practice(g,{weather,route,t,frame,variant,image},draw){
+ const w={season:0,wind:1,hour:12,night:0,rain:0,snow:0,fog:0,...weather}
+ const o={weather:w,variant},kx=540/W,ky=210/H
+ const m={u:frame.leg/4,camera:frame.camera/kx,snow:w.season===3,
+  lane:route==='safe'?2:route==='fast'?3:0,truckX:frame.x/kx,k:1.25/kx,y:174/ky}
+ g.save();g.scale(kx,ky)
+ landscape(g,o,m,t,image);verge(g,o,m,t);road(g,o,m,t)
+ g.restore()
+ draw()
+ g.save();g.scale(kx,ky)
+ flowers(g,m.camera*1.29,w.season,355,t)
+ lighting(g,o,t,m)
+ g.restore()
+}
 function paint(g,o,t,image){
  g.save();g.lineCap='round';g.lineJoin='round'
  if(o.reduce)t=0
@@ -372,7 +388,7 @@ function mount(host,o){
   if(!v.stamp||stamp-v.stamp>=32){
    const dt=v.stamp?max(0,min(.14,(stamp-v.stamp)/1000)):0
    v.stamp=stamp;v.time+=dt;v.lerp=sat(v.lerp+dt/.4)
-   v.display=v.from+v.lerp*(v.opts.progress-v.from)
+   v.display=v.opts.preview?sat(v.time/9.5):v.from+v.lerp*(v.opts.progress-v.from)
    draw()
   }
   queue()
@@ -404,5 +420,5 @@ function mount(host,o){
  v.resize();queue()
 }
 function update(o){session?.change(o)}
-return {mount,destroy,update,paint,motion}
+return {mount,destroy,update,paint,motion,practice}
 })()

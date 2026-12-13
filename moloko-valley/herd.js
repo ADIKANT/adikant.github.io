@@ -84,7 +84,8 @@ const DairyHerd=E=>{
   c.outings=(c.outings||0)+1;c.xp+=a.xp
   s.walk={id,day:s.day,place,xp:a.xp};s.xp+=a.xp
   c.nextMeal={day:s.day+1,liters:a.liters,grade:a.grade,fat:a.fat}
-  note(s,c.name+' · '+walkNames[place]+'. Завтра к удою +'+a.liters+' л, к качеству +'+a.grade+'.','cow')
+  const rewards=[a.liters?'к удою +'+a.liters+' л':'',a.grade?'к качеству +'+a.grade:'',a.fat?'к жирности +'+String(a.fat).replace('.',',')+' п. п.':''].filter(Boolean)
+  note(s,c.name+' · '+walkNames[place]+'. Завтра '+rewards.join(', ')+(a.fat?'':'.'),'cow')
   return true
  }
  function milkFactors(s,c,score=0,gold=0){

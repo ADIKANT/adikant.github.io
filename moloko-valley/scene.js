@@ -360,7 +360,7 @@ function convoy(g,t,c,still,s,see){
  return labels
 }
 function nameplates(g,labels,v){
- if(!labels.length)return
+ if(!labels.length||v?.compact)return
  const left=v?.left??0,right=v?.right??1585
  const top=v?.top??0,bottom=v?.bottom??992
  const zoom=v?.w/(v?.right-v?.left)||1
@@ -377,6 +377,18 @@ function nameplates(g,labels,v){
    if(abs(x-last.x)<(w+last.w)/2&&abs(y-last.y)<36*k)y=last.y-36*k
   }
   if(y<top+16*k)continue
+  if(v?.hud){
+   const l=(x-w/2-left)*zoom,r=l+w*zoom
+   const blocked=cy=>{
+    const u=(cy-17*k-top)*zoom,b=u+34*k*zoom
+    return b>v.h||u<0||v.hud.some(p=>l<p.right&&r>p.left&&u<p.bottom&&b>p.top)
+   }
+   if(blocked(y)){
+    const lower=p.y+p.scale*21+k*19
+    if(blocked(lower))continue
+    y=lower
+   }
+  }
   placed.push({w,x,y})
   g.beginPath();g.roundRect(x-w/2,y-15*k,w,31*k,15*k)
   g.fillStyle='#fffbe6ec';g.fill()
@@ -792,8 +804,78 @@ function footprints(g,s,c,t,see){
  }
  g.restore()
 }
+// A second, close layer reads even on a postcard 280 CSS pixels wide.
+// Reuse the seeded field of drops. Its offsets are independent of view size.
+function closeWeather(g,t,c){
+ if(c.fog){
+  g.save()
+  const bank=g.createLinearGradient(0,0,0,815)
+  bank.addColorStop(0,'#deeefaee');bank.addColorStop(.38,'#dfeef789');bank.addColorStop(.8,'#cee7f624');bank.addColorStop(1,'#bdd7e900')
+  g.globalAlpha=c.fog
+  g.fillStyle=bank;g.fillRect(0,0,1585,820)
+  g.scale(1,.225)
+  for(let i=0;i<7;i++)glow(g,(i*757+17*t)%2750-550,400+(i*397)%2630,564,'#ffffffcc','#ebf6ff00')
+  g.restore()
+ }
+ if(!c.rain&&!c.snow)return
+ g.save()
+ const n=16+72*(c.snow||c.rain)
+ for(let layer=0;layer<2;layer++){
+  g.beginPath()
+  for(let i=0;i<n*.5;i++){
+   const a=drops[layer][i]
+   const v=(a.u+t*a.rate*(c.snow?.161:1.34))%1
+   const y=v*935-60
+   const x=(a.x+1890-220*a.lean*v*c.wind*4+(c.snow?sin(a.side+t*.93)*43:0))%1750-90
+   if(c.snow){
+    const r=2.2+a.length*.21+layer
+    g.moveTo(x+r,y);g.arc(x,y,r,0,TAU)
+   }else{
+    const length=10+a.length*1.7
+    g.moveTo(x,y);g.lineTo(x-length*(a.lean+.023*c.wind),y+length)
+   }
+  }
+  if(c.snow){g.fillStyle=layer?'#ffffffed':'#e6f8ffa6';g.fill()}
+  else{g.lineWidth=2.4+layer*.9;g.strokeStyle=layer?'#f2fcff99':'#ddf5ff6b';g.stroke()}
+ }
+ g.restore()
+}
+
+// The morning illustration has its own herd and clock. A tiny camera can
+// reuse the valley painters without moving the actual map or its hit areas.
+function morningScene(){
+ const animals=makeHerd(),see=(x,y,w,h)=>x<1585&&y<820&&x+w>=0&&y+h>=0
+ let angle=.7,last=0
+ return (g,s,c,t,still)=>{
+  if(!still&&last)angle+=min(.22,max(0,t-last))*c.wind*.87*(s.buildings.mill?1.28:1)
+  last=t
+  g.save();g.lineJoin='round';g.lineCap='round'
+  river(g,t,c)
+  PastureArt.mill(g,724,79,73,angle)
+  if(typeof Terrain!=='undefined')Terrain.ambient(g,s,t,Dairy.now(s),c)
+  if(typeof DistrictArt!=='undefined')DistrictArt.paint(g,s,t,c,see,still)
+  if(s.buildings.barn){
+   trough(g,t,s.feed===0)
+   for(const a of animals.next(s,t,c).sort((a,b)=>a.y-b.y)){
+    if(a.opacity<.01)continue
+    g.globalAlpha=a.opacity??1
+    PastureArt.cow(g,a.i,a.x,a.y,a.k,t,a.dir,a.walk,a.graze,a.stride,0,s.cows[a.i],a.state,null,a.heading)
+   }
+   g.globalAlpha=1
+  }
+  for(const j of convoyJobs(s)){
+   const q=placement(j,Dairy.now(s))
+   if(see(q.x-90,q.y-76,182,91))PastureArt.truck(g,q.x,q.y,.93,q.dir,j.travel,0,0,Math.atan2(q.dy,q.dx))
+  }
+  swallows(g,t,c)
+  weather(g,t,c,s,see)
+  if(typeof DistrictArt!=='undefined')DistrictArt.light(g,s,t,c,see,still)
+  closeWeather(g,t,c)
+  g.restore()
+ }
+}
 function draw(g,s,nodes,ms,still=false,v) {
- const c=Dairy.sky?Dairy.sky(s,time):Dairy.climate(s)
+ const c=Dairy.sky?Dairy.sky(s,still?0:ms*.001):Dairy.climate(s)
  tick(ms,c,still,s)
  const t=time
  const m=g.canvas?.width>0&&g.getTransform?g.getTransform():null
@@ -849,5 +931,5 @@ function draw(g,s,nodes,ms,still=false,v) {
  if(typeof DistrictArt!=='undefined')DistrictArt.light(g,s,t,c,see,still)
  nameplates(g,labels,v)
 }
-return {draw,dispatch,reset,focus,release,pose,routes,watch,track,animal,makeHerd,convoyJobs,placement}
+return {draw,dispatch,reset,focus,release,pose,routes,watch,track,animal,makeHerd,convoyJobs,placement,morningScene}
 })()

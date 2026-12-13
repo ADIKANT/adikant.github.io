@@ -34,7 +34,7 @@ const MapLabels=(()=>{
  function arrange(labels,{width,height,top,bottom,blocks,insetL=0,insetR=0},camera){
   const {w,h,x,y}=camera,used=blocks.slice(),result={}
   const ordered=labels.slice().sort((a,b)=>b.active-a.active||a.rural-b.rural||a.empty-b.empty)
-  for(const {id,X,Y,H,L,W,active,empty} of ordered){
+  for(const {id,X,Y,H,L,W,active,empty,rural} of ordered){
    const pos=result[id]={hidden:true,dx:0,dy:0,pin:0}
    const anchor=x+w*X/100,target=y+h*(empty?Y:L)/100
    const tight=camera.compact&&h<220&&smallMap[id]
@@ -53,15 +53,26 @@ const MapLabels=(()=>{
     ax=clamp(x+w*across,left,right)
     ay=clamp(row===2&&portrait?y+h*.94:mid+(row-1)*step,min,max)
    }
+   const spot=y+h*Y/100
+   // A label moved across a whole building looks attached to its neighbor.
+   // Away from the overview leave off-screen sites to the map directory.
+   const absent=(u,v)=>{
+    const dx=Math.abs(anchor-u),dy=Math.abs(target-v)
+    if(!rural&&(dx>W*.48+14||dy>Math.max(80,h*.097)))return true
+    return dx>W*.5+29||dy>Math.max(121,h*.143)
+   }
    const valid=(u,v)=>{
+    if(!pin&&!active&&absent(u,v))return false
     if(u<left||u>right||v<min||v>max)return false
     const box={left:u-W/2-5,right:u+W/2+(active?14:5),top:v-extent,bottom:v+extent}
     if(used.some(other=>intersects(box,other)))return false
     used.push(box)
     pos.hidden=false;pos.dx=Math.round(u-anchor);pos.dy=Math.round(v-target)
     pos.pin=Math.round(clamp(anchor-u,-W/2+17,W/2-17))
-    if(pin){
-     const dx=u-anchor,dy=v-y-h*Y/100
+    pos.box=box
+    pos.below=v>spot
+    if(pin||Math.abs(u-anchor+pos.pin)>7||!empty&&Math.abs(v-target)>44||empty&&(Math.abs(v-target)>23||Math.abs(u-anchor)>18)){
+     const dx=u-anchor,dy=v-spot
      pos.length=Math.round(Math.hypot(dx,dy))
      pos.angle=Math.atan2(dy,dx)
     }

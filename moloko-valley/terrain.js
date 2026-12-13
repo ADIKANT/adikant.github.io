@@ -79,7 +79,10 @@ function backdrop(index){
  }
  return base
 }
-function ready(s){return !!s&&images.get(seasons[Dairy.climate(s).season])!==null}
+function ready(s){
+ const id=s&&seasons[Dairy.climate(s).season]
+ return !!id&&images.has(id)&&images.get(id)!==null
+}
 function warm(s,full=false){
  const index=s?Dairy.climate(s).season:0,season=seasons[index]
  backdrop(index)
@@ -264,6 +267,91 @@ function paintHD(g,layers,season,box){
  }
  g.restore()
 }
+// Draw into the cached world tiles. A small colour guide selects the kind of
+// mark at each point, so grass never grows on a painted road or in the river.
+// This is sampled only when a new tile is built, never on the animation loop.
+let guide
+function stipple(g,box,season,n){
+ const img=images.get(seasons[season])
+ if(!img||n<8||!img.naturalWidth)return
+ const x0=max(0,floor(box.left)-8),y0=max(0,floor(box.top)-8)
+ const w=min(W-x0,ceil(box.right)-x0+8),h=min(H-y0,ceil(box.bottom)-y0+8)
+ if(!guide){
+  const sample=document.createElement('canvas')
+  sample.width=sample.height=224
+  guide=sample.getContext('2d',{willReadFrequently:true})
+ }
+ if(!guide?.getImageData)return
+ let pixels
+ try{
+  guide.drawImage(img,x0*img.naturalWidth/W,y0*img.naturalHeight/H,w*img.naturalWidth/W,h*img.naturalHeight/H,0,0,w,h)
+  pixels=guide.getImageData(0,0,w,h).data
+ }catch{return}
+ const winter=season===3,autumn=season===2
+ const inks=['#fff0bd82','#a05a2b49','#81452275','#fff7dfc4','#bdc6da7b','#e9f8ffb5','#bbb7ff73',
+  '#fff1baad','#6849068a','#ffd2588f','#f0751c86','#feffe87a','#c5ee56a1','#3968109e','#23420d75',
+  '#ffdca6a4','#fffbdcc7','#ff95a996','#ffd120ca','#76f5f960','#fbfff8c2']
+ const layer=inks.map(()=>new Path2D())
+ const fleck=(i,x,y,u,v,r=0)=>{
+  const p=layer[i]
+  p.moveTo(x+u*cos(r),y+u*sin(r));p.ellipse(x,y,u,v,r,0,TAU)
+ }
+ const leaf=(i,x,y,u,v)=>{
+  const p=layer[i]
+  p.moveTo(x,y)
+  p.quadraticCurveTo(x+u*.25-v*.27,y+v*.74+u*.16,x+u,y+v)
+  p.quadraticCurveTo(x+u*.69+v*.25,y+v*.4-u*.17,x,y)
+ }
+ // The integer grid and sub-cell offsets are shared by neighbouring tiles.
+ // Samples extend beyond each crop by more than the longest blade.
+ for(let i=floor((box.left-5)/2);i<=ceil((box.right+5)/2);i++){
+  for(let j=floor((box.top-5)/2);j<=ceil((box.bottom+5)/2);j++){
+   const a=hash(i-91,j+765),b=hash(j*5+23,i+72)
+   const x=i*2+a*2,y=j*2+b*2
+   if(x<x0||y<y0||x>=x0+w||y>=y0+h)continue
+   const k=((floor(y)-y0)*w+floor(x)-x0)*4
+   const r=pixels[k],v=pixels[k+1],blue=pixels[k+2]
+   const q=hash(198-j,i),u=hash(i,j*5+97)
+   if(blue>v&&v>r+23&&blue-r>65&&!winter){
+    if(q<.17)fleck(q<.04?20:19,x,y,.42+u*1.4,.11+b*.12,(a-.5)*.27)
+   }else if(winter&&blue>r-8&&v>r-15&&r>98){
+    if(q>.6)continue
+    const s=.22+u*.64
+    fleck(4,x,y+.2,s,.25*s,(b-.5)*.7)
+    fleck(v>202&&q<.05?20:5,x-.18,y,s,.22*s,(b-.5)*.7)
+    if(q<.022)fleck(20,x-.18,y,.08,s*.59)
+   }else if(r>v+17&&r>141&&blue+24<v&&r-v<78&&blue>90){
+    if(q>.37)continue
+    const s=.18+u*.51
+    fleck(q<.095?2:1,x,y+.1,s,.41*s,(b-.5)*.69)
+    fleck(q<.09?3:0,x-.11,y-.12,s*.79,.28*s,(b-.5)*.69)
+   }else if((autumn&&r>142&&r>v&&blue<v-24)||v>blue+43&&v>r*.94&&v>59){
+    if(q>.64||!autumn&&grass(x,y)&&v>140&&q>.22)continue
+    const gold=autumn&&r>v
+    const s=.43+u*(n===16?1.76:1.3)
+    const bright=gold?9:v>169?11:12,dark=gold?8:v>117?13:14
+    const tilt=(a-.46)*1.59+.37*sin(y*.18+x*.12)
+    leaf(dark,x,y,tilt*s,-s)
+    leaf(bright,x-.19,y-.21,(tilt-.26)*s,-s*.9)
+    if(q<.18){
+     leaf(gold?10:12,x,y+.14,-1.39*s,-s*.64)
+     leaf(bright,x,y,1.12*s,-s*.81)
+    }
+   }else if(!winter&&r>185&&blue>125&&(blue>v+6||v>184)&&q<.46){
+    // High-value paint in the blossom clusters gets individually lit petals.
+    const s=.45+u*.64
+    for(let p=0;p<4;p++){
+     const o=p*TAU/4+b
+     fleck(p<2?16:r>v+21?17:15,x+cos(o)*s*.63,y+sin(o)*s*.45,s*.56,s*.34,o)
+    }
+    fleck(18,x,y,.25,.19)
+   }
+  }
+ }
+ g.save();g.globalAlpha=.69
+ for(let i=0;i<inks.length;i++){g.fillStyle=inks[i];g.fill(layer[i])}
+ g.restore()
+}
 function bake(item){
  const {n,box,tw,th,layers,season}=item,tile=document.createElement('canvas')
  const b=2,twpx=768,thpx=round(th/tw*twpx)
@@ -272,6 +360,7 @@ function bake(item){
  if(!g)return null
  g.setTransform(twpx/tw,0,0,thpx/th,b-box.left*twpx/tw,b-box.top*thpx/th)
  paintHD(g,layers,season,box)
+ stipple(g,box,season,n)
  meadowDetail(g,box,season,n)
  if(typeof Cropland!=='undefined'&&n>=8&&intersects(box,572,15,703,185))Cropland.grain(g,box,season,hash)
  return tile
@@ -308,9 +397,9 @@ function surface(g,v,season){
  needed=[]
  for(const item of list){
   const {i,j,tw,th,n,box}=item
-  if(!(n>=8&&intersects(box,572,15,703,185))&&!meadowZones.some(([x,y,w,h])=>intersects(box,x-w,y-h,w*2,h*2))&&
+  if(n<8&&!meadowZones.some(([x,y,w,h])=>intersects(box,x-w,y-h,w*2,h*2))&&
      !layers.some(l=>intersects(box,l.x,l.y,l.w,l.h)))continue
-  const key=[season,n,i,j,...layers.filter(l=>intersects(box,l.x,l.y,l.w,l.h)).map(l=>l.id)].join('/')
+  const key=[season,n,i,j,n>=8&&!!images.get(seasons[season]),...layers.filter(l=>intersects(box,l.x,l.y,l.w,l.h)).map(l=>l.id)].join('/')
   const bitmap=tiles.get(key)
   if(!bitmap){
    if(!v.moving)needed.push({...item,layers,key,season})
@@ -508,29 +597,56 @@ function surroundings(g,s,v,season){
  }
  for(const id of ['lab','barn','works','garage','cold'])site(g,s,id,v,season)
 }
-// Draw the farm in the morning card from the same layers as the map.
- // Only redraw after a missing image decodes. No second map loop or camera.
-function postcard(el,s,c){
+// Cache the illustrated ground separately. Only the small live layer needs
+// a frame, and the dialog closes its loop on every exit or view change.
+function postcard(el,s,c,still=false){
  if(!el)return
  const g=el.getContext('2d')
  if(!g)return
- const draw=()=>{
-  if(el.isConnected===false)return
-  const season=c.season,source=getImage(seasons[season])
-  if(!source)return
-  const box={left:110,top:160,right:1500,bottom:730}
-  g.setTransform(el.width/(box.right-box.left),0,0,el.height/(box.bottom-box.top),0,0)
-  g.translate(-box.left,-box.top)
-  g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high'
-  g.drawImage(source,0,0,W,H)
-  surroundings(g,s,box,season)
-  if(typeof PastureArt!=='undefined'&&s.buildings.barn){
-   for(const [i,cow] of (s.cows||[]).slice(0,5).entries())
-    PastureArt.cow(g,cow.breed,311+i*68,630+(i%2)*48,.54,.13+i,i%2?1:-1,0,0,i,0,cow)
+ const ground=document.createElement('canvas')
+ ground.width=el.width;ground.height=el.height
+ const ctx=ground.getContext('2d'),season=c.season
+ const scene=typeof Landscape==='undefined'?null:Landscape.morningScene()
+ const box={left:0,top:0,right:W,bottom:820,pixelWidth:el.width}
+ const backdrop=document.querySelector('#valley')
+ let closed=false,frameId=0,prior=-500,baked=-1
+ const queue=()=>{if(!closed&&!frameId&&!document.hidden)frameId=requestAnimationFrame(render)}
+ const bake=()=>{
+  const source=getImage(seasons[season])||(backdrop?.complete&&backdrop.naturalWidth&&backdrop.dataset.season===String(season)?backdrop:null)
+  if(!source)return false
+  ctx.setTransform(el.width/W,0,0,el.height/820,0,0)
+  ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high'
+  ctx.drawImage(source,0,0,W,H)
+  surroundings(ctx,s,box,season)
+  baked=revision
+  return true
+ }
+ function render(ms){
+  frameId=0
+  if(closed||document.hidden||!el.isConnected)return
+  if(!still)queue()
+  if(ms-prior<70&&!still)return
+  if(baked!==revision&&!bake())return
+  prior=ms
+  g.setTransform(1,0,0,1,0,0)
+  g.drawImage(ground,0,0)
+  if(scene){
+   g.setTransform(el.width/W,0,0,el.height/820,0,0)
+   const t=still?0:ms*.001
+   scene(g,s,still?c:Dairy.sky(s,t),t,still)
   }
  }
- draw()
- for(const image of downloads.values())image.addEventListener?.('load',draw,{once:true})
+ render(performance.now())
+ const images=[...downloads.values(),backdrop].filter(Boolean)
+ if(still)for(const image of images)image.addEventListener?.('load',queue)
+ document.addEventListener('visibilitychange',queue)
+ return ()=>{
+  closed=true
+  if(frameId)cancelAnimationFrame(frameId)
+  for(const image of images)image.removeEventListener?.('load',queue)
+  document.removeEventListener('visibilitychange',queue)
+  ground.width=ground.height=0
+ }
 }
 function paint(s,v){
  if(!canvas||!s?.buildings||!context)return
@@ -869,6 +985,7 @@ function suspend(){
  needed=[];last='';visible=null
  for(const tile of tiles.values())tile.width=tile.height=0
  tiles.clear();images.clear();downloads.clear()
+ if(guide){guide.canvas.width=guide.canvas.height=0;guide=null}
  if(canvas)canvas.width=canvas.height=0
 }
 // HD paintings have their own proportions. Keep the light mask on the same

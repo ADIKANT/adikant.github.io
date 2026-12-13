@@ -31,6 +31,7 @@ const paths={
  plus:'<path d="M5 12H19M12 5V19"/>',minus:'<path d="M5 12H19"/>',
  center:'<circle cx="12" cy="12" r="7.45"/><circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none"/><path d="M12 1v4m0 14v4M1 12h4m14 0h4"/>',
  next:'<path fill="currentColor" stroke-width="1.6" d="M2 5q0-1.4 1.2-.5l8.5 6.7q.8.8 0 1.6l-8.5 6.7q-1.2.9-1.2-.5ZM12.5 5q0-1.4 1.2-.5l8.5 6.7q.8.8 0 1.6l-8.5 6.7q-1.2.9-1.2-.5Z"/>',
+ star:'<path d="m12 2 3.1 6.45 7 .99-5.1 4.97 1.2 7L12 18.1l-6.2 3.31 1.2-7L1.9 9.44l7-.99Z"/>',
  close:'<path d="m6 6 12 12M18 6 6 18"/>',check:'<path d="m4 13 5 5L20 6"/>',
  lock:'<rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 4v3"/>',
  rain:'<path d="M6 16a5 5 0 1 1 1.4-9.8A6 6 0 0 1 19 9a3.5 3.5 0 0 1-.5 7H6Z" fill="#d7ebec"/><path d="m8 19-1 2m5-2-1 2m5-2-1 2" stroke="#468ec5"/>',
@@ -82,7 +83,10 @@ const person=(i,h,t,tail='')=>`<div class="person">${cameo(i)}<div class="flex">
 const strip=(key,body='')=>`<div class="strip" style="${MiniScenes.backdrop(key)}">${body}</div>`
 const formatTime=m=>{const v=Math.max(0,Math.floor(m)%840)+480;return String(Math.floor(v/60)).padStart(2,'0')+':'+String(v%60).padStart(2,'0')}
 const eta=time=>(Math.floor(time/840)+1>s.day?'Завтра · ':'')+formatTime(time)
-const heartBar=n=>'<span class="heartbar" aria-label="Доверие '+n+' из 100">'+[0,20,40,60,80].map(a=>'<span class="'+(n>a?'loved':'')+'">'+icon('heart')+'</span>').join('')+'</span>'
+const heartBar=n=>'<span class="heartbar" role="img" aria-label="Доверие '+n+' из 100">'+[0,20,40,60,80].map(a=>{
+ const pct=D.clamp((n-a)*5,0,100)
+ return '<span aria-hidden="true" class="heart-piece">'+icon('heart')+(pct?'<i class="loved" style="clip-path:inset(0 '+(100-pct)+'% 0 0)">'+icon('heart')+'</i>':'')+'</span>'
+}).join('')+'</span>'
 const pr=p=>D.products[p]
 const weatherIcon=c=>c.snow?icon('snow'):c.rain?icon('rain'):c.night>.55?icon('night'):c.clouds||c.fog?icon('cloud'):img('sun','')
 function picker(n,max=30,unit='ящ.'){
@@ -126,18 +130,50 @@ function toast(message,pic='',isWarning=false){
  parent.innerHTML=`<div class="toast ${isWarning?'alert':''}">${pic?img(pic):''}<span>${safe(message)}</span></div>`
  noticeTimer=setTimeout(()=>parent.replaceChildren(),isWarning?5500:3150)
 }
-function voiceKey(id=view.id){
- if(id==='mini'&&activity?.kind==='lab')return 'work'
- if(id==='mini')return activity?.kind==='milk'&&activity?.context.machine?'machine':activity?.kind
- if(id==='factory'&&s&&D.capacity(s)===s.today.made)return 'limit'
- if(id==='factory'&&view.p)return 'watch'
+function voiceKey(id=view.id,ref){
+ if(id==='mini'){
+  const a=activity
+  if(a?.kind==='lab')return 'work'
+  if(a?.kind==='milk')return a.context.teachMilk?'cleanMilk':a.context.machine?'machine':reduced()?'easyRhythm':'rhythm'
+  return a?.kind
+ }
+ if(id==='yard'&&!D.litter(s).some(a=>!a.found))return 'yardClean'
+ if(id==='tasting')return 'tasting'
+ if(id==='reviewPlan'&&view.hasDelay)return 'later'
+ if(id==='cupPlan'&&D.missingOrders(s).length)return 'dueFirst'
+ if(id==='garage'&&!s.buildings.garage)return 'upgrade'
+ if(id==='factory'&&s){
+  const p=id===view.id?view.p||0:Number(ref)||0
+  if(D.capacity(s)<=s.today.made)return 'limit'
+  if(!p&&!s.buildings.works&&D.plan(s,0).max>=2)return 'coopTwo'
+  if(p||s.buildings.works)return 'dairyLine'
+ }
+ if(id==='order'||id==='orderRoute'||id==='cookFor'){
+  const o=orderFor(ref===undefined?view.orderId:+ref)
+  if(!o)return 'orders'
+  const c=D.cover(s,o)
+  if(c.waiting&&!c.missing)return 'queue'
+  if(o.trial)return 'trial'
+  if(o.id===s.focusOrder&&id===view.id)return 'marked'
+  if(c.missing)return 'missing'
+  if(D.payment(o))return 'later'
+  if(id===view.id&&view.expanded)return 'road'
+  if(id===view.id&&!isFirst()&&!o.accepted&&s.guide&&s.day<=5)return 'pin'
+  return 'order'
+ }
+ if((id==='fair'||id==='spot')&&view.id===id&&!view.release&&D.promises(s,view.p||0).some(r=>r.ready))return 'surplusGuard'
  if(id==='morning'&&s?.day===2&&!s.total.ship)return 'morning'
- if(id==='cow'&&s&&D.cow(s,view.cowId)?.lastFeed===s.day)return s.buildings.barn>=2?'machine':'milk'
- if((id==='event'||id==='eveChoice')&&s?.story)return 'event'+s.story.id
+ if(id==='cow'&&s){
+  const cow=D.cow(s,ref===undefined?view.cowId:+ref)
+  if(cow?.lastMilk===s.day)return D.points(cow)?'skills':'cow'
+  if(cow?.lastFeed===s.day)return s.buildings.barn>=2?'machine':'milk'
+ }
+ if(id==='event'&&s?.story)return 'event'+s.story.id
  if(id==='morning'&&[2,3].includes(s?.day))return 'day'+s.day
- if(id==='order'&&view.expanded)return 'road'
  if(id==='workshop')return view.curd?'curd':['food'+view.p,'stage','materials','testing','outcome'][view.part]
- return ({setup:'welcome',about:'welcome',village:'upgrade',guide:'morning',build:'upgrade',upgrades:'upgrade',lab:'lab',workshop:'learning',slots:'storage',lineView:'watch',logistics:'watch',showcase:'week',cup:'week',ride:'drive',buyers:'orders'})[id]||id
+ return ({setup:'welcome',about:'startMenu',guide:'morning',build:'upgrade',upgrades:'upgrade',roadmap:'upgrade',lab:'lab',
+  slots:'storage',textFarm:'storage',lineView:'watch',logistics:'watch',cup:'week',weekResult:'week',ride:'watch',eveChoice:'evening',
+  cherry:'replay',river:'rain',buy:'ingredients',buyPlan:'planner',negotiate:'trade',loan:'finance',lot:'warehouse'})[id]||id
 }
 function speechButton(){
  const key=voiceKey()

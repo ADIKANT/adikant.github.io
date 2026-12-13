@@ -26,6 +26,8 @@
 .site .levels{position:absolute;top:-8px;display:flex;gap:1px;filter:drop-shadow(0 1px 1px #622e15a9)}
 .site .levels b{width:14px;height:14px;background:linear-gradient(#fff38b,#ff9822);clip-path:polygon(50% 0,65% 34%,100% 38%,74% 63%,82% 100%,50% 82%,18% 100%,26% 63%,0 38%,35% 34%)}
 #targets .animal span{white-space:nowrap;pointer-events:none}
+/* On the first day there is no second cow whose tap area could overlap. */
+#targets .pasture+.animal:last-child{min-width:44px;min-height:44px}
 #targets .animal.following span{opacity:1;transform:none;background:#174b38;color:#fffdf4;box-shadow:0 3px 0 #113d32,0 7px 13px #253c1742}
 #targets .animal.following span::after{content:"";position:absolute;top:100%;left:50%;translate:-50% 0;border:7px solid transparent;border-top-color:#113d32}
 #camera.dragging #targets .tag,#camera.dragging #targets .animal span{opacity:.6}

@@ -1,6 +1,6 @@
 // Browser controller. Only this layer connects player input and the simulation clock.
 'use strict'
-const pages={workshop,eveChoice,yard,surplus,neighborsPage,weekResult,tour,ride,cherry,buyers,showcase,reviewPlan,team,outing,showWinner,textFarm,lineView,about,river:riverPage,village,slots,confirmSlot,restore,setup,firstCow,legacy,shop,farm,cow:cowPage,skills,renameCow:renamePage,
+const pages={cupPlan,tasting,roadmap,workshop,eveChoice,yard,surplus,neighborsPage,weekResult,tour,ride,cherry,buyers,showcase,reviewPlan,team,outing,showWinner,textFarm,lineView,about,river:riverPage,village,slots,confirmSlot,restore,setup,firstCow,legacy,shop,farm,cow:cowPage,skills,renameCow:renamePage,
  field,mill:millPage,upgrades,build:buildPage,factory,warehouse,lot:lotPage,lab:labPage,staff:staffPage,buy:supplies,
  orders,order:orderPage,logistics,garage,planner,market,competition,cup,spot,fair,contract:contractPage,negotiate,
  mini:miniPage,result:resultPage,weather:weatherPage,event:eventPage,end:endPage,morning,finance,loan,profile,journal,manual,settings,map:directory}
@@ -16,7 +16,8 @@ function updateClock(){
   const time=j.end>=s.day*840?'Завтра':eta(j.end)
   if(el.dataset.flight!==j.id+':'+j.start){
    el.dataset.flight=j.id+':'+j.start
-   el.innerHTML=btn(j.type==='make'?'seeLine:'+j.id:j.type?'seeRide:'+j.id:'logistics',img(j.pic,'')+'<span><b>'+safe(j.title)+'</b><small>'+time+'</small>'+track(percent)+'</span>','eta')+btn('fast',icon('next'),'rush',false,'До следующего события')
+   const caption=j.type==='boxes'?j.qty+' ящ. на склад':!j.type?D.buildings[j.id].name:j.title
+   el.innerHTML=btn(j.type==='make'?'seeLine:'+j.id:j.type?'seeRide:'+j.id:'logistics',img(j.pic,'')+'<span><b>'+safe(caption)+'</b><small>'+time+'</small>'+track(percent)+'</span>','eta')+btn('fast',icon('next'),'rush',false,'До следующего события')
   }
   el.querySelector('.track i').style.width=percent+'%'
  }else{delete el.dataset.flight;el.replaceChildren()}
@@ -32,8 +33,8 @@ function hud(){
  updateClock()
  $('#dock').innerHTML=[['map','map','Карта'],['farm','cow','Ферма'],['factory','plant','Цех'],['orders','truck','Заказы'],['market','market','Рынок'],['upgrades','tools','Стройка']].map(([a,pic,label])=>
   btn(a,img(pic,'')+label+(a==='orders'&&s.orders.length?'<i class="badge">'+s.orders.length+'</i>':''),'dock-btn '+(a==='map'?'active':''))).join('')
- const advice=s.guide||s.story?.chosen===null
- const title=!advice?'День '+s.day:g.training?g.i===6?'Обучение пройдено':'Обучение · '+(g.i+1)+' из 6':s.story?.chosen===null?'Новости долины':'Совет Ани'
+ const advice=s.guide||s.story?.chosen===null||!!g.focus
+ const title=!advice?'День '+s.day:g.training?g.i===6?'Обучение пройдено':'Обучение · '+(g.i+1)+' из 6':s.story?.chosen===null?'Новости долины':g.focus||'Совет Ани'
  const actionTitle=advice?g.title:'Дневник фермы'
  $('#taskAudio').hidden=!advice
  $('#taskAudio').innerHTML=icon('sound')
@@ -95,6 +96,7 @@ function openGamePage(id,param,replace=false){
  case 'build':opt.key=param;break
  case 'lot':opt.lotId=numId; break
  case 'shop':Object.assign(opt,{breed:0,coat:0,name:D.nickname(s,s.nextCow),roll:0});break
+ case 'tasting':opt.p=param!==undefined?numId:undefined;break
  case 'lab':opt.p=param!==undefined?numId:s.research?.p??learnOrder.find(i=>!s.recipes.includes(i))??0;break
  case 'competition':opt.p=param===undefined?0:numId;break
  case 'contract':
@@ -102,12 +104,12 @@ function openGamePage(id,param,replace=false){
   break
  case 'market':case 'negotiate':case 'factory':case 'spot':case 'fair':
   opt.p=param!==undefined?numId:((id==='spot'||id==='fair')&&view.p!==undefined&&s.recipes.includes(view.p)?view.p:id==='factory'?s.orders[0]?.p??0:defaultProduct())
-  opt.n=1;opt.markup=0;break
+  opt.n=1;opt.markup=0;opt.release=false;break
  case 'buy':opt.kind=param||'feed';opt.n=1;opt.vendor=D.sellers.find(b=>b.kinds.includes(opt.kind)).id;break
  case 'setup':case 'restore':case 'confirmSlot':opt.slot=numId;break
  }
  if(s&&siteActions.includes(id)&&!root.open)Valley.center(id)
- if(view.id===id&&['lab','market','competition','spot','fair','negotiate','buy','contract'].includes(id))return update({...opt,track:undefined})
+ if(view.id===id&&['tasting','lab','market','competition','spot','fair','negotiate','buy','contract'].includes(id))return update({...opt,track:undefined})
  show(id,opt,replace)
 }
 function act(action){
@@ -131,7 +133,7 @@ function act(action){
  case 'speakTask':return speakMission()
  case 'speak':return GameAudio.speak(a)
  case 'audio':
-  audioOn=!audioOn;ambienceOn=audioOn;coverOverride=audioOn
+  audioOn=!audioOn;coverOverride=audioOn
   if(audioOn)GameAudio.unlock()
   GameAudio.environment();cover();return
  case 'newgame':{
@@ -184,6 +186,15 @@ function act(action){
  const p=view.p??0,n=view.n??1
  switch(id){
  case 'home':return leaveFarm()
+ case 'cupRoute':if(view.id==='cupPlan')return update({pick:k});return
+ case 'watchCup':{
+  if(!s.league||view.id!=='cupPlan')return
+  const active=playingCup()
+  s.tips=s.tips.filter(t=>!t.startsWith('raceweek:'))
+  if(!active)s.tips.push('raceweek:'+s.league.start)
+  persist();hud();return update({})
+ }
+ case 'sellCup':return runCup()
  case 'shopSelect':return update({storeId:k})
  case 'shelfSelect':return update({storeId:k})
  case 'shelfTier':return update({tier:k})
@@ -247,7 +258,7 @@ function act(action){
  case 'outing':return show('outing',{cowId:k,place:0})
  case 'outingCow':return update({cowId:k})
  case 'place':return update({place:k})
- case 'stroll':if(D.stroll(s,view.cowId,view.place)){sound('moo');persist();hud();update({finished:true},false)}return
+ case 'stroll':if(D.stroll(s,view.cowId,view.place)){sound('moo',view.cowId);persist();hud();update({finished:true},false)}return
  case 'focusProject':closePanel();Valley.focusProject(k);return
  case 'focusCow':closePanel();Valley.focusCow(k);return
  case 'view':mapScreen.classList.toggle('scenic');return
@@ -256,11 +267,12 @@ function act(action){
  case 'plus':case 'minus':Valley.adjust(id==='plus'?1.32:1/1.32);return
  case 'speed':
   s.speed=a===undefined?({0:1,1:3,3:0})[s.speed]:k
-  refresh(s.speed?'Скорость ×'+s.speed:'Время на паузе','sun');return
+  refresh(s.speed?'Скорость ×'+s.speed:'Время на паузе','sun');GameAudio.environment();return
  case 'skip':closePanel();followTime(k-s.today.minutes,true);return
  case 'fast':advanceNext();return
  case 'guide':{
   const g=guideStep()
+  dismissSuggestion(g)
   const visit=g.action.startsWith('lab:')?'study':g.action==='finance'?'reserve':g.action==='surplus'?'spare':''
   if(visit)s.tips=[...s.tips.filter(t=>!t.startsWith(visit+':')),visit+':'+s.day]
   if(g.action==='shop'&&!s.tips.includes('shop'))s.tips.push('shop')
@@ -283,7 +295,13 @@ function act(action){
   ;(c||s).name=val
   persist();hud();return back()
  }
- case 'pet':if(D.pet(s,k)){sound('moo');refresh('Доверие растет!','cow')}return
+ case 'pet':return careFor(k,true)
+ case 'nuzzle':
+  if(view.id==='cow'&&view.cowId===k&&D.cow(s,k)?.lastCare===s.day){
+   Encounter.nuzzle(k)
+   sound('moo',k)
+  }
+  return
  case 'rest':if(D.rest(s,k))refresh('Корова отдохнула.','cow');return
  case 'point':if(D.skill(s,k,Number(b)))refresh('Навык улучшен.','star');return
  case 'tidy':if(D.tidy(s,k)){sound('success');refresh(s.today.tidy.length===3?'Во дворе чисто!':'Убрали!','hay')}return
@@ -309,6 +327,18 @@ function act(action){
  }
  case 'workshop':return workshopStart(Number.isInteger(k)?k:p)
  case 'curd':return workshopStart(7,true)
+ case 'watchTasting':
+  if(view.id!=='tasting'||!s.buildings.lab)return
+  if(s.tips.includes('tasteQuest'))s.tips=s.tips.filter(k=>k!=='tasteQuest')
+  else s.tips.push('tasteQuest')
+  persist();hud();return update({})
+ case 'inviteTasting':{
+  if(view.id!=='tasting'||viewSample()!==k)return
+  if(!D.inviteTasting(s,k))return toast(D.tastingInfo(s,k).why||'Проверьте заявку.','journal',true)
+  const o=s.orders[0]
+  persist();hud();show('order',{orderId:o.id},true)
+  return
+ }
  case 'labPart':case 'labPick':case 'labStep':case 'tasteTest':case 'labVendor':case 'fundLab':return workshopAction(id,k,b)
  case 'mini':case 'easy':return beginRound(a,b===undefined?undefined:Number(b),id==='easy')
  case 'confirmTrip':{
@@ -341,7 +371,8 @@ function act(action){
   return
  case 'askDiscard':case 'cancelDiscard':return update({confirm:id==='askDiscard'})
  case 'discard':return success(D.discard(s,k),'Партия списана.','case')
- case 'reviewPlan':return show('reviewPlan',{buy:!!k,only:Number(b)||0})
+ case 'reviewPlan':return show('reviewPlan',{buy:!!k,only:Number(b)||0,fromCup:view.id==='cupPlan'})
+ case 'pace':if(view.id==='reviewPlan'||view.id==='cupPlan')return update({instant:!!k});return
  case 'runPlan':return startJourney()
  case 'nextMove':return nextMove(!!k,Number(b)||0)
  case 'orderRoute':return show('order',{orderId:k,route:b})
@@ -372,6 +403,13 @@ function act(action){
   return update({mode:a0.mode,route:a0.route,[id]:a,expanded:true})
  }
  case 'bestTrip':return update({mode:undefined,route:undefined,expanded:true})
+ case 'freeStock':return update({n:1,release:!view.release})
+ case 'followOrder':
+  if(!orderFor(k))return
+  if(s.focusOrder===k)delete s.focusOrder
+  else s.focusOrder=k
+  persist();hud();closePanel();toast(s.focusOrder?'Следующий шаг виден внизу карты.':'Отметка снята. Условия заказа не изменились.','truck')
+  return
  case 'accept':if(D.accept(s,k))refresh('Заказ принят.','list');return
  case 'ship':{
   const o=orderFor(k),info=D.delivery(s,o,view.mode,view.route)
@@ -382,15 +420,17 @@ function act(action){
   const o=orderFor(k)
   if(!o)return show('orders')
   const short=D.need(s,o)
-  if(!short)return D.waiting(s,o.p,D.standard(o))?show('watch'):show('order',{orderId:k})
+  if(!short)return D.cover(s,o).at?act('watch:'+D.cover(s,o).job.id):show('order',{orderId:k})
   if(D.raw(s)<pr(o.p).raw&&s.day===1&&D.unmilked(s).length)return act('cow:'+D.unmilked(s)[0].id)
-  return show('factory',{p:o.p,n:Math.max(1,short),select:D.plan(s,o.p,Math.max(1,short)).quality<D.standard(o)})
+  const n=Math.min(short,D.plan(s,o.p,short).max||short)
+  const q=D.plan(s,o.p,n),gold=o.trial&&collectingTastes()&&q.quality<92&&q.quality>=85&&!D.plan(s,o.p,n,true).why
+  return show('factory',{p:o.p,n,forOrder:k,select:!!gold||q.quality<D.standard(o)})
  }
  case 'sign':if(D.sign(s,p)){refresh('Договор подписан!','journal');sound('success')}return
  case 'allow':return update({allowBuy:!!k})
  case 'priceMark':return changePrice(k)
- case 'sellSpot':return success(D.spot(s,p,view.markup||0),'Оптовики забирают товар.','truck')
- case 'stall':return success(D.fair(s,p,n),'Ярмарка открыта.','market')
+ case 'sellSpot':return success(D.spot(s,p,view.markup||0,view.release),'Оптовики забирают товар.','truck')
+ case 'stall':return success(D.fair(s,p,n,view.release),'Ярмарка открыта.','market')
  case 'borrow':case 'pay':if(D.credit(s,id==='pay'))refresh(id==='pay'?'Платеж внесен.':'Деньги в кассе.','coin');return
  case 'decide':if(D.decide(s,k)){D.note(s,D.events[s.story.id].name+' · '+(k?D.events[s.story.id].choice:'Без участия'),'journal')
   if(s.showAward?.day===s.day){persist();hud();sound('success');return show('showWinner',{},true)}
@@ -425,7 +465,7 @@ root.addEventListener('input',e=>{
 })
 function changePrice(markup){
  if(view.id!=='spot'||!Number.isInteger(markup)||Math.abs(markup)>25)return
- const p=view.p??0,a=D.spotInfo(s,p,markup)
+ const p=view.p??0,a=D.spotInfo(s,p,markup,view.release)
  $('#markup').value=markup
  const marker=$('#priceMarker')
  if(marker){marker.setAttribute('x1',priceX(markup));marker.setAttribute('x2',priceX(markup))}

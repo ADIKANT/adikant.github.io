@@ -43,7 +43,7 @@ function sites(s){
  return p
 }
 let w=0,h=0,x=0,y=0,z=1,cx=.5,cy=.5,drag,ignore=false,state,active='farm',raf=0,previous=0
-let labelCache=null,animals=[],sitesOnScreen=[],places=legacy,motion=null,markup='',view=null,terrainFrame=0
+let blockers=[],labelCache=null,animals=[],sitesOnScreen=[],places=legacy,motion=null,markup='',view=null,terrainFrame=0
 let quality=1,slow=0,busy=false,following=null,knownJobs=new Set(),shownPlot=null
 let arrival=null,deadline=null,overview=false,safeArea=null,compact=false,lightFrames=0
 function usable(){
@@ -125,11 +125,16 @@ function labelMetrics(){
 function layoutTags(){
  if(!sitesOnScreen.length)return
  if(!labelCache)labelCache=labelMetrics()
- const positions=MapLabels.arrange(labelCache.items,labelCache.frame,{w,h,x,y,compact})
+ const {items,frame:f}=labelCache
+ const positions=MapLabels.arrange(items,f,{w,h,x,y,compact})
+ blockers=[...f.blocks,{left:0,right:f.width,top:0,bottom:f.top+6},{left:0,right:f.width,top:f.bottom-6,bottom:f.height}]
+ for(const v of Object.values(positions))if(v.box)blockers.push(v.box)
  for(const {tag,data,el,leader} of sitesOnScreen){
   const p=data&&positions[data[0]]
   if(!p)continue
-  if(leader&&compact){
+  el.classList.toggle('tag-below',!!p.below)
+  el.classList.toggle('with-line',!!p.length)
+  if(leader&&(p.length||compact)){
    leader.style.width=(p.length>25?p.length-17:0)+'px'
    leader.style.transform='rotate('+(p.angle||0)+'rad)'
   }
@@ -170,6 +175,20 @@ function detach(){
  following=null
  for(const el of animals)el.classList.remove('following')
 }
+// At phone scale the first cow used to vanish behind the left edge on
+// her way to drink. Frame the entire walk between the trough and the gate
+// in the measured space between the safe margins and the control rail.
+function pastureFrame(home=false){
+ if(narrow()&&(home||z<=1.01)){
+  const f=usable()
+  z=limit(f.available*MW/(576*f.base),f.fit,1)
+  cx=383/MW;cy=.492
+ }else if(z>1.01){
+  const p=state?.cows?.length===1&&Landscape.animal(state.cows[0].id)
+  cx=(p?(p.x+429)/2:411)/MW
+  cy=(p?(p.y+480)/2:550)/MH
+ }else{cx=.273;cy=.5}
+}
 function center(id,force=false){
  detach()
  if(state?.buildings&&force&&['lab','garage'].includes(id)&&!lookup(id)){
@@ -180,7 +199,7 @@ function center(id,force=false){
  if(overview||z<.95){overview=false;z=1}
  cx=dest?dest[2]/100:.45
  cy=dest?dest[3]/100:.46
- if(id==='farm'){cx=.273;cy=z>1?.55:.5}
+ if(id==='farm')pastureFrame()
  frame(true)
 }
 function focusProject(id){
@@ -243,8 +262,10 @@ function whole(){
 }
 function reset(){
  if(shownPlot&&state){shownPlot=null;places=sites(state);controls(state)}
- detach();overview=false;z=1;cx=narrow()?(active==='farm'?.298:(lookup(active)?.[2]||27)/100):.5
- cy=.452;frame(true)
+ detach();overview=false;z=1;cx=narrow()?(lookup(active)?.[2]||27)/100:.5
+ cy=.452
+ if(narrow()&&(active==='farm'||!lookup(active)))pastureFrame(true)
+ frame(true)
 }
 
 const pointers=new Map()
@@ -358,7 +379,7 @@ function paint(ms=performance.now()){
    }
   }
  }
- view={x,y,zoom:z,moving:!reduce()&&(!!drag||!!motion||pointers.size>=2),w:W,h:H,pw,ph,pixelWidth:w*pw/W,pixelHeight:h*ph/H,offsetX:x*pw/W,offsetY:y*ph/H,
+ view={x,y,hud:compact||$('#screen')?.classList?.contains?.('scenic')?null:blockers,compact,zoom:z,moving:!reduce()&&(!!drag||!!motion||pointers.size>=2),w:W,h:H,pw,ph,pixelWidth:w*pw/W,pixelHeight:h*ph/H,offsetX:x*pw/W,offsetY:y*ph/H,
   left:-x/w*MW,right:(W-x)/w*MW,top:-y/h*MH,bottom:(H-y)/h*MH}
  if(state.buildings&&typeof Terrain!=='undefined')Terrain.paint(state,view)
  ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,pw,ph)
@@ -371,7 +392,9 @@ function draw(ms){
  if(!state||document.hidden||reduce())return
  raf=requestAnimationFrame(draw)
  const spare=modal?.open&&!motion
- if(ms-previous<(spare?65:busy?31:15))return
+ // The focused scene has its own animation and sound. Keep a slow
+ // backdrop under the frosted sheet and reserve frames for that scene.
+ if(ms-previous<(spare?(arrival?50:180):busy?31:15))return
  previous=ms
  const start=performance.now();paint(ms)
  if(spare||motion||drag)return
@@ -397,7 +420,7 @@ function render(s,next){
  const changed=state!==s
  if(changed){
   Landscape.reset();shownPlot=null;quality=1;busy=false;slow=previous=0;following=null
-  motion=null;overview=false;z=1;cx=narrow()?.298:.5;cy=.452
+  motion=null;overview=false;z=1;cx=narrow()?383/MW:.5;cy=.452
  }
  state=s;active=next??'farm';places=sites(s)
  if(graphics&&s.buildings&&typeof Terrain!=='undefined'){
@@ -405,6 +428,7 @@ function render(s,next){
   if(changed)approach(s)
  }
  safeArea=labelCache=null;controls(s)
+ if(changed&&narrow())pastureFrame(true)
  if(!motion||reduce())frame()
  else layoutTags()
  const fresh=s.jobs?.find(j=>!knownJobs.has(j.id)&&Landscape.routes[j.type]&&j.start<=Dairy.now(s))
