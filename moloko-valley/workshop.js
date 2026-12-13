@@ -74,40 +74,48 @@ function workshop(v){
  const {p,part,track:k,found,done,hint,curd,sample}=v,t=pr(p),id=curd?12:p
  const [pic,question,choices,story,sequence,linkTo]=foodLibrary.notes[id]
  const proto=D.prototypes(s,p,k),a=proto.a
+ const guided=D.junior(s)&&s.guide
  const steps=curd?3:5,labels=['Знакомство','Как это делают',curd?'Готово!':'Поставщики','Два образца','Начать опыт']
  const progress='<div class="recipe-flow">'+Array.from({length:steps},(_,i)=>'<i class="'+(i<=part?'done':'')+'"></i>').join('')+'</div>'
  const heroFood='<div class="dish">'+ingredient(pic)+'<div><b>'+(curd?'Сырок с глазурью':t.name)+'</b>'+small(curd?'Мастерская Ани':t.brand)+'</div></div>'
  const backOne=part>0?btn('labPart:'+(part-1),'Назад'):btn('back','В лабораторию')
- const next=(text,block=false)=>backOne+mainBtn('labPart:'+(part+1),text,block)
+ const next=(text,block=false)=>backOne+mainBtn('labPart:'+(part+1),guided?text+icon('next'):text,block)
  const response=hint?'<div class="recipe-hint" aria-live="polite">'+small(hint)+'</div>':''
  let body='',buttons=''
  if(part===0){
-  body=heroFood+tip(story)+'<h3>'+question+'</h3><div class="food-options">'+foodDeck(choices,0).map(({x,i})=>
+  body=heroFood+(guided?'':tip(story))+'<h3>'+question+'</h3><div class="food-options">'+foodDeck(choices,0).map(({x,i})=>
    btn('labPick:'+i,ingredient(x)+'<b>'+foodLibrary.labels[x]+'</b>','food-card '+(found&&i===0?'right':''),found)).join('')+'</div>'+response+
-   details('Откуда эти сведения',small('Общий принцип из материалов брендов. Вкусы, названия партий, цены и сроки в долине условные. Это игровой пример.')+
+   (guided?tip(story):'')+details('Откуда эти сведения',small('Общий принцип из материалов брендов. Вкусы, названия партий, цены и сроки в долине условные. Это игровой пример.')+
     '<a href="'+linkTo+'" target="_blank" rel="noopener noreferrer">О продукте на сайте бренда ↗</a>'+
     '<a href="https://logikamoloka.ru/science" target="_blank" rel="noopener noreferrer">Как появляются новые продукты ↗</a>')
   buttons=next('Дальше',!found)
  }else if(part===1){
-  body=heroFood+'<h2>Собери цепочку</h2>'+small('Нажимай по порядку, от сырья до готового продукта.')+
+  body=guided?pictureRecipe(id,done,sequence,response):heroFood+'<h2>Собери цепочку</h2>'+small('Нажимай по порядку, от сырья до готового продукта.')+
    '<div class="lab-chain">'+sequence.map((name,i)=>'<span class="'+(i<done?'filled':'')+'"><b>'+(i+1)+'</b>'+(i<done?name:'…')+'</span>').join('')+'</div>'+
    foodDeck(sequence,1).map(({x,i})=>i<done?'':btn('labStep:'+i,x,'quiet')).join('')+response+
    (done===3?tip(curd?'Сырок готов! Под глазурью осталась творожная начинка.':'Отлично! Теперь проверим, что нужно цеху для выпуска.'):'')
-  buttons=next(curd?'Попробовали!':'К поставщикам',done!==3)
+  buttons=next(guided?'Дальше':curd?'Попробовали!':'К поставщикам',done!==3)
  }else if(curd){
   body='<div class="lab-success">'+ingredient(4)+icon('next')+ingredient(5)+'</div><h2>Одна основа, разные продукты</h2>'+small('Творог послужил начинкой для сырка. А из оставшейся сыворотки в долине можно разработать напиток «Актуаль». За этот опыт ничего не списано.')
-  buttons=backOne+mainBtn('lab:9','К напитку')
+  buttons=guided?btn('lab:9','К напитку')+mainBtn('close',kidAction('shed','К карте')):backOne+mainBtn('lab:9','К напитку')
  }else if(part===2){
   body=materialChoice(p)
-  buttons=next('Сравнить образцы')
+  buttons=next(guided?'Сравнить':'Сравнить образцы')
  }else if(part===3){
   const brief={cost:'Магазину нужен самый доступный вариант. У какого образца ниже себестоимость?',quality:'Кафе выбирает по качеству. Какой образец получит более высокую оценку?',life:'Магазин далеко. Какой образец дольше сохранит свежесть?'}[proto.aim]
   const samples=proto.samples.map((z,i)=>btn('tasteTest:'+i,ingredient(pic)+'<strong>'+(i?'Б · Отборный':'А · Обычный')+'</strong>'+
-   small('Себестоимость')+'<b>'+rub(z.cost)+'</b>'+small('Качество')+'<b>'+z.quality+' / 100</b>'+small('Срок')+'<b>'+days(z.life)+'</b>',
-   'food-card sample '+(sample===i?'right':''))).join('')
-  body=tip(brief)+'<div class="food-options samples">'+samples+'</div>'+response+
-   small('По текущей цене '+rub(proto.quote)+' на рынке ждут '+plural(proto.quantity)+'. Цены в долине могут измениться к запуску.'+(proto.approximate?' Недостающее молоко оценили по цене соседей.':''))
-  buttons=next('Проверить выбор',sample===-1)
+   (guided?labCompare(proto,z):small('Себестоимость')+'<b>'+rub(z.cost)+'</b>'+small('Качество')+'<b>'+z.quality+' / 100</b>'+small('Срок')+'<b>'+days(z.life)+'</b>'),
+   'food-card sample '+(sample===i?(guided&&proto.expected>=0&&proto.expected!==i?'retry':'right'):''))).join('')
+  const advice=small('По текущей цене '+rub(proto.quote)+' на рынке ждут '+plural(proto.quantity)+'. Цены в долине могут измениться к запуску.'+(proto.approximate?' Недостающее молоко оценили по цене соседей.':''))
+  body=tip(brief)+'<div class="food-options samples">'+samples+'</div>'
+  if(guided){
+   const diff=Math.abs(proto.samples[1][proto.aim]-proto.samples[0][proto.aim])
+   const delta={life:days(diff),cost:rub(diff),quality:diff+' п.'}
+   const msg=proto.expected===-1?'Оба образца подходят.':(sample>=0?(sample===proto.expected?'Верно! ':'Попробуй еще раз. '):'')+'Разница — '+delta[proto.aim]+'.'
+   body+=small(msg+' Полоски показывают, где больше и где меньше.')+
+    details('Сравнить все свойства',...proto.samples.map((z,i)=>count(i?'Б · Отборный':'А · Обычный',rub(z.cost)+' · '+z.quality+' / 100 · '+days(z.life))),advice)
+  }else body+=response+advice
+  buttons=next(guided?'Проверить':'Проверить выбор',sample===-1)
  }else{
   const right=sample===proto.expected||proto.expected===-1
   const target={cost:'меньше расходов на ящик',quality:'высокую оценку',life:'долгую свежесть'}[proto.aim]

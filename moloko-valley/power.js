@@ -47,6 +47,24 @@ function DairyPower(D){
   if(!plan.grid)return null
   return {grid:plan.grid,why:plan.why,finish:plan.finish,auto:future.today.made-done,cash:future.cash,pending:s.jobs.length+Number(!!s.building)}
  }
+ function gridTimes(s){
+  return [s.today.minutes,...[120,180,240,300,360,420,480,540,630,720,780].filter(m=>m>s.today.minutes+7)]
+ }
+ // Compare the actual fee to be paid at each offered start, including stock
+ // and rent. Discard options which change the batch or finish on another day.
+ function cheaperSlot(s,key,p,n,select=false){
+  if(!expert(s)||key==='flat'||!tariffs.includes(key)||s.today.made&&key!==(s.today.grid||'flat'))return null
+  const now=tariffInfo(s,key,p,n,select)
+  if(now.why||D.plan(s,p,n,select).blocked.some(x=>x.code!=='cash')||now.fee>s.cash)return null
+  let best=null
+  for(const m of gridTimes(s)){
+   if(m<=now.minute)continue
+   const q=gridAhead(s,key,p,n,select,m)
+   if(!q||q.why||q.auto||q.finish>=s.day*840||q.grid.fee>=(best?.fee??now.fee))continue
+   best={minute:m,fee:q.grid.fee,save:now.fee-q.grid.fee,finish:q.finish}
+  }
+  return best
+ }
  function waitGrid(s,key,p,n,select,minute){
   const q=gridAhead(s,key,p,n,select,minute)
   if(!q||q.why)return false
@@ -61,6 +79,6 @@ function DairyPower(D){
    end>839?'Сегодня уже не успеть':sun.rain||after.rain?'На поле мокро':peak<36?'Слишком мало солнца':''
   return {why,time,quality:why?94:94+Math.ceil(peak*.06)}
  }
- return {tariffs,expert,tariffInfo,tariffQuote,setGrid,gridAhead,waitGrid,dryHayInfo}
+ return {tariffs,expert,tariffInfo,tariffQuote,setGrid,gridTimes,gridAhead,cheaperSlot,waitGrid,dryHayInfo}
 }
 if(typeof module!=='undefined')module.exports=DairyPower

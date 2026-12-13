@@ -26,6 +26,7 @@ function stopScenes(){
 function startScenes(){
  if(!canDrawScenes())return
  if(view.id==='book')return bookScene()
+ if(view.id==='riddle')return
  if(view.id==='result'&&currentResult?.ending){
   const m=currentResult.ending
   MiniScenes.mount($('#playEnding'),m.kind,m.c,null,m)
@@ -41,7 +42,7 @@ function startScenes(){
   if(host&&c){
    host.replaceChildren()
    Encounter.mount(host,c,{barn:asset('barn'),reduce:reduced(),climate:D.sky(s),
-    fed:c.lastFeed===s.day,milked:c.lastMilk===s.day,pet:c.lastCare===s.day,onStroke:id=>sound('moo',id),onPet:id=>careFor(id)})
+    fed:c.lastFeed===s.day,milked:c.lastMilk===s.day,pet:c.lastCare===s.day,tapPet:D.junior(s),onTap:id=>sound('moo',id),onStroke:id=>sound('moo',id),onPet:id=>careFor(id)})
   }
  }
  if(view.id==='reviewPlan'||view.id==='logistics'){
@@ -57,7 +58,9 @@ function startScenes(){
  }
  if(view.id==='ride'){
   const params=travelParams(view.job)
-  TripArt.mount($('#travelView'),params)
+  const memory=!!(view.arrived&&params.progress>=1&&!reduced())
+  if(view.job.type==='order'&&D.junior(s))params.destinationArt=asset(window.navigator?.connection?.saveData&&!window.embedded?'stickers-quick':'stickers')
+  TripArt.mount($('#travelView'),memory?{...params,preview:true,hold:false,seconds:1.75}:params)
   if(view.job.tour)Roads.locate(params.progress)
  }
  if(view.id==='outing'){
@@ -91,7 +94,10 @@ function lineStep(remainder=false){
  if(left<=0||s.today.minutes>=839)return
  followTime(remainder?left:Math.min(left,s.speed||1),remainder)
  if(!liveView())return
- if(D.now(s)>=j.end||s.today.minutes>=839){render(true);return}
+ if(D.now(s)>=j.end||s.today.minutes>=839){
+  view.arrived=!!(remainder&&view.hold&&view.id==='ride'&&D.junior(s)&&s.guide&&j.type==='order'&&D.now(s)>=j.end)
+  render(true);return
+ }
  const a=view.id==='ride'?travelParams(j):lineParams(j,j.lot.p)
  if(view.id==='ride'){TripArt.update(a);if(j.tour)Roads.locate(a.progress)}
  else LineArt.update(a)
@@ -148,7 +154,7 @@ function outing({cowId,place=0}){
   metrics(['Доверие',taken?c.trust+' / 100':c.trust===100?'Полное':'+'+Math.min(a.trust,100-c.trust)],['Опыт','+'+a.xp],['Здоровье',taken||c.health===100||!a.health?c.health+'%':'+'+Math.min(a.health,100-c.health)+'%'])+
   card('<b>К завтрашнему молоку</b>',a.liters?count('Количество','+'+a.liters+' л'):'',a.grade?count('Качество','+'+a.grade):'',a.fat?count('Жирность','+'+num(a.fat)+' п. п.'):'')+
   (taken?'':whyNote(a.why)+small('Одна прогулка в день. Доверие и здоровье растут до 100.')),
-  taken?mainBtn('farm','К стаду'):a.why?mainBtn('cow:'+c.id,'К корове'):mainBtn('stroll','Идем гулять'),D.climate(s).name+' · '+D.climate(s).temp+'°C')
+  taken?mainBtn('farm',kidAction('shed','К стаду')):a.why?mainBtn('cow:'+c.id,'К корове'):mainBtn('stroll',kidAction('star','Идем гулять')),D.climate(s).name+' · '+D.climate(s).temp+'°C')
 }
 
 // The forecast uses the very same copy as the nightly settlement, including
@@ -424,10 +430,14 @@ function travelParams(j){
  return {weather:D.sky(s),asset:asset('journey'),variant:j.id%4,...roadStops(j),route:j.route,
   progress:D.clamp((D.now(s)-j.start)/(j.end-j.start),0,1),hold:view.hold||D.now(s)>=j.end,reduce:reduced()}
 }
+function followingStop(j){
+ return j.tour&&s.jobs.find(t=>t.tour?.id===j.tour.id&&t.tour.index===j.tour.index+1&&t.start<=D.now(s))
+}
 function ride({job:j,hold}){
  const {origin,destination,progress}=travelParams(j)
  const done=progress>=1,late=s.today.minutes===839&&!done
- const onward=j.tour&&s.jobs.find(t=>t.tour?.id===j.tour.id&&t.tour.index===j.tour.index+1&&t.start<=D.now(s))
+ const onward=followingStop(j)
+ const guided=D.junior(s)&&s.guide&&j.type==='order'
  const next=onward||activeJobs().find(x=>x.type&&x.start<=D.now(s)&&x.end>D.now(s))
  const money=j.value?count('Сумма заказа',rub(j.value))+small(j.lag?'Оплата в день '+(Math.floor(j.end/840)+1+j.lag)+'.':'Оплата при получении.'):''
  const label=j.type==='sale'||j.mode==='pickup'?'Самовывоз':j.type==='order'?D.paths[j.route][0]:j.type==='milk'?'Молоковоз':j.origin==='field'?'Трактор':j.type==='boxes'?'Развозка':'Закупка'
@@ -441,10 +451,11 @@ function ride({job:j,hold}){
   runMap(j,done)+
   (money?card(money,j.batch?count('Качество у получателя',j.batch.quality+(j.batch.loss?' · потеря в пути '+j.batch.loss:'')):''):'')+
   (done?'':link('watch:'+j.id,'Показать на карте')),
-  done?onward?btn('close','Карта')+mainBtn('seeRide:'+onward.id,'Следующая точка · '+safe(onward.name)):
+  done?onward?btn('close','Карта')+mainBtn('seeRide:'+onward.id,kidAction('ride','Следующая точка · '+safe(onward.name))):
+    guided?btn('finance','Итоги рейса')+mainBtn('close',showPicture('shed','На карту')):
     (next?btn((next.type==='make'?'seeLine:':'seeRide:')+next.id,'Дальше'):btn('close','Карта'))+
     mainBtn(endPage,({finance:'К расчетам',orders:'К заказам',farm:'К стаду',factory:'В цех',warehouse:'На склад'})[endPage]):
-   late?mainBtn('end','Итоги дня'):btn('close','Карта')+mainBtn('finishLine','До прибытия'),
+   late?mainBtn('end','Итоги дня'):btn('close','Карта')+mainBtn('finishLine',guided?showPicture('shop','До прибытия'):'До прибытия'),
    (j.tour?'Точка '+(j.tour.index+1)+' из '+j.tour.stores.length+' · ':'')+label+' · '+(j.end-j.start)+' мин')
 }
 

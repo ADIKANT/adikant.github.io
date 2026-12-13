@@ -104,7 +104,7 @@ Object.assign(paths,{
 })
 const card=(...x)=>'<div class="card">'+x.join('')+'</div>'
 const row=(a,b='')=>'<div class="row">'+a+b+'</div>'
-const tip=t=>'<div class="tip">'+img('guide')+'<span>'+t+'</span></div>'
+const tip=t=>'<div class="tip">'+friendPortrait()+'<span>'+t+'</span></div>'
 const details=(name,...body)=>'<details><summary>'+name+'</summary>'+body.join('')+'</details>'
 const group=(...x)=>'<div class="group">'+x.join('')+'</div>'
 const hero=(pic,caption,title,body,cls='')=>`<div class="hero ${cls}">${img(pic,'showcase')}<div>${small(caption)}<h2>${title}</h2>${body}</div></div>`
@@ -226,10 +226,11 @@ function speechButton(){
  return Object.hasOwn(AnyaLines,key)?btn('speak:'+key,icon('sound'),'voice-control',false,'Послушать Аню'):''
 }
 function sheet(title,pic,body,buttons='',caption=''){
- return `<div class="head">${historyStack.length?btn('back',icon('back'),'plain',false,'Назад'):''}${pic?img(pic,'headpic'):''}<div class="flex"><h1 id="title">${title}</h1>${caption?small(caption):''}</div>${speechButton()}${btn('close',icon('close'),'plain',false,'Закрыть')}</div><div class="content">${coachCard(view.id)}${body}</div>${buttons?'<div class="bar">'+buttons+'</div>':''}`
+ return `<div class="head">${historyStack.length?btn('back',icon('back'),'plain',false,'Назад'):''}${pic?img(pic,'headpic'):''}<div class="flex"><h1 id="title">${title}</h1>${caption?small(caption):''}</div>${speechButton()}${closeSign()}</div><div class="content">${coachCard(view.id)}${body}</div>${buttons?'<div class="bar">'+buttons+'</div>':''}`
 }
 let focusReturn=null
 function render(keep=false){
+ stopCompanion()
  if(!keep||view.id==='mini')GameAudio.stopVoice()
  const scroll=keep?panel.querySelector('.content')?.scrollTop||0:0
  const current=keep?document.activeElement?.dataset?.act:null
@@ -243,7 +244,12 @@ function render(keep=false){
  if(!root.open)root.showModal()
  panel.querySelector('.content').scrollTop=scroll
  if(current)Array.from(panel.querySelectorAll('button[data-act]')).find(b=>b.dataset.act===current)?.focus({preventScroll:true})
- else if(!keep)panel.querySelector('[data-act=close]')?.focus({preventScroll:true})
+ else if(!keep){
+  // WebKit draws a focus ring around the close button on touch. Announce
+  // the heading instead, keeping the keyboard path through every button.
+  const title=panel.querySelector('#title')
+  if(title){title.tabIndex=-1;title.focus({preventScroll:true})}
+ }
  startScenes()
  portraits()
  if(view.id==='mini')playRound()
@@ -262,6 +268,7 @@ function back(){
  view=historyStack.pop();if(s&&!newVisit())audioOn=s.sound;render()
 }
 function closePanel(force=false){
+ stopCompanion()
  if(!force&&s&&newVisit())audioOn=s.sound
  if(!force&&s?.booklet)return returnToBook()
  GameAudio.stopVoice()

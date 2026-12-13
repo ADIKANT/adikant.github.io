@@ -20,12 +20,12 @@
 .tale-art{position:absolute;inset:0;background-size:100% auto;background-position:50% .05%}
 .tale-1 .tale-art{background-position-y:50%}
 .tale-2 .tale-art{background-position-y:99.7%}
-.tale-frame i{pointer-events:none;position:absolute;width:13px;aspect-ratio:1;background:#fffbca;clip-path:polygon(50% 0,60% 39%,100% 50%,60% 61%,50% 100%,40% 61%,0 50%,40% 39%);opacity:0;animation:tale-sparkle 3.4s ease-in-out infinite}
-.tale-frame i:nth-of-type(1){top:61%;left:81%}
-.tale-frame i:nth-of-type(2){top:22%;left:16%;animation-delay:-2s}
-.tale-frame i:nth-of-type(3){top:15%;left:57%;animation-delay:-3s}
-.tale-frame i:nth-of-type(4){top:89%;left:39%;animation-delay:-1.4s}
-.tale-frame i:nth-of-type(5){top:68%;left:11%;animation-delay:-2.7s}
+.tale-frame>i{pointer-events:none;position:absolute;width:13px;aspect-ratio:1;background:#fffbca;clip-path:polygon(50% 0,60% 39%,100% 50%,60% 61%,50% 100%,40% 61%,0 50%,40% 39%);opacity:0;animation:tale-sparkle 3.4s ease-in-out infinite}
+.tale-frame>i:nth-of-type(1){top:61%;left:81%}
+.tale-frame>i:nth-of-type(2){top:22%;left:16%;animation-delay:-2s}
+.tale-frame>i:nth-of-type(3){top:15%;left:57%;animation-delay:-3s}
+.tale-frame>i:nth-of-type(4){top:89%;left:39%;animation-delay:-1.4s}
+.tale-frame>i:nth-of-type(5){top:68%;left:11%;animation-delay:-2.7s}
 .tale-road{display:flex;align-items:center;justify-content:space-around;position:relative}
 .tale-road:before{content:"";position:absolute;top:28px;border-top:4px dotted #c3cfaa;left:15%;right:15%}
 .tale-stop{flex:1;display:flex;flex-direction:column;gap:6px;color:#51705e;position:relative;font-size:15px}
@@ -79,9 +79,9 @@
  .tale-stop span{display:none}
 }
 @media (prefers-reduced-motion:reduce){
- .tale-frame i,.tale-stop.here img{animation:none}
+ .tale-frame>i,.tale-stop.here img{animation:none}
 }
-.reduce .tale-frame i,.reduce .tale-stop.here img{animation:none}
+.reduce .tale-frame>i,.reduce .tale-stop.here img{animation:none}
 
 .take-step:not(:disabled),.mini-play .take-step:not(:disabled){outline:3px solid #ffc020;outline-offset:2px;animation:beacon 1.55s ease-in-out infinite}
 @keyframes beacon{0%,100%{outline-color:#ffa321;outline-offset:1px}50%{outline-color:#ffd95a;outline-offset:5px}}

@@ -152,7 +152,7 @@ function eventPage(){
   (s.story.chosen===null?card('<b>Оставить как есть</b>',small(effects(e.basic)))+
     card(row('<b>'+e.choice+'</b>',flag(rub(e.cost))),small(effects(e.active)),s.cash<e.cost?whyNote('Не хватает денег'):''):
     note(effects(D.mods(s)))+small('Действует по день '+s.story.ends+'. Решение принято.')),
-  s.story.chosen===null?btn('decide:0','Оставить')+mainBtn('decide:1',e.choice+' · '+rub(e.cost),s.cash<e.cost):mainBtn('close','К игре'),e.group+' · '+cashCaption())
+  s.story.chosen===null?btn('decide:0',kidAction('shed','Оставить'))+mainBtn('decide:1',kidAction('coin',e.choice+' · '+rub(e.cost)),s.cash<e.cost):mainBtn('close','К игре'),e.group+' · '+cashCaption())
 }
 function breakdown(a,end=D.dayEnd(s)){
  const wages=D.wages(end),costs=a.overhead-wages
@@ -173,7 +173,7 @@ function eveChoice(){
   card('<b>Если оставить как есть</b>',small(effects(e.basic)))+
   card('<b>'+e.choice+' · '+rub(e.cost)+'</b>',small(effects(e.active)))+
   small('Можно вернуться к делам. После перехода на следующий день изменить решение уже нельзя.'),
-  btn('event','Выбрать решение')+mainBtn('skipDecision','Оставить и начать день '+(s.day+1)))
+  btn('event','Выбрать решение')+mainBtn('skipDecision',kidAction('star','Оставить и начать день '+(s.day+1))))
 }
 function endPage(){
  const end=D.dayEnd(s),summary=D.calendar(s,end),a=summary.f,first=isFirst()&&!s.jobs.some(j=>j.type==='order'&&j.end<s.day*840)
@@ -195,7 +195,7 @@ function endPage(){
   (s.jobs.length||s.building?note('Учли работу до 21:59. '+(unsettled?'Поздние рейсы прибудут завтра.':'Машины в пути доедут сами.')):'')+
   upcoming(end)+shiftDoor()+breakdown(a,end)+small('Изменение денег с утра '+signed(a.cash-yesterday)+'. Стройки и запасы оплачиваем сразу. Себестоимость партии вычитаем из прибыли при продаже.')+
   line('journal','Сохранения','Перед переходом оставим копию этого дня','slots'),
-  btn('close','Вернуться')+mainBtn('tomorrow',s.story?.chosen===null?'Решить перед сном':'Начать день '+(s.day+1)),'День '+s.day+' · Прогноз')
+  btn('close','Вернуться')+mainBtn('tomorrow',s.story?.chosen===null?'Решить перед сном':D.junior(s)?showPicture('star','Начать день '+(s.day+1)):'Начать день '+(s.day+1)),'День '+s.day+' · Прогноз')
 }
 function morning(){
  const y=s.history[0],hint=lessons.find(a=>a[0]===s.day),c=D.climate(s),suggest=s.guide&&districtSuggestion()
@@ -210,7 +210,7 @@ function morning(){
   (s.journal.some(j=>j.day===s.day&&j.text?.includes('Успешный сезон'))||s.log.some(l=>l.day===s.day&&l.name==='Успешный сезон')?hero('trophy','Сезон завершен','План выполнен',signed(s.log.find(l=>l.day===s.day&&l.name==='Успешный сезон')?.amount||s.today.bonus)):'')+
   metrics(['За вчера',signed(y.profit)],['Новых заявок',s.orders.length],['В кассе',rub(s.cash)])+
   (s.journal.filter(j=>j.day===s.day).length?link('journal','События утра'):''),
-  btn('close','К карте')+(s.story?.chosen===null?mainBtn('event','Что случилось?'):mainBtn('guide','Начать день')))
+  btn('close','К карте')+(s.story?.chosen===null?mainBtn('event',kidAction('journal','Что случилось?')):mainBtn('guide',D.junior(s)?showPicture('star','Начать день'):'Начать день')))
 }
 function finance(){
  const summary=D.calendar(s),a=summary.f
@@ -221,7 +221,7 @@ function finance(){
   details('Движение денег',...s.log.slice(0,40).map(r=>count(safe(r.name)+' · '+r.day,priceText(r.amount))),!s.log.length?small('Пока операций нет.'):'')+
   details('Последние 30 дней',...s.history.map(y=>count('День '+y.day+' · '+plural(y.sent||0),priceText(y.profit))),!s.history.length?small('Итоги появятся вечером.'):'')+
   line('journal','Заем кооператива',s.loan?'К возврату '+rub(s.loan):'На расширение хозяйства','loan'),
-  btn('planner','План поставок')+mainBtn('end','К итогам'))
+  btn('planner','План поставок')+mainBtn('end',kidAction('star','К итогам')))
 }
 function loan(){
  return sheet('Заем кооператива','coin',metrics(['На счету',rub(s.cash)],['Долг',rub(s.loan)],['Проценты',rub(D.forecast(s).interest)])+

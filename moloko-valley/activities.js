@@ -11,7 +11,7 @@ function beginRound(kind,id,easy=false){
  const rates=o?Object.fromEntries(Object.keys(D.paths).map(r=>[r,D.shipInfo(s,o,mode,r)])):{}
  const product=article(p),unitCost=D.stock(s,p)?D.take(s,p,1).cost:D.unitCost(s,p)+pr(p).raw*24
  const machine=s.buildings.barn>=2
- const context={machine,untimed:D.junior(s),point:D.pointsOut(s),guideVoice:roundVoice,teachMilk:s.guide&&!s.lessons.includes(machine?'milkMachine':'milkHand'),seed:s.seed,day:s.day,weather:D.sky(s),sky:t=>D.sky(s,t),yard:asset('yard-seasons'),journey:asset('journey'),cow,reduced:reduced(),sound,
+ const context={machine,untimed:D.junior(s),helper:D.junior(s)&&s.guide,picture:showPicture,washing:cleanHands,point:D.pointsOut(s),guideVoice:roundVoice,teachMilk:s.guide&&!s.lessons.includes(machine?'milkMachine':'milkHand'),seed:s.seed,day:s.day,weather:D.sky(s),sky:t=>D.sky(s,t),yard:asset('yard-seasons'),journey:asset('journey'),cow,reduced:reduced(),sound,
    price:bid.price,minUnit:bid.minUnit,quantity:o?.q??bid.q,cost:unitCost,product,buyer:buyer.name,
    roadIcon:r=>roadPic(r,D.roadImpact(s)>1.005),motor:motion=>GameAudio.motor(motion),route,routeLocked:false,rates,mode,bridge:D.district(s,0),intro:s.day===1,quickFeed:!!cow?.breakfast}
  activity={kind,id,p,mode,route,tech,context,sample:v.id==='workshop'?v.sample:undefined}
@@ -25,16 +25,32 @@ function miniPage(){
 }
 // The same control follows the current task inside a round. Changing
 // steps may request a new cue once. A repeated click never restarts it.
-function roundVoice(key){
- if(view.id!=='mini'||!Object.hasOwn(AnyaLines,key))return
+function roundVoice(key,step,repeat=false){
+ if(view.id!=='mini'||!activity||!Object.hasOwn(AnyaLines,key))return
  const speaker=panel.querySelector('.head .voice-control')
- if(!speaker||speaker.dataset.act==='speak:'+key)return
- GameAudio.stopVoice()
- speaker.dataset.act='speak:'+key
- if(D.narrates(s)){
-  const spoken=activity.cues||(activity.cues=new Set())
-  if(!spoken.has(key)){spoken.add(key);autoRead(key)}
+ if(!speaker)return
+ const change=speaker.dataset.act!=='speak:'+key
+ if(change){
+  GameAudio.stopVoice()
+  speaker.dataset.act='speak:'+key
  }
+ if(!D.narrates(s))return
+ const spoken=activity.cues||(activity.cues=new Set())
+ // Identical next foods can follow each other. Request a cue per real step,
+ // with a gentle replay after a miss, never once per animation frame.
+ if(step!==undefined){
+  const before=activity.lastStep
+  activity.lastStep=step
+  if(before!==step||repeat&&!GameAudio.reading()){
+   stopCompanion()
+   const at=performance.now()
+   const swift=before!==undefined&&at-activity.lastPrompt<1600&&!repeat
+   activity.lastPrompt=at
+   spoken.add(key)
+   if(repeat||swift||step.startsWith('hand-')&&step!=='hand-0')afterStory(()=>autoRead(key),repeat?600:swift?1150:790)
+   else autoRead(key)
+  }
+ }else if(change&&!spoken.has(key)){spoken.add(key);autoRead(key)}
 }
 function playRound(){
  const a=activity
@@ -125,20 +141,33 @@ function finishRound(a,r,easy=false,ending=null){
 }
 function resultPage(){
  const a=currentResult,trip=a.go&&orderFor(a.go.orderId),q=trip?D.shipInfo(s,trip,a.go.mode,a.go.route):null
+ const young=D.junior(s)&&s.guide
+ const after=(a.kind==='feed'?'bucket':a.kind==='milk'?'ride':a.kind==='mill'?'tractor':null)
+ const label=young&&after?showPicture(after,a.label):a.label
  return sheet(a.title,a.pic,
   (a.ending&&canDrawScenes()?'<div class="result-cow"><div id="playEnding"></div>'+img(a.score===100?'trophy':a.pic,'round-medal')+'</div>':'<div class="resultBurst">'+img(a.score===100?'trophy':a.pic,'')+'</div>')+
   (a.easy?'':row('<b>Результат</b>',flag(a.score+' из 100'))+track(a.score))+
-  (a.summary?small(a.summary):'')+note(a.detail)+
+  (a.summary?small(a.summary):'')+note(a.detail.replaceAll(' ₽',' ₽'))+
   (a.turns?.some(r=>!r.ok)?details('Где сменить темп',
    small('Результат — среднее за четыре участка. За слишком быстрый ход теряем больше баллов, чем за медленный.'),
    ...a.turns.map(r=>row('<div class="flex"><b>'+safe(r.name)+'</b>'+small(r.ok?safe(r.you)+' · верно':safe(r.you)+' → <b>'+safe(r.ideal)+'</b>')+'</div>',flag(r.score+' / 100',r.ok?'':'subtle')))):'')+
   (q?card(row('<b>'+stores(trip.store).name+'</b>',flag(eta(q.end))),small(transport[q.mode]+' рейс · '+D.paths[q.route][0]+' · '+plural(trip.q)),count('Прибыль с учетом рейса',priceText(q.net)),whyNote(q.why)):''),
-  q?btn('resultNext',a.label)+mainBtn('confirmTrip','Отправить · '+rub(q.freight),!!q.why):a.next==='watch'?mainBtn('resultNext',a.label):btn('close','На карту')+mainBtn('resultNext',a.label))
+  q?btn('resultNext',a.label)+mainBtn('confirmTrip',young?showPicture('ride','Отправить · '+rub(q.freight)):'Отправить · '+rub(q.freight),!!q.why):
+   a.next==='watch'?mainBtn('resultNext',label):btn('close','На карту')+mainBtn('resultNext',label))
 }
 function resultNext(){
  const a=currentResult
  currentResult=null
  if(a.go)return show('order',a.go,true)
+ if(a.kind==='feed'&&D.junior(s)&&s.guide){
+  const cowId=Number(a.next.split(':')[1])
+  if(D.cow(s,cowId)&&!D.milkInfo(s,cowId).why){
+   // Back from the lesson still leads to the cow, without flashing a
+   // second bucket prompt or repeating the completed breakfast.
+   view={id:'cow',cowId}
+   return beginRound('milk',cowId)
+  }
+ }
  closePanel()
  if(a.where&&!reduced())Valley.burst(a.where,a.float,a.pic)
  act(a.next)

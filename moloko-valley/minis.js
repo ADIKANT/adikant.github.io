@@ -263,11 +263,16 @@ function press(m,action){
  const pick=i>=0&&i<3
  const confirm=action==='next',undo=action==='undo'
  const {scores,picks}=m,step=scores.length
- m.flash=action;m.fx=m.t
+ m.flash=action;m.fx=m.t;m.retry=''
  switch(m.kind){
  case 'feed':{
   const want=m.recipes[step]
   if(pick||undo)m.feedback=''
+  if(m.c.helper&&pick&&picks.length<want.length&&want[picks.length]!==i){
+   m.retry=action;m.flash=''
+   flash(m,'Попробуй еще раз. '+names[want[picks.length]]+' ждет внизу.',false)
+   return
+  }
   if(pick&&picks.length<want.length)picks.push(i)
   if(undo&&picks.length)picks.pop()
   const mistake=picks.findIndex((n,j)=>n!==want[j])
@@ -344,6 +349,11 @@ function press(m,action){
   break
  }
  case 'load':{
+  if(m.c.helper&&i>=0&&picks.length<m.crates.length&&
+     (i<4?m.crates[i]?.stop!==m.crates.length-picks.length:m.crates[m.selected]?.temp!==(i===4?2:5))){
+   m.retry=action
+   return
+  }
   if(i>=0&&i<m.crates.length&&!picks.some(a=>a.i===i))m.selected=i
   if((i===4||i===5)&&m.selected!==-1){
    const temp=i===4?2:5
@@ -452,6 +462,48 @@ function progress(m,title,count){
 function note(m,base){
  return '<p class="mini-note'+(m.feedback?' '+(m.success?'mini-nice':'mini-caution'):'')+'">'+(m.feedback||base)+'</p>'
 }
+// The voiced and visible directions share a single next action. No timers
+// and no click handlers outside the current scene can advance a round.
+function roundClue(m){
+ const j=m.c.helper,n=m.scores.length,filled=m.picks.length
+ if(m.kind==='feed'){
+  const want=m.recipes[n]
+  if(m.picks.some((v,i)=>want[i]!==v))return {target:'undo'}
+  const next=filled===want.length
+  return {target:next?'next':'pick'+want[filled],step:j?'food-'+n+'-'+filled:undefined,
+   key:next?'juniorYes':j?['juniorHay','juniorCarrot','juniorApple'][want[filled]]:'nextFood'}
+ }
+ if(m.kind==='milk'){
+  const stage=m.training
+  const target=stage===1?'clean':stage===2?'prepare':stage===3?'pick'+[0,1,2,3].find(i=>!(m.cups&1<<i)):'next'
+  const regular=stage===1?'cleanMilk':stage?m.machine?'machine':'handsDemo':m.hands?n%2?'handsRight':'handsLeft':m.manual?'easyRhythm':m.machine?'machine':'rhythm'
+  if(j&&stage===1)return {target,key:'juniorClean',step:'clean'}
+  if(j&&stage===2)return {target,key:'juniorDemo',step:'prepare'}
+  if(j&&stage===3)return {target,key:'juniorMachine',step:'machine'}
+  if(j&&!stage&&m.hands){
+   const key=n===0?'juniorLeft':n===1?'juniorRight':n%2?'juniorRightAgain':'juniorLeftAgain'
+   return {target,key,step:'hand-'+n}
+  }
+  if(j&&!stage&&m.manual){
+   const delta=m.hand-milkGoal(m)
+   const key=abs(delta)<=4?'juniorGold':!n?'juniorTapMarker':delta>0?'juniorPulseLeft':'juniorPulseRight'
+   return {target,key,step:'pulse-'+n+'-'+key}
+  }
+  return {target,key:regular}
+ }
+ if(m.kind==='drive'&&j){
+  if(!m.started)return {key:'chooseRoad',target:'next',step:'road'}
+  const pace=m.road[n][2]
+  return {key:n?['softSlow','softTurn','softRoad'][pace]:'drivePractice',target:'pick'+pace,step:'drive-'+n}
+ }
+ if(m.kind==='load'&&j){
+  const box=m.crates[m.selected],size=m.crates.length
+  const i=m.crates.findIndex(c=>c.stop===size-filled)
+  const target=box?'pick'+(box.temp===2?4:5):filled===size?'next':'pick'+i
+  const key=box?'juniorFull':filled===size?'juniorGood':filled?'juniorPick':'juniorLoad'
+  return {key,target,step:'load-'+filled+'-'+target}
+ }
+}
 function feedPanel(m){
  const want=m.recipes[m.scores.length],favorite=names[m.fav].toLowerCase()
  const heart=want.indexOf(m.fav)
@@ -461,12 +513,15 @@ function feedPanel(m){
   const ready=j<m.picks.length
   const ok=ready&&want[j]===m.picks[j]
   const state=ready?ok?'right':'wrong':j===m.picks.length?'step':''
-  return '<span class="mini-place '+(state?'mini-'+state:'')+'">'+icon(ready?foodIcons[m.picks[j]]:pic)+(ready?'<i>'+(ok?icon('tick'):'×')+'</i>':'')+'</span>'
+  const loved=m.c.helper&&pic==='heart'&&!ready
+  const item=loved?foodIcons[m.fav]:pic
+  return '<span class="mini-place '+(state?'mini-'+state:'')+'">'+icon(ready?foodIcons[m.picks[j]]:item)+
+   (loved?'<em>'+icon('heart')+'</em>':ready?'<i>'+(ok?icon('tick'):'×')+'</i>':'')+'</span>'
  }).join('')+'</div>'
  const food=row(m.trays[m.scores.length].map(i=>button('pick'+i,icon(foodIcons[i])+names[i],'mini-food',m.picks.length===want.length)),'mini-ingredients')
  return progress(m,'Порция',m.recipes.length)+prompt('Слева направо. '+icon('heart')+' — '+favorite+', любимое угощение.')+
  shelf+food+note(m,m.picks.length===want.length?'Порция готова, пора угощать!':m.picks.length?'Все верно! Теперь добавьте следующий кусочек.':'Нажмите «'+names[want[0]]+'» или перетащите в кормушку.')+
- pair(undo(!m.picks.length),primary('Угостить',m.picks.length!==want.length))
+ pair(undo(!m.picks.length),primary((m.c.helper?icon('tick'):'')+'Угостить',m.picks.length!==want.length))
 }
 function gauge(start,width,pos,manual=false,gold=false){
  return '<div class="mini-scale">'+
@@ -478,12 +533,13 @@ function gauge(start,width,pos,manual=false,gold=false){
 }
 function milkPanel(m){
  const center=milkGoal(m),d=milkWidth(m),from=center-d,to=center+d
+ const badge=(id,label)=>m.c.helper&&m.c.picture?m.c.picture(id,label):label
  const smallSkip=button('startMilk','Я знаю, к дойке','mini-text')
  if(m.training===1)return label('Начнем с чистоты')+prompt('Моем руки, очищаем и насухо вытираем вымя. Первые струйки проверяем в отдельной чашке.')+
-  button('clean','Подготовить корову','mini-main')+smallSkip
+  button('clean',badge('wash','Подготовить корову'),'mini-main')+smallSkip
  if(m.training===2)return label(m.machine?'Знакомимся с аппаратом':'Две руки, один ритм')+
   prompt(m.machine?'Четыре стакана по очереди создают и снимают давление. Установите их, а потом следите за ровным пульсом.':'Мягко сжимаем пальцы сверху вниз и отпускаем. Не тянем! Пока одна рука отдыхает, работает другая.')+
-  button('prepare',m.machine?'Установить аппарат':'Начать дойку','mini-main')+smallSkip
+  button('prepare',badge('bucket',m.machine?'Установить аппарат':'Начать дойку'),'mini-main')+smallSkip
  if(m.training===3)return label('Закрепите четыре стакана')+row([0,1,2,3].map(i=>button('pick'+i,(m.cups&1<<i)?'✓':String(i+1),'mini-cup',!!(m.cups&1<<i),'Стакан '+(i+1))))+smallSkip
  const hand=m.scores.length%2?'Правая':'Левая'
  if(m.hands){
@@ -500,7 +556,7 @@ function milkPanel(m){
  '<div class="mini-sync">'+gauge(from,d*2,milkPosition(m,m.t),m.manual,true)+
  (m.manual?line('<span>Цель '+from+'–'+to+'</span><output data-read="hand">'+m.hand+'</output>'):'')+
  '</div>'+note(m,'Желтая серединка дает до 3% молока сверху. Чем больше доверие, тем легче попасть.')+
- primary(m.machine?'Дать импульс':hand+' рука · Сжать')+
+ primary((m.c.helper&&m.manual?icon('drop'):'')+(m.machine?'Дать импульс':hand+' рука · Сжать'))+
  '<div class="milk-options">'+button('explain','Как доить?','mini-text')+(m.machine?'':button('hands','Две руки','mini-text'))+
   (m.c.reduced?'':button('mode',m.manual?'В ритме':'Без таймера','mini-text'))+'</div>'
 }
@@ -533,7 +589,7 @@ function drivePanel(m){
   const weather=m.weather.snow||m.weather.rain||m.weather.fog?'Непогода замедлит путь по грунту.':m.weather.temp>22?'Шоссе защитит груз от жары.':'Сравните время и цену поездки.'
   const warning=m.c.rates?.[m.route]?.why
   return label('Где потренируемся?')+prompt(weather)+options+
-   (warning?prompt(text(warning)):note(m,'Скидка будет на этой дороге. Отправим груз позже.'))+primary('Начать тренировку')
+   (warning?prompt(text(warning)):note(m,'Скидка для выбранной дороги. Рейс подтвердим отдельно.'))+primary((m.c.helper&&m.c.picture?m.c.picture('ride','Начать тренировку'):'Начать тренировку'))
  }
  const [name,hint,pace]=m.road[m.scores.length]
  return progress(m,'Участок',4)+line(label(name)+'<span class="pace-now" aria-label="Знак · '+paceWords[pace]+'">'+paceSign(pace)+'</span>')+prompt(hint)+
@@ -544,12 +600,12 @@ function loadPanel(m){
  const filled=m.picks.length,check=loadCheck(m)
  const order=row(m.crates.map((crate,i)=>{
   const used=m.picks.findIndex(q=>q.i===i)
-  return button('pick'+i,(used!==-1&&used!==check.bad?icon('tick'):icon('box'))+'<b>№ '+crate.stop+'</b><small>+'+crate.temp+' °C</small>',
-   'mini-crate'+(used>=0&&used===check.bad?' mini-misplaced':''),used!==-1,((m.pool?'Ящик для остановки ':'Груз номер ')+crate.stop)+', плюс '+crate.temp+' градусов',m.selected===i)
+  return button('pick'+i,(used!==-1&&used!==check.bad?icon('tick'):icon('box'))+(m.c.helper?'<em>'+icon(crate.temp===2?'drop':'bloom')+'</em>':'')+'<b>№ '+crate.stop+'</b><small>+'+crate.temp+' °C</small>',
+   'mini-crate'+(m.c.helper?' store-'+crate.temp:'')+(used>=0&&used===check.bad?' mini-misplaced':''),used!==-1,((m.pool?'Ящик для остановки ':'Груз номер ')+crate.stop)+', плюс '+crate.temp+' градусов',m.selected===i)
  }))
  const chambers=row([2,5].map((temp,i)=>{
   const content=m.picks.filter(x=>x.temp===temp)
-  return button('pick'+(i+4),'<b>+'+temp+' °C</b><span>'+[0,1].map(k=>content[k]?'№ '+m.crates[content[k].i].stop:'·').join(' / ')+'</span>','mini-zone mini-zone'+i,m.selected<0||content.length===2,'Отсек плюс '+temp+' градусов, занято '+content.length+' из 2')
+  return button('pick'+(i+4),(m.c.helper?icon(temp===2?'drop':'bloom'):'')+'<b>+'+temp+' °C</b><span>'+[0,1].map(k=>content[k]?'№ '+m.crates[content[k].i].stop:'·').join(' / ')+'</span>','mini-zone mini-zone'+i,m.selected<0||content.length===2,'Отсек плюс '+temp+' градусов, занято '+content.length+' из 2')
  }))
  const size=m.crates.length
  const next=size-filled,box=m.crates[m.selected]
@@ -559,7 +615,7 @@ function loadPanel(m){
   size===1?'У ящика на этикетке указана температура хранения.':
   (m.c.quantity>size?'Разделили заказ на 4 группы. ':'')+'У двери нужен № 1. Начните с № '+size+' и сверьте температуру.'
  return line(label('Порядок погрузки')+tag(filled+' из '+size))+
- prompt(instruction)+order+chambers+note({...m,feedback:check.problem||box&&box.stop!==next?info:'',success:false},info)+pair(undo(!filled&&m.selected<0),primary('Закрыть кузов',filled!==size))
+ prompt(instruction)+order+chambers+note({...m,feedback:check.problem||box&&box.stop!==next?info:'',success:false},info)+pair(undo(!filled&&m.selected<0),primary((m.c.helper?icon('tick'):'')+'Закрыть кузов',filled!==size))
 }
 function labPanel(m){
  const amounts=qualities(m.picks)
@@ -1034,6 +1090,9 @@ function milk(g,m,age){
    box(g,-12,1,24,35,7,steel,'#1c4754',1.6)
    box(g,-13,0,26,10,4,attached?squeeze(d===1?1:0)>.45?'#47e29c':'#275866':'#f8af3a','#27424d',1.4)
    if(!attached){
+    if(m.c.helper&&m.c.point&&i===[0,1,2,3].find(k=>!(m.cups&1<<k))){
+     box(g,-16,-3,32,42,8,null,'#ffce35',3)
+    }
     g.fillStyle='#2a4156';g.font='bold 14px sans-serif';g.textAlign='center';g.fillText(String(i+1),0,25)
    }
    g.restore()
@@ -1320,7 +1379,7 @@ function warehouse(g,m,age){
    const crateData=m.crates[p.i]
    crate(g,cx+(i?-69:69)*drop,cy+40*drop-19*sin(drop*PI),crateData.stop,crateData.temp)
   }
-  if(m.selected>=0&&boxes.length<2){
+  if(m.selected>=0&&boxes.length<2&&(!m.c.helper||!m.c.point||m.crates[m.selected].temp===temp)){
    g.save();g.setLineDash([6,6]);g.lineDashOffset=-m.t*16
    box(g,x+10,103,144,66,5,null,'#e8f7d7',1.7);g.restore()
   }
@@ -1405,11 +1464,15 @@ function mount(host,kind,context={},finish,ending=null){
  const m=ending?{...ending,t:0,fx:0,picks:kind==='load'?ending.picks:[],held:false,flash:kind==='load'?ending.flash:'next',success:true}:create(kind,animate?context:{...context,reduced:true})
  if(ending&&kind==='drive')m.motion={...m.motion,at:0}
  const root=doc.createElement('section')
+ const slideCrates=kind==='load'&&context.helper&&!ending
+ const milkTouch=kind==='milk'&&context.helper&&!ending
  root.className='mini-play mini-'+kind+(m.c.reduced?' mini-still':'')+(ending?' mini-ending':'')
  root.setAttribute('aria-label',titles[kind])
  root.tabIndex=-1
  root.innerHTML='<div class="mini-stage">'+
   '<div class="mini-photo" aria-hidden="true"></div><canvas aria-hidden="true" width="1080" height="420"></canvas>'+
+  (slideCrates?[0,1].map(i=>'<span class="cab-door bay-'+i+'" aria-hidden="true" data-bay="pick'+(4+i)+'">'+icon(i?'bloom':'drop')+'</span>').join(''):'')+
+  (milkTouch?'<div class="milk-picture'+(context.point?' indicated':'')+'" aria-hidden="true">'+(context.washing?.()||'')+'<i></i></div>':'')+
   '<span class="mini-badge"></span>'+(kind==='trade'?'<div class="mini-speech"></div>':'')+
   '</div><div class="mini-playbody"></div><span class="mini-reader" role="status" aria-live="polite" aria-atomic="true"></span>'
  host.replaceChildren(root)
@@ -1494,19 +1557,23 @@ function mount(host,kind,context={},finish,ending=null){
    }
    speech.textContent=offerText(m)
   }
-  form.innerHTML=views[kind](m)
-  if(kind==='milk')context.guideVoice?.(m.training===1?'cleanMilk':m.training?m.machine?'machine':'handsDemo':m.hands?m.scores.length%2?'handsRight':'handsLeft':m.manual?'easyRhythm':m.machine?'machine':'rhythm')
-  if(context.point){
-   let target=''
-   if(kind==='feed'){
-    const want=m.recipes[m.scores.length]
-    target=m.picks.some((x,i)=>want[i]!==x)?'undo':m.picks.length===want.length?'next':'pick'+want[m.picks.length]
-    if(target!=='undo')context.guideVoice?.(target==='next'?'juniorYes':'nextFood')
-   }
-   if(kind==='milk')target=m.training===1?'clean':m.training===2?'prepare':m.training===3?'pick'+[0,1,2,3].find(i=>!(m.cups&1<<i)):'next'
-   if(target)get('[data-mini="'+target+'"]')?.classList?.add('take-step')
+  if(milkTouch){
+   const art=get('.milk-picture')
+   if(art)art.dataset.step=m.training===1?'clean':m.training===2?'prepare':m.training===3?'tubes':!m.training&&m.hands?(m.scores.length%2?'right':'left'):''
   }
-  if(kind==='drive')context.guideVoice?.(m.started?'drivePractice':'drive')
+  form.innerHTML=views[kind](m)
+  const direction=roundClue(m)
+  if(direction){
+   const {target,key,step}=direction
+   if(context.helper||kind==='milk'||context.point)context.guideVoice?.(key,step,!!m.retry)
+   if(context.point&&target)get('[data-mini="'+target+'"]')?.classList?.add('take-step')
+   if(m.retry)get('[data-mini="'+m.retry+'"]')?.classList?.add('retry-mini')
+   if(slideCrates)for(const bay of root.querySelectorAll('[data-bay]')){
+    bay.classList.toggle('filled',get('[data-mini="'+bay.dataset.bay+'"]')?.disabled&&m.selected!==-1)
+    bay.classList.toggle('land-here',!!context.point&&target===bay.dataset.bay)
+   }
+  }
+  if(kind==='drive'&&!direction)context.guideVoice?.(m.started?'drivePractice':'drive')
   const noteEl=get('.mini-note')
   const detail=kind==='feed'?m.picks.map(i=>names[i]).join(', '):
    kind==='lab'?qualities(m.picks).map((n,i)=>flavor[i]+' '+n+' из '+m.target[i]).join('. '):
@@ -1525,7 +1592,25 @@ function mount(host,kind,context={},finish,ending=null){
   }
   pointer=kind==='milk'?get('.mini-pointer'):null
   beatButton=pointer||kind==='milk'&&m.hands?get('[data-mini="next"]'):null
-  shift();draw()
+  shift();draw();markPulse()
+ }
+ function markPulse(sliding=false){
+  if(!milkTouch||m.training||m.hands||!m.manual)return
+  const bar=get('.mini-scale'),go=get('[data-mini="next"]')
+  if(!bar||!go)return
+  const gap=abs(m.hand-milkGoal(m)),ready=gap<=milkWidth(m),gold=gap<=4
+  bar.classList.toggle('in-gold',gold)
+  if(context.point){
+   bar.classList.toggle('pulse-target',!ready)
+   go.classList.toggle('pulse-ok',ready)
+  }
+  const slider=get('[data-slide="hand"]')
+  slider?.setAttribute?.('aria-valuetext',gold?'В золотой зоне':ready?'В зеленой зоне':m.hand<milkGoal(m)?'Переместите вправо':'Переместите влево')
+  if(sliding){
+   if(gold&&m.ping!==m.scores.length){m.ping=m.scores.length;context.sound?.('gold')}
+   const clue=roundClue(m)
+   context.guideVoice?.(clue.key,clue.step)
+  }
  }
  function move(e){
   const key=e.target?.dataset?.slide
@@ -1534,6 +1619,7 @@ function mount(host,kind,context={},finish,ending=null){
   if(key==='hand'){
    shift()
    get('[data-read="hand"]').textContent=String(m.hand)
+   markPulse(true)
   }else if(key==='ask'){
    const unit=askUnit(m)
    get('.mini-delta').textContent=priceDelta(m,unit)
@@ -1556,26 +1642,46 @@ function mount(host,kind,context={},finish,ending=null){
    finish(result,['feed','milk','drive','load'].includes(kind)?m:null)
    return
   }
-  const fx=key==='next'?kind==='milk'?'milk':kind==='feed'?'chew':m.success?'success':'tick':
+  const fx=m.retry?'try':key==='next'?kind==='milk'?'milk':kind==='feed'?'chew':m.success?'success':'tick':
    key==='clean'?'wash':key==='prepare'?'bell':kind==='load'?'crate':kind==='lab'?'bubble':kind==='feed'?'pop':'tick'
   context.sound?.(fx)
   if(kind==='milk'&&key==='next'&&m.feedback.startsWith('Золотая'))context.sound?.('gold')
   render()
  }
  // Capture the position on first contact. Players may hold the button without losing their mark.
+ function milkPicture(e){
+  if(!milkTouch)return
+  const area=e.target?.closest?.('.milk-picture')
+  if(!area||!root.contains(area))return
+  const action=area.dataset.step
+  if(!action)return
+  if(action==='clean'||action==='prepare')return action
+  const {left,width}=area.getBoundingClientRect()
+  if(action==='tubes'){
+   const x=(e.clientX-left)/width
+   if(x<.18||x>.82)return
+   return 'pick'+(x<.37?0:x<.5?2:x<.63?3:1)
+  }
+  return (e.clientX<left+width*.5)===(action==='left')?'next':'rest'
+ }
  function grip(e){
-  if(kind==='feed'&&e.button===0&&e.isPrimary!==false){
+  if(milkTouch&&e.isPrimary!==false)skipClick=false
+  if((kind==='feed'||slideCrates)&&e.button===0&&e.isPrimary!==false){
    skipClick=false
-   const b=e.target?.closest?.('.mini-food')
+   const b=e.target?.closest?.(slideCrates?'.mini-crate':'.mini-food')
    if(!b||b.disabled||drag)return
    drag={b,id:e.pointerId,x:e.clientX,y:e.clientY}
    b.setPointerCapture?.(e.pointerId)
    return
   }
-  if(kind!=='milk'||e.isPrimary===false||e.button>0||!beatButton||beatButton.disabled||e.target.closest?.('[data-mini="next"]')!==beatButton||m.held)return
+  if(kind!=='milk'||e.isPrimary===false||e.button>0||!beatButton||beatButton.disabled||e.target.closest?.('[data-mini="next"]')!==beatButton&&milkPicture(e)!=='next'||m.held)return
   m.heldStamp=e.timeStamp;m.contact=e.pointerId;m.lockedPress=null
   m.grip=milkPosition(m,m.t);m.held=true;m.heldAt=m.t
   beatButton.setPointerCapture?.(e.pointerId);beatButton.classList.add('pressed')
+ }
+ function dropTarget(e){
+  const el=doc.elementFromPoint?.(e.clientX,e.clientY)?.closest?.('[data-bay],.mini-zone')
+  return el&&root.contains(el)?el:null
  }
  function carry(e){
   if(!drag||e.pointerId!==drag.id)return
@@ -1592,18 +1698,40 @@ function mount(host,kind,context={},finish,ending=null){
   const base=root.getBoundingClientRect()
   drag.ghost.style.transform='translate('+(e.clientX-base.left-23)+'px,'+(e.clientY-base.top-31)+'px)'
   const x=(e.clientX-rect.left)/rect.width,y=(e.clientY-rect.top)/rect.height
+  if(slideCrates){
+   const at=dropTarget(e)
+   if(drag.over!==at){
+    drag.over?.classList.remove('bay-hover')
+    drag.over=at
+    at?.classList.add('bay-hover')
+   }
+   return
+  }
   drag.ready=x>=-.02&&x<=1.02&&y>=-.02&&y<=1.12
   drag.dropX=clamp(x,.1,.93)*540
   stage.classList.toggle('ready-drop',drag.ready)
  }
  function release(e){
-  if(kind==='feed'&&drag&&e.pointerId===drag.id){
+  if(drag&&e.pointerId===drag.id){
    const held=drag
    drag=null
    if(!held.ghost)return
    held.ghost.remove()
    get('.mini-stage').classList.remove('ready-drop')
    skipClick=true
+   if(slideCrates){
+    held.over?.classList.remove('bay-hover')
+    if(e.type!=='pointerup')return
+    const bay=dropTarget(e)
+    if(!bay)return
+    const to=bay.dataset.bay||bay.dataset.mini
+    // A drag is equivalent to two taps. Ignore a different crate when a
+    // previous selection is still active, and never close the truck here.
+    press(m,held.b.dataset.mini)
+    if(!m.retry&&'pick'+m.selected===held.b.dataset.mini)take(to)
+    else{context.sound?.('try');render()}
+    return
+   }
    if(e.type==='pointerup'&&held.ready){
     m.dropX=held.dropX;take(held.b.dataset.mini)
    }
@@ -1611,12 +1739,45 @@ function mount(host,kind,context={},finish,ending=null){
   }
   if(!m.held||e.pointerId!==m.contact)return
   m.held=false;beatButton?.classList.remove('pressed','glow')
-  if(e.type==='pointercancel'){m.grip=null;m.lockedPress=null}
-  else m.lockedPress=clamp(((e.timeStamp-m.heldStamp)||0)/1000,0,3)
+  if(e.type!=='pointerup'){m.grip=null;m.lockedPress=null;return}
+  m.lockedPress=clamp(((e.timeStamp-m.heldStamp)||0)/1000,0,3)
+  // Touch browsers do not have to synthesize click after the finger
+  // moves. Count a held drop exactly once even if there is also a click.
+  if(milkTouch&&m.hands&&!m.training){
+   skipClick=true
+   take('next')
+  }
  }
  function click(e){
   if(skipClick&&e.detail){skipClick=false;return}
   m.dropX=null
+  if(milkTouch){
+   const match=milkPicture(e)
+   if(match==='rest'){
+    const clue=roundClue(m)
+    context.guideVoice?.(clue.key,clue.step,true)
+    return
+   }
+   if(match&&!(match.startsWith('pick')&&m.cups&1<<Number(match.slice(4))))return take(match)
+  }
+  if(slideCrates){
+   const bay=e.target.closest?.('[data-bay]')
+   if(bay){
+    if(m.selected>=0)return take(bay.dataset.bay)
+    const clue=roundClue(m)
+    if(clue)context.guideVoice?.(clue.key,clue.step,true)
+    return
+   }
+  }
+  if(kind==='feed'&&context.helper&&e.target.closest?.('.mini-order')){
+   const clue=roundClue(m)
+   if(clue){
+    context.guideVoice?.(clue.key,clue.step,true)
+    const b=get('[data-mini="'+clue.target+'"]')
+    if(b&&context.point&&!m.c.reduced)b.animate?.([{scale:1},{scale:1.09},{scale:1}],{duration:425})
+   }
+   return
+  }
   const choice=e.target.closest?.('button[data-mini]')
   if(choice&&!choice.disabled&&root.contains(choice))take(choice.dataset.mini)
  }
@@ -1649,6 +1810,7 @@ function mount(host,kind,context={},finish,ending=null){
   root.removeEventListener('pointermove',carry)
   root.removeEventListener('pointerup',release)
   root.removeEventListener('pointercancel',release)
+  root.removeEventListener('lostpointercapture',release)
   root.removeEventListener('keydown',keyboard)
   root.removeEventListener('click',click)
   root.removeEventListener('input',move)
@@ -1668,6 +1830,7 @@ function mount(host,kind,context={},finish,ending=null){
  root.addEventListener('pointerdown',grip)
  root.addEventListener('pointerup',release)
  root.addEventListener('pointercancel',release)
+ root.addEventListener('lostpointercapture',release)
  root.addEventListener('keydown',keyboard)
  root.addEventListener('input',move)
  root.addEventListener('click',click)
@@ -1676,7 +1839,7 @@ function mount(host,kind,context={},finish,ending=null){
  root.focus({preventScroll:true})
  schedule()
 }
-if(typeof module!=='undefined'&&module.exports)module.exports={create,press,input,views,paint,backdrop,mount,destroy,
+if(typeof module!=='undefined'&&module.exports)module.exports={create,press,input,views,paint,backdrop,mount,destroy,roundClue,
  tripFrame,qualities,limit,milkGoal,milkWidth,milkPosition,rpm,ideal,askUnit,sets}
 function visitMilk(host,c,n){
  const m=create('milk',c)

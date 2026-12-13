@@ -645,7 +645,8 @@ const DairyWorks=E=>{
   })
   const brief=Math.floor(E.roll(s.seed,s.day,p,track+2,8152)*3)
   const aim=brief===0?'cost':brief===1&&samples[0].quality!==samples[1].quality?'quality':'life'
-  const expected=aim==='cost'?(samples[0].cost===samples[1].cost?-1:0):1
+  const difference=samples[1][aim]-samples[0][aim]
+  const expected=difference===0?-1:Number(aim==='cost'?difference<0:difference>0)
   const quantity=Math.max(0,E.compete(s,p).buyers)
   return {a,samples,aim,expected,approximate,quantity,quote:E.quote(s,p)}
  }
@@ -2076,6 +2077,16 @@ function DairyModes(D){
   }
  }
  const tinyRecipes=s=>tracks.slice(0,Math.min(4,s.day))
+ // A suggestion can never lock a recipe, spend money or change rewards.
+ // The third and fourth visits introduce the two new fruit cards. Then a
+ // four-day rotation visits each flavour once, without repeating yesterday.
+ function littleWish(s){
+  if(!s?.booklet||s.day<3)return null
+  if(s.day===3)return 10
+  if(s.day===4)return 11
+  const direction=D.roll(s.seed,628)<.5?1:-1
+  return tracks[(Math.floor(D.roll(s.seed,629)*3)+direction*((s.day-5)%4)+4)%4]
+ }
  function littleChoice(s){
   const a=s.booklet
   switch(a.page){
@@ -2091,6 +2102,20 @@ function DairyModes(D){
   if(D.roll(s.seed,s.day,salt,497)>.5)rest.reverse()
   rest.splice((Math.floor(D.roll(s.seed,salt)*values.length)+s.day)%values.length,0,key)
   return rest
+ }
+ // One optional riddle at a time. No simulation clock, money, rewards or
+ // random streams are involved. Reopening the same prompt keeps the answer.
+ function littlePuzzle(s,round=0,canHear=true){
+  const index=(s.day-1)*3+round,listen=!!canHear&&index%2===0
+  const pool=listen?['stroke','ride','wash']:['carrot','apple','hay','strawberry','peach','cherry','mill','tractor','bucket','bottle','shed','shop']
+  const offset=Math.floor(D.roll(s.seed,579,listen?1:0)*pool.length)
+  const correct=pool[(Math.floor(index/2)+offset+(canHear?0:Math.ceil(index/2)))%pool.length]
+  const others=pool.filter(k=>k!==correct)
+  const choices=[]
+  const n=s.day===1&&round===0?2:3
+  for(let i=0;i<n-1;i++)choices.push(others.splice(Math.floor(D.roll(s.seed,611,index,i)*others.length),1)[0])
+  choices.splice((index+Math.floor(D.roll(s.seed,619)*n))%n,0,correct)
+  return {listen,choices,correct}
  }
  function littleAction(s,key){
   if(style(s)!=='little'||!s.booklet)return false
@@ -2142,7 +2167,7 @@ function DairyModes(D){
   const marks=discoveries(s)
   if(marks.some(Boolean))s.discovery=marks
  }
- return {discoveries,collectDiscoveries,styles,style,young,junior,narrates,pointsOut,preparePlay,tinyTracks:tracks,tinyPages:pages,tinyTimes:times,tinyRecipes,littleChoice,littleDeck,littleAction}
+ return {discoveries,collectDiscoveries,styles,style,young,junior,narrates,pointsOut,preparePlay,tinyTracks:tracks,tinyPages:pages,tinyTimes:times,tinyRecipes,littleWish,littleChoice,littleDeck,littleAction,littlePuzzle}
 }
 if(typeof module!=='undefined')module.exports=DairyModes
 ;
@@ -2196,6 +2221,24 @@ function DairyPower(D){
   if(!plan.grid)return null
   return {grid:plan.grid,why:plan.why,finish:plan.finish,auto:future.today.made-done,cash:future.cash,pending:s.jobs.length+Number(!!s.building)}
  }
+ function gridTimes(s){
+  return [s.today.minutes,...[120,180,240,300,360,420,480,540,630,720,780].filter(m=>m>s.today.minutes+7)]
+ }
+ // Compare the actual fee to be paid at each offered start, including stock
+ // and rent. Discard options which change the batch or finish on another day.
+ function cheaperSlot(s,key,p,n,select=false){
+  if(!expert(s)||key==='flat'||!tariffs.includes(key)||s.today.made&&key!==(s.today.grid||'flat'))return null
+  const now=tariffInfo(s,key,p,n,select)
+  if(now.why||D.plan(s,p,n,select).blocked.some(x=>x.code!=='cash')||now.fee>s.cash)return null
+  let best=null
+  for(const m of gridTimes(s)){
+   if(m<=now.minute)continue
+   const q=gridAhead(s,key,p,n,select,m)
+   if(!q||q.why||q.auto||q.finish>=s.day*840||q.grid.fee>=(best?.fee??now.fee))continue
+   best={minute:m,fee:q.grid.fee,save:now.fee-q.grid.fee,finish:q.finish}
+  }
+  return best
+ }
  function waitGrid(s,key,p,n,select,minute){
   const q=gridAhead(s,key,p,n,select,minute)
   if(!q||q.why)return false
@@ -2210,7 +2253,7 @@ function DairyPower(D){
    end>839?'Сегодня уже не успеть':sun.rain||after.rain?'На поле мокро':peak<36?'Слишком мало солнца':''
   return {why,time,quality:why?94:94+Math.ceil(peak*.06)}
  }
- return {tariffs,expert,tariffInfo,tariffQuote,setGrid,gridAhead,waitGrid,dryHayInfo}
+ return {tariffs,expert,tariffInfo,tariffQuote,setGrid,gridTimes,gridAhead,cheaperSlot,waitGrid,dryHayInfo}
 }
 if(typeof module!=='undefined')module.exports=DairyPower
 ;
@@ -8037,7 +8080,16 @@ function mount(host,cow,options={}){
   const p=cancelled?null:location(e)
   canvas.style.cursor=p?.zone?'grab':'default'
   if(e.pointerType!=='mouse')v.aim.to=0
-  if(!d.active)return
+  if(!d.active){
+   if(!p?.zone)return
+   if(options.tapPet&&!v.cared&&options.onPet){
+    options.onTap?.(cow.id)
+    v.cared=true
+    handoff={id:cow.id,x:p.x,y:p.y,zone:p.zone,time:Date.now()}
+    options.onPet(cow.id)
+   }else options.onTouch?.(cow.id)
+   return
+  }
   const u=v.touch
   u.hold=false
   // A nuzzling animal can move out from under a stationary fingertip.
@@ -8782,7 +8834,7 @@ function practice(g,{weather,route,t,frame,variant,image},draw){
  lighting(g,o,t,m)
  g.restore()
 }
-function paint(g,o,t,image){
+function paint(g,o,t,image,shop){
  g.save();g.lineCap='round';g.lineJoin='round'
  if(o.reduce)t=0
  if(o.cow){walk(g,o,t,image);g.restore();return}
@@ -8791,7 +8843,13 @@ function paint(g,o,t,image){
  verge(g,o,m,t)
  road(g,o,m,t)
  sign(g,126-m.camera,246,o.origin)
- sign(g,W-103+(motion({...o,progress:1}).camera-m.camera),246,o.destination)
+ const arrival=W-103+(motion({...o,progress:1}).camera-m.camera)
+ if(shop&&arrival<W+123){
+  const w=shop.naturalWidth/4,h=shop.naturalHeight/4
+  // The same red awning as the child's destination tile, behind the truck.
+  dot(g,arrival,228,101,10,'#51332b52')
+  g.drawImage(shop,0,h*2,w,h,arrival-108,26,216,216)
+ }else sign(g,arrival,246,o.destination)
  driving(g,o,m,t)
  flowers(g,m.camera*1.29,o.weather.season,355,t)
  lighting(g,o,t,m)
@@ -8803,6 +8861,7 @@ function destroy(){
  const v=session;session=null
  if(v.frame)v.win.cancelAnimationFrame(v.frame)
  v.image.onload=null
+ if(v.shop)v.shop.onload=null
  v.win.removeEventListener('resize',v.resize)
  v.doc.removeEventListener('visibilitychange',v.visible)
  v.observer?.disconnect();v.box?.disconnect()
@@ -8817,11 +8876,11 @@ function mount(host,o){
  canvas.setAttribute('aria-label',o.cow?'Прогулка · '+o.cow.name:o.origin+' → '+o.destination)
  host.append(canvas)
  const v=session={doc,win,canvas,image:new win.Image(),ready:false,frame:0,time:0,stamp:0,
-  start:o.progress,from:o.progress,display:o.progress,lerp:1,opts:o,onscreen:true}
+  start:o.progress,from:o.progress,display:o.preview&&!o.reduce&&!o.hold?0:o.progress,lerp:1,opts:o,onscreen:true}
  function draw(){
   if(v!==session||doc.hidden||!v.onscreen)return
   g.setTransform(canvas.width/W,0,0,canvas.height/H,0,0)
-  paint(g,{...v.opts,progress:v.display},v.time,v.ready?v.image:null)
+  paint(g,{...v.opts,progress:v.display},v.time,v.ready?v.image:null,v.shop?.naturalWidth?v.shop:null)
  }
  function queue(){
   if(v!==session||v.frame||!v.onscreen||doc.hidden||v.opts.reduce||v.opts.hold)return
@@ -8851,6 +8910,11 @@ function mount(host,o){
    v.from=v.display=target.progress;v.lerp=1
   }
   draw();queue()
+ }
+ if(o.destinationArt){
+  v.shop=new win.Image()
+  v.shop.onload=draw
+  v.shop.src=o.destinationArt
  }
  v.image.onload=()=>{v.ready=true;draw()}
  v.image.src=o.asset
@@ -14850,11 +14914,16 @@ function press(m,action){
  const pick=i>=0&&i<3
  const confirm=action==='next',undo=action==='undo'
  const {scores,picks}=m,step=scores.length
- m.flash=action;m.fx=m.t
+ m.flash=action;m.fx=m.t;m.retry=''
  switch(m.kind){
  case 'feed':{
   const want=m.recipes[step]
   if(pick||undo)m.feedback=''
+  if(m.c.helper&&pick&&picks.length<want.length&&want[picks.length]!==i){
+   m.retry=action;m.flash=''
+   flash(m,'Попробуй еще раз. '+names[want[picks.length]]+' ждет внизу.',false)
+   return
+  }
   if(pick&&picks.length<want.length)picks.push(i)
   if(undo&&picks.length)picks.pop()
   const mistake=picks.findIndex((n,j)=>n!==want[j])
@@ -14931,6 +15000,11 @@ function press(m,action){
   break
  }
  case 'load':{
+  if(m.c.helper&&i>=0&&picks.length<m.crates.length&&
+     (i<4?m.crates[i]?.stop!==m.crates.length-picks.length:m.crates[m.selected]?.temp!==(i===4?2:5))){
+   m.retry=action
+   return
+  }
   if(i>=0&&i<m.crates.length&&!picks.some(a=>a.i===i))m.selected=i
   if((i===4||i===5)&&m.selected!==-1){
    const temp=i===4?2:5
@@ -15039,6 +15113,48 @@ function progress(m,title,count){
 function note(m,base){
  return '<p class="mini-note'+(m.feedback?' '+(m.success?'mini-nice':'mini-caution'):'')+'">'+(m.feedback||base)+'</p>'
 }
+// The voiced and visible directions share a single next action. No timers
+// and no click handlers outside the current scene can advance a round.
+function roundClue(m){
+ const j=m.c.helper,n=m.scores.length,filled=m.picks.length
+ if(m.kind==='feed'){
+  const want=m.recipes[n]
+  if(m.picks.some((v,i)=>want[i]!==v))return {target:'undo'}
+  const next=filled===want.length
+  return {target:next?'next':'pick'+want[filled],step:j?'food-'+n+'-'+filled:undefined,
+   key:next?'juniorYes':j?['juniorHay','juniorCarrot','juniorApple'][want[filled]]:'nextFood'}
+ }
+ if(m.kind==='milk'){
+  const stage=m.training
+  const target=stage===1?'clean':stage===2?'prepare':stage===3?'pick'+[0,1,2,3].find(i=>!(m.cups&1<<i)):'next'
+  const regular=stage===1?'cleanMilk':stage?m.machine?'machine':'handsDemo':m.hands?n%2?'handsRight':'handsLeft':m.manual?'easyRhythm':m.machine?'machine':'rhythm'
+  if(j&&stage===1)return {target,key:'juniorClean',step:'clean'}
+  if(j&&stage===2)return {target,key:'juniorDemo',step:'prepare'}
+  if(j&&stage===3)return {target,key:'juniorMachine',step:'machine'}
+  if(j&&!stage&&m.hands){
+   const key=n===0?'juniorLeft':n===1?'juniorRight':n%2?'juniorRightAgain':'juniorLeftAgain'
+   return {target,key,step:'hand-'+n}
+  }
+  if(j&&!stage&&m.manual){
+   const delta=m.hand-milkGoal(m)
+   const key=abs(delta)<=4?'juniorGold':!n?'juniorTapMarker':delta>0?'juniorPulseLeft':'juniorPulseRight'
+   return {target,key,step:'pulse-'+n+'-'+key}
+  }
+  return {target,key:regular}
+ }
+ if(m.kind==='drive'&&j){
+  if(!m.started)return {key:'chooseRoad',target:'next',step:'road'}
+  const pace=m.road[n][2]
+  return {key:n?['softSlow','softTurn','softRoad'][pace]:'drivePractice',target:'pick'+pace,step:'drive-'+n}
+ }
+ if(m.kind==='load'&&j){
+  const box=m.crates[m.selected],size=m.crates.length
+  const i=m.crates.findIndex(c=>c.stop===size-filled)
+  const target=box?'pick'+(box.temp===2?4:5):filled===size?'next':'pick'+i
+  const key=box?'juniorFull':filled===size?'juniorGood':filled?'juniorPick':'juniorLoad'
+  return {key,target,step:'load-'+filled+'-'+target}
+ }
+}
 function feedPanel(m){
  const want=m.recipes[m.scores.length],favorite=names[m.fav].toLowerCase()
  const heart=want.indexOf(m.fav)
@@ -15048,12 +15164,15 @@ function feedPanel(m){
   const ready=j<m.picks.length
   const ok=ready&&want[j]===m.picks[j]
   const state=ready?ok?'right':'wrong':j===m.picks.length?'step':''
-  return '<span class="mini-place '+(state?'mini-'+state:'')+'">'+icon(ready?foodIcons[m.picks[j]]:pic)+(ready?'<i>'+(ok?icon('tick'):'×')+'</i>':'')+'</span>'
+  const loved=m.c.helper&&pic==='heart'&&!ready
+  const item=loved?foodIcons[m.fav]:pic
+  return '<span class="mini-place '+(state?'mini-'+state:'')+'">'+icon(ready?foodIcons[m.picks[j]]:item)+
+   (loved?'<em>'+icon('heart')+'</em>':ready?'<i>'+(ok?icon('tick'):'×')+'</i>':'')+'</span>'
  }).join('')+'</div>'
  const food=row(m.trays[m.scores.length].map(i=>button('pick'+i,icon(foodIcons[i])+names[i],'mini-food',m.picks.length===want.length)),'mini-ingredients')
  return progress(m,'Порция',m.recipes.length)+prompt('Слева направо. '+icon('heart')+' — '+favorite+', любимое угощение.')+
  shelf+food+note(m,m.picks.length===want.length?'Порция готова, пора угощать!':m.picks.length?'Все верно! Теперь добавьте следующий кусочек.':'Нажмите «'+names[want[0]]+'» или перетащите в кормушку.')+
- pair(undo(!m.picks.length),primary('Угостить',m.picks.length!==want.length))
+ pair(undo(!m.picks.length),primary((m.c.helper?icon('tick'):'')+'Угостить',m.picks.length!==want.length))
 }
 function gauge(start,width,pos,manual=false,gold=false){
  return '<div class="mini-scale">'+
@@ -15065,12 +15184,13 @@ function gauge(start,width,pos,manual=false,gold=false){
 }
 function milkPanel(m){
  const center=milkGoal(m),d=milkWidth(m),from=center-d,to=center+d
+ const badge=(id,label)=>m.c.helper&&m.c.picture?m.c.picture(id,label):label
  const smallSkip=button('startMilk','Я знаю, к дойке','mini-text')
  if(m.training===1)return label('Начнем с чистоты')+prompt('Моем руки, очищаем и насухо вытираем вымя. Первые струйки проверяем в отдельной чашке.')+
-  button('clean','Подготовить корову','mini-main')+smallSkip
+  button('clean',badge('wash','Подготовить корову'),'mini-main')+smallSkip
  if(m.training===2)return label(m.machine?'Знакомимся с аппаратом':'Две руки, один ритм')+
   prompt(m.machine?'Четыре стакана по очереди создают и снимают давление. Установите их, а потом следите за ровным пульсом.':'Мягко сжимаем пальцы сверху вниз и отпускаем. Не тянем! Пока одна рука отдыхает, работает другая.')+
-  button('prepare',m.machine?'Установить аппарат':'Начать дойку','mini-main')+smallSkip
+  button('prepare',badge('bucket',m.machine?'Установить аппарат':'Начать дойку'),'mini-main')+smallSkip
  if(m.training===3)return label('Закрепите четыре стакана')+row([0,1,2,3].map(i=>button('pick'+i,(m.cups&1<<i)?'✓':String(i+1),'mini-cup',!!(m.cups&1<<i),'Стакан '+(i+1))))+smallSkip
  const hand=m.scores.length%2?'Правая':'Левая'
  if(m.hands){
@@ -15087,7 +15207,7 @@ function milkPanel(m){
  '<div class="mini-sync">'+gauge(from,d*2,milkPosition(m,m.t),m.manual,true)+
  (m.manual?line('<span>Цель '+from+'–'+to+'</span><output data-read="hand">'+m.hand+'</output>'):'')+
  '</div>'+note(m,'Желтая серединка дает до 3% молока сверху. Чем больше доверие, тем легче попасть.')+
- primary(m.machine?'Дать импульс':hand+' рука · Сжать')+
+ primary((m.c.helper&&m.manual?icon('drop'):'')+(m.machine?'Дать импульс':hand+' рука · Сжать'))+
  '<div class="milk-options">'+button('explain','Как доить?','mini-text')+(m.machine?'':button('hands','Две руки','mini-text'))+
   (m.c.reduced?'':button('mode',m.manual?'В ритме':'Без таймера','mini-text'))+'</div>'
 }
@@ -15120,7 +15240,7 @@ function drivePanel(m){
   const weather=m.weather.snow||m.weather.rain||m.weather.fog?'Непогода замедлит путь по грунту.':m.weather.temp>22?'Шоссе защитит груз от жары.':'Сравните время и цену поездки.'
   const warning=m.c.rates?.[m.route]?.why
   return label('Где потренируемся?')+prompt(weather)+options+
-   (warning?prompt(text(warning)):note(m,'Скидка будет на этой дороге. Отправим груз позже.'))+primary('Начать тренировку')
+   (warning?prompt(text(warning)):note(m,'Скидка для выбранной дороги. Рейс подтвердим отдельно.'))+primary((m.c.helper&&m.c.picture?m.c.picture('ride','Начать тренировку'):'Начать тренировку'))
  }
  const [name,hint,pace]=m.road[m.scores.length]
  return progress(m,'Участок',4)+line(label(name)+'<span class="pace-now" aria-label="Знак · '+paceWords[pace]+'">'+paceSign(pace)+'</span>')+prompt(hint)+
@@ -15131,12 +15251,12 @@ function loadPanel(m){
  const filled=m.picks.length,check=loadCheck(m)
  const order=row(m.crates.map((crate,i)=>{
   const used=m.picks.findIndex(q=>q.i===i)
-  return button('pick'+i,(used!==-1&&used!==check.bad?icon('tick'):icon('box'))+'<b>№ '+crate.stop+'</b><small>+'+crate.temp+' °C</small>',
-   'mini-crate'+(used>=0&&used===check.bad?' mini-misplaced':''),used!==-1,((m.pool?'Ящик для остановки ':'Груз номер ')+crate.stop)+', плюс '+crate.temp+' градусов',m.selected===i)
+  return button('pick'+i,(used!==-1&&used!==check.bad?icon('tick'):icon('box'))+(m.c.helper?'<em>'+icon(crate.temp===2?'drop':'bloom')+'</em>':'')+'<b>№ '+crate.stop+'</b><small>+'+crate.temp+' °C</small>',
+   'mini-crate'+(m.c.helper?' store-'+crate.temp:'')+(used>=0&&used===check.bad?' mini-misplaced':''),used!==-1,((m.pool?'Ящик для остановки ':'Груз номер ')+crate.stop)+', плюс '+crate.temp+' градусов',m.selected===i)
  }))
  const chambers=row([2,5].map((temp,i)=>{
   const content=m.picks.filter(x=>x.temp===temp)
-  return button('pick'+(i+4),'<b>+'+temp+' °C</b><span>'+[0,1].map(k=>content[k]?'№ '+m.crates[content[k].i].stop:'·').join(' / ')+'</span>','mini-zone mini-zone'+i,m.selected<0||content.length===2,'Отсек плюс '+temp+' градусов, занято '+content.length+' из 2')
+  return button('pick'+(i+4),(m.c.helper?icon(temp===2?'drop':'bloom'):'')+'<b>+'+temp+' °C</b><span>'+[0,1].map(k=>content[k]?'№ '+m.crates[content[k].i].stop:'·').join(' / ')+'</span>','mini-zone mini-zone'+i,m.selected<0||content.length===2,'Отсек плюс '+temp+' градусов, занято '+content.length+' из 2')
  }))
  const size=m.crates.length
  const next=size-filled,box=m.crates[m.selected]
@@ -15146,7 +15266,7 @@ function loadPanel(m){
   size===1?'У ящика на этикетке указана температура хранения.':
   (m.c.quantity>size?'Разделили заказ на 4 группы. ':'')+'У двери нужен № 1. Начните с № '+size+' и сверьте температуру.'
  return line(label('Порядок погрузки')+tag(filled+' из '+size))+
- prompt(instruction)+order+chambers+note({...m,feedback:check.problem||box&&box.stop!==next?info:'',success:false},info)+pair(undo(!filled&&m.selected<0),primary('Закрыть кузов',filled!==size))
+ prompt(instruction)+order+chambers+note({...m,feedback:check.problem||box&&box.stop!==next?info:'',success:false},info)+pair(undo(!filled&&m.selected<0),primary((m.c.helper?icon('tick'):'')+'Закрыть кузов',filled!==size))
 }
 function labPanel(m){
  const amounts=qualities(m.picks)
@@ -15621,6 +15741,9 @@ function milk(g,m,age){
    box(g,-12,1,24,35,7,steel,'#1c4754',1.6)
    box(g,-13,0,26,10,4,attached?squeeze(d===1?1:0)>.45?'#47e29c':'#275866':'#f8af3a','#27424d',1.4)
    if(!attached){
+    if(m.c.helper&&m.c.point&&i===[0,1,2,3].find(k=>!(m.cups&1<<k))){
+     box(g,-16,-3,32,42,8,null,'#ffce35',3)
+    }
     g.fillStyle='#2a4156';g.font='bold 14px sans-serif';g.textAlign='center';g.fillText(String(i+1),0,25)
    }
    g.restore()
@@ -15907,7 +16030,7 @@ function warehouse(g,m,age){
    const crateData=m.crates[p.i]
    crate(g,cx+(i?-69:69)*drop,cy+40*drop-19*sin(drop*PI),crateData.stop,crateData.temp)
   }
-  if(m.selected>=0&&boxes.length<2){
+  if(m.selected>=0&&boxes.length<2&&(!m.c.helper||!m.c.point||m.crates[m.selected].temp===temp)){
    g.save();g.setLineDash([6,6]);g.lineDashOffset=-m.t*16
    box(g,x+10,103,144,66,5,null,'#e8f7d7',1.7);g.restore()
   }
@@ -15992,11 +16115,15 @@ function mount(host,kind,context={},finish,ending=null){
  const m=ending?{...ending,t:0,fx:0,picks:kind==='load'?ending.picks:[],held:false,flash:kind==='load'?ending.flash:'next',success:true}:create(kind,animate?context:{...context,reduced:true})
  if(ending&&kind==='drive')m.motion={...m.motion,at:0}
  const root=doc.createElement('section')
+ const slideCrates=kind==='load'&&context.helper&&!ending
+ const milkTouch=kind==='milk'&&context.helper&&!ending
  root.className='mini-play mini-'+kind+(m.c.reduced?' mini-still':'')+(ending?' mini-ending':'')
  root.setAttribute('aria-label',titles[kind])
  root.tabIndex=-1
  root.innerHTML='<div class="mini-stage">'+
   '<div class="mini-photo" aria-hidden="true"></div><canvas aria-hidden="true" width="1080" height="420"></canvas>'+
+  (slideCrates?[0,1].map(i=>'<span class="cab-door bay-'+i+'" aria-hidden="true" data-bay="pick'+(4+i)+'">'+icon(i?'bloom':'drop')+'</span>').join(''):'')+
+  (milkTouch?'<div class="milk-picture'+(context.point?' indicated':'')+'" aria-hidden="true">'+(context.washing?.()||'')+'<i></i></div>':'')+
   '<span class="mini-badge"></span>'+(kind==='trade'?'<div class="mini-speech"></div>':'')+
   '</div><div class="mini-playbody"></div><span class="mini-reader" role="status" aria-live="polite" aria-atomic="true"></span>'
  host.replaceChildren(root)
@@ -16081,19 +16208,23 @@ function mount(host,kind,context={},finish,ending=null){
    }
    speech.textContent=offerText(m)
   }
-  form.innerHTML=views[kind](m)
-  if(kind==='milk')context.guideVoice?.(m.training===1?'cleanMilk':m.training?m.machine?'machine':'handsDemo':m.hands?m.scores.length%2?'handsRight':'handsLeft':m.manual?'easyRhythm':m.machine?'machine':'rhythm')
-  if(context.point){
-   let target=''
-   if(kind==='feed'){
-    const want=m.recipes[m.scores.length]
-    target=m.picks.some((x,i)=>want[i]!==x)?'undo':m.picks.length===want.length?'next':'pick'+want[m.picks.length]
-    if(target!=='undo')context.guideVoice?.(target==='next'?'juniorYes':'nextFood')
-   }
-   if(kind==='milk')target=m.training===1?'clean':m.training===2?'prepare':m.training===3?'pick'+[0,1,2,3].find(i=>!(m.cups&1<<i)):'next'
-   if(target)get('[data-mini="'+target+'"]')?.classList?.add('take-step')
+  if(milkTouch){
+   const art=get('.milk-picture')
+   if(art)art.dataset.step=m.training===1?'clean':m.training===2?'prepare':m.training===3?'tubes':!m.training&&m.hands?(m.scores.length%2?'right':'left'):''
   }
-  if(kind==='drive')context.guideVoice?.(m.started?'drivePractice':'drive')
+  form.innerHTML=views[kind](m)
+  const direction=roundClue(m)
+  if(direction){
+   const {target,key,step}=direction
+   if(context.helper||kind==='milk'||context.point)context.guideVoice?.(key,step,!!m.retry)
+   if(context.point&&target)get('[data-mini="'+target+'"]')?.classList?.add('take-step')
+   if(m.retry)get('[data-mini="'+m.retry+'"]')?.classList?.add('retry-mini')
+   if(slideCrates)for(const bay of root.querySelectorAll('[data-bay]')){
+    bay.classList.toggle('filled',get('[data-mini="'+bay.dataset.bay+'"]')?.disabled&&m.selected!==-1)
+    bay.classList.toggle('land-here',!!context.point&&target===bay.dataset.bay)
+   }
+  }
+  if(kind==='drive'&&!direction)context.guideVoice?.(m.started?'drivePractice':'drive')
   const noteEl=get('.mini-note')
   const detail=kind==='feed'?m.picks.map(i=>names[i]).join(', '):
    kind==='lab'?qualities(m.picks).map((n,i)=>flavor[i]+' '+n+' из '+m.target[i]).join('. '):
@@ -16112,7 +16243,25 @@ function mount(host,kind,context={},finish,ending=null){
   }
   pointer=kind==='milk'?get('.mini-pointer'):null
   beatButton=pointer||kind==='milk'&&m.hands?get('[data-mini="next"]'):null
-  shift();draw()
+  shift();draw();markPulse()
+ }
+ function markPulse(sliding=false){
+  if(!milkTouch||m.training||m.hands||!m.manual)return
+  const bar=get('.mini-scale'),go=get('[data-mini="next"]')
+  if(!bar||!go)return
+  const gap=abs(m.hand-milkGoal(m)),ready=gap<=milkWidth(m),gold=gap<=4
+  bar.classList.toggle('in-gold',gold)
+  if(context.point){
+   bar.classList.toggle('pulse-target',!ready)
+   go.classList.toggle('pulse-ok',ready)
+  }
+  const slider=get('[data-slide="hand"]')
+  slider?.setAttribute?.('aria-valuetext',gold?'В золотой зоне':ready?'В зеленой зоне':m.hand<milkGoal(m)?'Переместите вправо':'Переместите влево')
+  if(sliding){
+   if(gold&&m.ping!==m.scores.length){m.ping=m.scores.length;context.sound?.('gold')}
+   const clue=roundClue(m)
+   context.guideVoice?.(clue.key,clue.step)
+  }
  }
  function move(e){
   const key=e.target?.dataset?.slide
@@ -16121,6 +16270,7 @@ function mount(host,kind,context={},finish,ending=null){
   if(key==='hand'){
    shift()
    get('[data-read="hand"]').textContent=String(m.hand)
+   markPulse(true)
   }else if(key==='ask'){
    const unit=askUnit(m)
    get('.mini-delta').textContent=priceDelta(m,unit)
@@ -16143,26 +16293,46 @@ function mount(host,kind,context={},finish,ending=null){
    finish(result,['feed','milk','drive','load'].includes(kind)?m:null)
    return
   }
-  const fx=key==='next'?kind==='milk'?'milk':kind==='feed'?'chew':m.success?'success':'tick':
+  const fx=m.retry?'try':key==='next'?kind==='milk'?'milk':kind==='feed'?'chew':m.success?'success':'tick':
    key==='clean'?'wash':key==='prepare'?'bell':kind==='load'?'crate':kind==='lab'?'bubble':kind==='feed'?'pop':'tick'
   context.sound?.(fx)
   if(kind==='milk'&&key==='next'&&m.feedback.startsWith('Золотая'))context.sound?.('gold')
   render()
  }
  // Capture the position on first contact. Players may hold the button without losing their mark.
+ function milkPicture(e){
+  if(!milkTouch)return
+  const area=e.target?.closest?.('.milk-picture')
+  if(!area||!root.contains(area))return
+  const action=area.dataset.step
+  if(!action)return
+  if(action==='clean'||action==='prepare')return action
+  const {left,width}=area.getBoundingClientRect()
+  if(action==='tubes'){
+   const x=(e.clientX-left)/width
+   if(x<.18||x>.82)return
+   return 'pick'+(x<.37?0:x<.5?2:x<.63?3:1)
+  }
+  return (e.clientX<left+width*.5)===(action==='left')?'next':'rest'
+ }
  function grip(e){
-  if(kind==='feed'&&e.button===0&&e.isPrimary!==false){
+  if(milkTouch&&e.isPrimary!==false)skipClick=false
+  if((kind==='feed'||slideCrates)&&e.button===0&&e.isPrimary!==false){
    skipClick=false
-   const b=e.target?.closest?.('.mini-food')
+   const b=e.target?.closest?.(slideCrates?'.mini-crate':'.mini-food')
    if(!b||b.disabled||drag)return
    drag={b,id:e.pointerId,x:e.clientX,y:e.clientY}
    b.setPointerCapture?.(e.pointerId)
    return
   }
-  if(kind!=='milk'||e.isPrimary===false||e.button>0||!beatButton||beatButton.disabled||e.target.closest?.('[data-mini="next"]')!==beatButton||m.held)return
+  if(kind!=='milk'||e.isPrimary===false||e.button>0||!beatButton||beatButton.disabled||e.target.closest?.('[data-mini="next"]')!==beatButton&&milkPicture(e)!=='next'||m.held)return
   m.heldStamp=e.timeStamp;m.contact=e.pointerId;m.lockedPress=null
   m.grip=milkPosition(m,m.t);m.held=true;m.heldAt=m.t
   beatButton.setPointerCapture?.(e.pointerId);beatButton.classList.add('pressed')
+ }
+ function dropTarget(e){
+  const el=doc.elementFromPoint?.(e.clientX,e.clientY)?.closest?.('[data-bay],.mini-zone')
+  return el&&root.contains(el)?el:null
  }
  function carry(e){
   if(!drag||e.pointerId!==drag.id)return
@@ -16179,18 +16349,40 @@ function mount(host,kind,context={},finish,ending=null){
   const base=root.getBoundingClientRect()
   drag.ghost.style.transform='translate('+(e.clientX-base.left-23)+'px,'+(e.clientY-base.top-31)+'px)'
   const x=(e.clientX-rect.left)/rect.width,y=(e.clientY-rect.top)/rect.height
+  if(slideCrates){
+   const at=dropTarget(e)
+   if(drag.over!==at){
+    drag.over?.classList.remove('bay-hover')
+    drag.over=at
+    at?.classList.add('bay-hover')
+   }
+   return
+  }
   drag.ready=x>=-.02&&x<=1.02&&y>=-.02&&y<=1.12
   drag.dropX=clamp(x,.1,.93)*540
   stage.classList.toggle('ready-drop',drag.ready)
  }
  function release(e){
-  if(kind==='feed'&&drag&&e.pointerId===drag.id){
+  if(drag&&e.pointerId===drag.id){
    const held=drag
    drag=null
    if(!held.ghost)return
    held.ghost.remove()
    get('.mini-stage').classList.remove('ready-drop')
    skipClick=true
+   if(slideCrates){
+    held.over?.classList.remove('bay-hover')
+    if(e.type!=='pointerup')return
+    const bay=dropTarget(e)
+    if(!bay)return
+    const to=bay.dataset.bay||bay.dataset.mini
+    // A drag is equivalent to two taps. Ignore a different crate when a
+    // previous selection is still active, and never close the truck here.
+    press(m,held.b.dataset.mini)
+    if(!m.retry&&'pick'+m.selected===held.b.dataset.mini)take(to)
+    else{context.sound?.('try');render()}
+    return
+   }
    if(e.type==='pointerup'&&held.ready){
     m.dropX=held.dropX;take(held.b.dataset.mini)
    }
@@ -16198,12 +16390,45 @@ function mount(host,kind,context={},finish,ending=null){
   }
   if(!m.held||e.pointerId!==m.contact)return
   m.held=false;beatButton?.classList.remove('pressed','glow')
-  if(e.type==='pointercancel'){m.grip=null;m.lockedPress=null}
-  else m.lockedPress=clamp(((e.timeStamp-m.heldStamp)||0)/1000,0,3)
+  if(e.type!=='pointerup'){m.grip=null;m.lockedPress=null;return}
+  m.lockedPress=clamp(((e.timeStamp-m.heldStamp)||0)/1000,0,3)
+  // Touch browsers do not have to synthesize click after the finger
+  // moves. Count a held drop exactly once even if there is also a click.
+  if(milkTouch&&m.hands&&!m.training){
+   skipClick=true
+   take('next')
+  }
  }
  function click(e){
   if(skipClick&&e.detail){skipClick=false;return}
   m.dropX=null
+  if(milkTouch){
+   const match=milkPicture(e)
+   if(match==='rest'){
+    const clue=roundClue(m)
+    context.guideVoice?.(clue.key,clue.step,true)
+    return
+   }
+   if(match&&!(match.startsWith('pick')&&m.cups&1<<Number(match.slice(4))))return take(match)
+  }
+  if(slideCrates){
+   const bay=e.target.closest?.('[data-bay]')
+   if(bay){
+    if(m.selected>=0)return take(bay.dataset.bay)
+    const clue=roundClue(m)
+    if(clue)context.guideVoice?.(clue.key,clue.step,true)
+    return
+   }
+  }
+  if(kind==='feed'&&context.helper&&e.target.closest?.('.mini-order')){
+   const clue=roundClue(m)
+   if(clue){
+    context.guideVoice?.(clue.key,clue.step,true)
+    const b=get('[data-mini="'+clue.target+'"]')
+    if(b&&context.point&&!m.c.reduced)b.animate?.([{scale:1},{scale:1.09},{scale:1}],{duration:425})
+   }
+   return
+  }
   const choice=e.target.closest?.('button[data-mini]')
   if(choice&&!choice.disabled&&root.contains(choice))take(choice.dataset.mini)
  }
@@ -16236,6 +16461,7 @@ function mount(host,kind,context={},finish,ending=null){
   root.removeEventListener('pointermove',carry)
   root.removeEventListener('pointerup',release)
   root.removeEventListener('pointercancel',release)
+  root.removeEventListener('lostpointercapture',release)
   root.removeEventListener('keydown',keyboard)
   root.removeEventListener('click',click)
   root.removeEventListener('input',move)
@@ -16255,6 +16481,7 @@ function mount(host,kind,context={},finish,ending=null){
  root.addEventListener('pointerdown',grip)
  root.addEventListener('pointerup',release)
  root.addEventListener('pointercancel',release)
+ root.addEventListener('lostpointercapture',release)
  root.addEventListener('keydown',keyboard)
  root.addEventListener('input',move)
  root.addEventListener('click',click)
@@ -16263,7 +16490,7 @@ function mount(host,kind,context={},finish,ending=null){
  root.focus({preventScroll:true})
  schedule()
 }
-if(typeof module!=='undefined'&&module.exports)module.exports={create,press,input,views,paint,backdrop,mount,destroy,
+if(typeof module!=='undefined'&&module.exports)module.exports={create,press,input,views,paint,backdrop,mount,destroy,roundClue,
  tripFrame,qualities,limit,milkGoal,milkWidth,milkPosition,rpm,ideal,askUnit,sets}
 function visitMilk(host,c,n){
  const m=create('milk',c)
@@ -16403,51 +16630,51 @@ const AnyaLines={
  "event33": "На подстанции меняют трансформатор. Розлив замедлился.",
  "event34": "Новый поставщик предлагает первую партию плотного картона.",
  "event35": "Студенты предлагают помочь с исследованиями и сбором отзывов.",
- "choosePlay": "Привет! Я Аня. Построим ферму и отвезем молоко в магазин. Как будем играть?",
+ "choosePlay": "Привет, я Аня! Поиграем с коровкой? Нажми на коровку!",
  "firstMorning": "Утро в долине! Коровка ждет нас на лугу. Погладим ее, покормим и соберем молоко.",
  "firstDairy": "Куда едет молоко? В молочный цех! Там его нагреют, быстро охладят и разольют по чистым бутылкам.",
  "firstTrip": "В магазине нас ждут! Отвезем первый ящик, а потом научимся делать йогурт с ягодами.",
- "newLand": "Вот наша полянка! Нажми на зеленую кнопку, чтобы поставить коровник.",
- "newFriend": "Кто будет жить на ферме? Выбери коровку на картинке и нажми на зеленую кнопку.",
+ "newLand": "Здесь будет коровник. Нажми на зеленую кнопку с домиком!",
+ "newFriend": "Выбери коровку. Готово? Нажми зеленую кнопку с сердечком.",
  "newBarn": "Коровник уже строят! Нажми на мою картинку внизу карты, и мы увидим, что получилось.",
  "newFeed": "Коровка проголодалась. Коснись моей картинки внизу, чтобы заглянуть к ней.",
  "newPat": "Проведи пальчиком по спинке коровки. Слышишь, как она мычит?",
- "newBreakfast": "Время завтрака! Нажми на подсвеченную кнопку, чтобы угостить коровку.",
- "newMilk": "Отлично! Теперь можно доить. Я покажу, как это делается.",
+ "newBreakfast": "Коровка рада! Нажми на сено.",
+ "newMilk": "Пора собирать молоко! Нажми на ведро.",
  "newVan": "Молоко в пути. Нажми на мою картинку, и мы встретим машину.",
  "newPour": "Молоко в цехе! Нажми на мою картинку.",
- "newBottle": "Нам нужен один ящик. Нажми на зеленую кнопку внизу.",
+ "newBottle": "Нажми на ящик. Наполним его молоком!",
  "newLine": "Смотри, как наполняются бутылки. Нажми на мою картинку, и мы получим первый ящик.",
  "newRoad": "Заказ готов! Коснись моей картинки. Пора выбрать дорогу до магазина.",
- "newShip": "Можно сразу отправить машину. Нажми на зеленую кнопку или попробуй сам погрузить ящик.",
+ "newShip": "Нажми на грузовик, чтобы поехать. Или помоги погрузить ящик!",
  "newDrive": "Машина уже едет! Нажми на мою картинку, чтобы встретить ее у магазина.",
  "newWin": "Ура! Мы выполнили первый заказ! Нажми на мою картинку и узнаешь, как прошел день.",
- "newNight": "Пора отдыхать. Нажми на зеленую кнопку, чтобы начать новый день.",
+ "newNight": "Ура! Первый заказ готов. Нажми на солнышко, и наступит утро!",
  "newFast": "Здорово! Нажми на зеленую кнопку внизу.",
  "tinyPick": "Выбери себе подружку. Нажми на коровку!",
- "tinyHay": "Коровка голодна! Давай покормим ее. Где пучок сухой травы?",
- "tinyApple": "Пора угостить коровку яблоком. Найди красный фрукт!",
+ "tinyHay": "Покорми коровку! Нажми на сухую траву.",
+ "tinyApple": "Найди яблоко. Оно красное!",
  "tinyCarrot": "Найди морковку с зеленым хвостиком!",
- "tinyWash": "Перед дойкой все должно быть чистым. Нажми на капельку воды, помоем руки!",
- "tinyMilk": "Кап-кап! Нажми на капельку. Видишь, как прибавляется молоко?",
- "tinyBottle": "Молоко уже проверили, нагрели и охладили. Нажми на бутылочки, чтобы их наполнить.",
- "tinyStrawberry": "Из молока и закваски получился йогурт. Добавим клубнику! Где красная ягодка?",
- "tinyPeach": "У нас йогурт с персиком. Где персик?",
- "tinyCherry": "Добавим в творог вишню. Где у нас вишня?",
- "tinyCup": "Нажми на стаканчики, чтобы их наполнить!",
- "tinyTruck": "Би-би! Поставь ящик в машину. Для этого нажми на него.",
- "tinyGo": "Машина готова! Нажми на грузовичок, и мы поедем в магазин.",
- "tinyShop": "Грузовик едет в магазин. Покажи водителю домик с красной крышей!",
- "tinyStar": "Ура! Первая наклейка! Нажми на солнышко, чтобы поиграть еще.",
- "tinyThanks": "Спасибо за помощь! Лови наклейку. Хочешь поиграть еще? Нажми на солнышко!",
+ "tinyWash": "Вымоем руки! Нажми на синюю каплю.",
+ "tinyMilk": "Нажми на три белые капельки!",
+ "tinyBottle": "Наполним молоком все три бутылочки!",
+ "tinyStrawberry": "Где клубника? Добавим ее в йогурт!",
+ "tinyPeach": "Найди персик для йогурта!",
+ "tinyCherry": "Найди вишню для десерта!",
+ "tinyCup": "Наполним все три стаканчика!",
+ "tinyTruck": "Нажми на ящик! Загрузим его в машину!",
+ "tinyGo": "Би-би! Нажми на грузовичок!",
+ "tinyShop": "Куда везем? Найди магазин с красной крышей!",
+ "tinyStar": "У тебя получилась первая доставка! Нажми на солнышко, чтобы поиграть еще.",
+ "tinyThanks": "Ура! Новая наклейка! Поиграем еще? Нажми на солнышко!",
  "tinyAlbum": "Вот твои наклейки. Коснись любой, чтобы послушать ее историю.",
- "tinyWrong": "Почти! Посмотри, что светится. Попробуем еще раз?",
+ "tinyWrong": "Попробуй еще раз!",
  "tinyMenu": "Можно поиграть еще или отдохнуть. Я запомнила, на чем мы остановились.",
- "tinyShelf": "Что отвезем в магазин? Нажми на любимое угощение.",
+ "tinyShelf": "Хочешь молоко? Нажми на бутылочку. Или выбери фрукт!",
  "lightShift": "Посмотри, как высоко солнце. Чем светлее день, тем больше энергии дают солнечные панели на крыше.",
  "labBrief": "Нам пришло письмо из магазина. Давай сделаем пробный образец для покупателей.",
  "labTry": "Сравни свой образец с пожеланиями магазина. Попробуй изменить один шаг и посмотри, что получится.",
- "labTaste": "Сравни два образца. Какой подойдет магазину? Выбери один и отправь его на пробу.",
+ "labTaste": "Собери рецепт по картинкам! Начнем с молока.",
  "labGood": "Получилось! Этот образец понравился магазину. Сохраним рецепт и проверим, как встретят первую партию.",
  "labMore": "Давай попробуем еще раз. Посмотри, что стоит изменить. В пробной кухне можно экспериментировать бесплатно.",
  "labLaunch": "Рецепт готов. Сделай первый ящик. Покупатели попробуют новинку и расскажут, что им понравилось.",
@@ -16479,7 +16706,7 @@ const AnyaLines={
  "sampleAgain": "С первого раза получилось не все. Можно поменять один шаг. Оставим хороший вкус и исправим остальное.",
  "sampleGood": "Отлично! Выбирай, какой рецепт запустить в работу. После первой продажи узнаем мнение покупателей.",
  "nextFood": "Загляни в миску. Нажми на угощение, которое светится.",
- "juniorYes": "Завтрак готов! Нажми на зеленую кнопку и угости коровку.",
+ "juniorYes": "Завтрак готов! Нажми на зеленую кнопку.",
  "pilotCost": "Новая идея для магазина! Можно оставить привычный рецепт или сделать пробную партию на заказ.",
  "weekPath": "Смотри, это наши первые открытия. Коснись картинки, и я расскажу, как получить новую наклейку.",
  "weekFriends": "На ярмарке можно выбрать вторую коровку. Сколько сена понадобится на завтрак?",
@@ -16496,7 +16723,157 @@ const AnyaLines={
  "weekPlan": "Здесь можно проверить сразу несколько заказов. Посмотри, сколько денег останется после доставки.",
  "weekReserve": "После покупки оставь немного денег на корм и дорогу. Можно пока вернуться на ферму.",
  "weekBreak": "На ферме можно отдохнуть. Все твои открытия сохранятся, и завтра мы продолжим!",
- "weekSpot": "Есть лишние ящики? На рынке можно найти покупателя. Посмотри, какая цена ему подойдет."
+ "weekSpot": "Есть лишние ящики? На рынке можно найти покупателя. Посмотри, какая цена ему подойдет.",
+ "coverStart": "Привет, я Аня! Чтобы поиграть, нажми на зеленую кнопку.",
+ "coverMore": "Продолжим? Нажми на зеленую кнопку. Для новой игры нажми на плюс.",
+ "pickJunior": "Хочешь построить ферму? Нажми на красный домик!",
+ "littleGuide": "Проведи пальчиком по спинке коровки. Или просто коснись ее!",
+ "countNext": "Осталось две капли!",
+ "countLast": "Еще одна капля!",
+ "cupNext": "Еще два!",
+ "cupLast": "Еще один!",
+ "soundGame": "Послушай! Что так звучит?",
+ "shapeGame": "Найди такую же картинку!",
+ "soundCow": "Верно! Это мычит наша коровка!",
+ "soundVan": "Правильно! Так гудит грузовик!",
+ "soundDrop": "Верно! Это капли воды!",
+ "shapeYes": "Получилось! Картинки совпали!",
+ "guessAgain": "Посмотри еще раз. У тебя получится!",
+ "guessGo": "Хочешь поиграть в угадайку? Нажми на звездочку!",
+ "juniorClean": "Сначала помоем руки. Нажми на синюю каплю!",
+ "juniorDemo": "Проверим молоко! Нажми на ведро.",
+ "juniorLeft": "Нажми на левую каплю. Подержи и отпусти.",
+ "juniorRight": "Теперь правая капля!",
+ "juniorLeftAgain": "Левая капля!",
+ "juniorRightAgain": "Правая капля!",
+ "juniorHay": "Где сухая трава?",
+ "juniorApple": "Найди яблоко!",
+ "juniorCarrot": "Где морковка?",
+ "juniorFed": "Вкусно! Нажми на ведро.",
+ "juniorMilked": "Молоко собрали! Нажми на грузовик.",
+ "juniorPet": "Погладь коровку по спинке или нажми на сердечко!",
+ "juniorLoad": "Выбери ящик. Потом коснись места для него в машине.",
+ "juniorRide": "Нажми на грузовик, и водитель отвезет молоко!",
+ "juniorNight": "Доброе утро! Нажми на зеленую кнопку с солнышком.",
+ "juniorMarket": "Выбери коровку. Нажми зеленую кнопку с сердечком!",
+ "juniorBusy": "На эту коровку пока не хватает денег. Выбери другую!",
+ "juniorNext": "Пора в путь! Нажми на грузовик.",
+ "juniorPick": "Еще один ящик! Нажми на него.",
+ "juniorBack": "Вернемся на ферму! Нажми на домик.",
+ "juniorGood": "Молодец! Теперь нажми на зеленую кнопку.",
+ "juniorMapMilk": "Пора доить коровку! Нажми на мою картинку внизу.",
+ "juniorMapCow": "Кто хочет к нам на ферму? Нажми на мою картинку внизу!",
+ "juniorWelcome": "Доброе утро! Нажми на солнышко и выбери еще одну коровку.",
+ "juniorShed": "Нужен большой коровник! Нажми на домик.",
+ "juniorGrass": "Соберем траву для коровок. Нажми на трактор!",
+ "juniorMapGrass": "Заканчивается корм! Нажми на мою картинку и собери траву.",
+ "juniorMapHerd": "Коровки ждут! Нажми на мою картинку внизу.",
+ "juniorMapFinish": "Уже вечер! Нажми на мою картинку. Узнаем, как прошел день.",
+ "juniorSelect": "Выбери коровку. Нажми на нее!",
+ "juniorMachine": "Нажми на четыре кнопки по очереди!",
+ "juniorFull": "Посмотри на значок. Найди такой же внизу!",
+ "juniorRest": "Пора спать! Нажми на солнышко!",
+ "juniorRoadDay": "Груз готов! Коснись моей картинки внизу.",
+ "juniorKitchen": "Молоко в цехе! Нажми на мою картинку внизу.",
+ "juniorMapLab": "Новый рецепт! Нажми на мою картинку внизу!",
+ "bottleNext": "Еще две бутылки!",
+ "bottleLast": "Осталась одна бутылка!",
+ "juniorHerd": "Выбери коровку! Или нажми на ведро, чтобы собрать молоко у всех.",
+ "juniorCrate": "Нажми на зеленую кнопку с ящиком!",
+ "juniorMany": "Сколько ящиков сделаем? Можно выбрать. Потом нажми на зеленую кнопку с ящиком!",
+ "juniorCheck": "Развезем все за один раз! Нажми на зеленую кнопку с картой.",
+ "juniorTravel": "Нажми на грузовик, и поедем!",
+ "juniorArrive": "Машина на паузе. Нажми на зеленую кнопку с магазином!",
+ "juniorNextStop": "Первый заказ доставили! Нажми на грузовик. Поедем дальше!",
+ "juniorReturn": "Все доставили! Нажми на домик, чтобы вернуться на карту.",
+ "juniorStore": "Нажми на зеленую кнопку с магазином!",
+ "juniorBuild": "Нажми на зеленую кнопку, чтобы начать стройку!",
+ "juniorMapBuild": "Пора строить! Нажми на мою картинку внизу.",
+ "juniorMarketPath": "Давай найдем покупателей. Нажми на мою картинку внизу!",
+ "juniorExtra": "Поможем соседям? Нажми на бутылочку, чтобы продать молоко.",
+ "juniorPlan": "Посмотрим, сколько сможем заработать! Нажми на зеленую кнопку.",
+ "juniorConfirm": "Посмотри на цену. Если согласен, нажми на зеленую кнопку!",
+ "juniorBuildLab": "Это наша лаборатория. Нажми на зеленую кнопку, чтобы ее построить.",
+ "juniorNextTask": "Нажми на мою картинку внизу. Посмотрим, что нас ждет!",
+ "juniorOuting": "Сходим на прогулку? Выбери коровку. Потом нажми на солнышко!",
+ "juniorTrade": "Можем продать лишние ящики. Нажми на монетку, если согласен с ценой!",
+ "juniorPrice": "Давай снизим цену. Нажми на стрелку вниз.",
+ "juniorBill": "Посмотрим, как прошел день. Нажми на солнышко!",
+ "juniorEvent": "Можем оставить все как есть. Для этого нажми на домик. А кнопка с монеткой поможет за деньги.",
+ "juniorStory": "Новости в долине! Нажми на письмо.",
+ "juniorSupply": "Нажми на зеленую кнопку с грузовиком, чтобы заказать доставку.",
+ "juniorMapWalk": "Пойдем гулять с коровкой! Нажми на мою картинку внизу.",
+ "juniorStorySkip": "Если хочешь оставить все как есть, нажми на солнышко!",
+ "juniorGo": "Сначала выбери зеленую кнопку со стрелкой!",
+ "fruitDay": "Клубничный йогурт в магазине! Еще раз? Нажми на солнышко!",
+ "peachDay": "Йогурт с персиком в магазине! Нажми на солнышко, чтобы сыграть еще!",
+ "cherryDay": "Вишневый десерт в магазине! Нажми на солнышко, чтобы сыграть еще!",
+ "juniorLabs": "Соберем рецепт вместе. Нажми на зеленую кнопку с колбой!",
+ "juniorLaunch": "Новый рецепт готов! Нажми на колбу, и сможем делать новый продукт.",
+ "labMilk": "Начнем с молока. Найди бутылочку!",
+ "labHeat": "Теперь нагреем молоко и охладим. Нажми на термометр.",
+ "labPack": "Упакуем продукт! Нажми на ящик.",
+ "labCulture": "Добавим закваску. Нажми на пузырьки!",
+ "labBerry": "Добавим ягоды. Найди клубнику!",
+ "labPeach": "Добавим фрукты. Где персик?",
+ "labCherry": "Нажми на вишню!",
+ "labCream": "Нам нужны сливки. Найди кувшин!",
+ "labCool": "Пора охладить продукт! Найди снежинку.",
+ "labCheck": "Проверим результат. Нажми на лупу!",
+ "labCurd": "Найди творог. Он похож на белые зернышки!",
+ "labWhey": "Отделим сыворотку. Найди желтую каплю!",
+ "labSpoon": "Сделаем нежную основу. Нажми на ложку!",
+ "labLayer": "Добавим второй слой. Нажми на ягоду!",
+ "labDrink": "Добавим сок. Найди фрукт!",
+ "labShape": "Придадим форму. Нажми на сырок!",
+ "labChocolate": "Покроем глазурью. Где шоколад?",
+ "labWarm": "Нагреем молоко. Нажми на термометр!",
+ "labLife": "Нужен долгий срок хранения! Выбери образец с длинной полоской.",
+ "labQuality": "Сравним качество. Выбери образец с длинной полоской.",
+ "labPrice": "Нужен дешевый продукт. Где короткая полоска?",
+ "labTie": "Оба образца подходят. Выбирай любой!",
+ "labWinner": "Отлично! Нажми на зеленую кнопку.",
+ "labMiss": "Сравни полоски еще раз или нажми на зеленую кнопку.",
+ "labNeed": "Пока не хватает ресурсов. Вернемся в лабораторию.",
+ "labFund": "Запустить опыт? Это стоит денег. Если согласен, нажми на зеленую кнопку.",
+ "labNext": "Переходим к следующему шагу! Нажми на стрелку.",
+ "labShops": "Ингредиенты можно купить самим или поручить это заводу. Нажми на стрелку, чтобы продолжить.",
+ "labGlass": "Разольем напиток в маленькие бутылочки. Нажми на ящик!",
+ "juniorRaw": "Молока мало. Если хочешь купить еще у соседей, нажми на бутылочку.",
+ "juniorToFarm": "Для ящика нужно еще молоко. Нажми на коровку!",
+ "juniorToOrder": "Ящик готов! Нажми на магазин, чтобы найти покупателя.",
+ "juniorToVan": "Молоко уже в пути. Нажми на грузовик!",
+ "juniorOut": "Места в цехе закончились. Нажми на солнышко, чтобы посмотреть итоги.",
+ "juniorMissing": "Чтобы открыть новый рецепт, нажми на колбу!",
+ "juniorBalance": "Денег пока не хватает. Нажми на монетку.",
+ "juniorStoreRoom": "Заглянем на склад. Нажми на ящик!",
+ "juniorPulseLeft": "Каплю влево, потом нажми на зеленую кнопку!",
+ "juniorPulseRight": "Каплю вправо, потом нажми на зеленую кнопку!",
+ "juniorGold": "Есть! Нажми на зеленую кнопку.",
+ "juniorPlantWait": "Подождем, пока цех закончит работу. Нажми на ящик.",
+ "juniorPlantVisit": "Нажми на завод, чтобы сделать наш продукт!",
+ "juniorTapMarker": "Коснись желтой полоски, потом нажми на зеленую кнопку.",
+ "askBottle": "В магазине ждут молоко. Нажми на бутылочку или выбери сам!",
+ "askBerry": "Сделаем йогурт с клубникой? Нажми на клубнику или выбери другой вкус.",
+ "askPeach": "В магазине просят йогурт с персиком. Найди персик или выбери другой вкус!",
+ "askCherry": "Сделаем десерт с вишней? Нажми на вишню или выбери другой вкус.",
+ "milkAgain": "Молоко в магазине! Нажми на солнышко, чтобы сыграть еще.",
+ "allCards": "Все наклейки собраны! Открой книжку или нажми на солнышко.",
+ "loveBottle": "В магазине очень ждали молоко! Спасибо! Нажми на солнышко.",
+ "loveBerry": "Вот и йогурт с клубникой, как мы просили! Спасибо! Нажми на солнышко.",
+ "loveCherry": "Десерт с вишней, как мы просили! Спасибо! Нажми на солнышко.",
+ "chooseRoad": "Выбери дорогу. Затем нажми на зеленую кнопку с грузовиком!",
+ "softTurn": "Поворот! Найди такой же знак на кнопке.",
+ "softSlow": "Осторожно! Найди треугольник!",
+ "softRoad": "Дорога прямая! Нажми на знак с прямой дорогой.",
+ "storeChoice": "В магазине ждут наш заказ. Нажми на картинку с магазином.",
+ "chanceHome": "Это дело можно отложить. Нажми на домик, чтобы продолжить день!",
+ "chooseShelf": "Хочешь увидеть наши продукты на витрине? Посмотри условия или нажми на домик, чтобы продолжить день.",
+ "chooseCup": "Это кубок для лучших фермеров. Можно попробовать или нажать на домик и вернуться на ферму!",
+ "tryRecipes": "Здесь можно получить золотую звезду за вкусный продукт. Нажми на домик, чтобы вернуться!",
+ "chooseVillage": "Будем строить мост или посадим сад? Реши вместе со взрослыми! А чтобы вернуться, нажми на домик.",
+ "offerShop": "Чтобы выбрать заказ, нажми на картинку с продуктом!",
+ "prizePeach": "Мы очень ждали йогурт с персиком! Нажми на солнышко!"
 }
 ;
 /* sound.js */
@@ -16508,9 +16885,9 @@ const GameAudio=(()=>{
  const decoded=new Map(),loops=new Map(),desired=new Map(),recent=new Map(),retryAfter=new Map()
  let generation=0,beatIndex=-1,priorCow=null,resume=false,playing=false
  const volume=k=>(s?.mix?.[k]??presets[k])/100
- // The two existing lessons were recorded again. Preserve cached music
- // and effects while requesting the matching speech for this version.
- const media=k=>window.embedded?.[k+'.m4a']||'assets/'+k+'.m4a'+(['anya-day2','anya-week'].includes(k)?'?v=3.3.0':'')
+ // Only new takes of existing instructions need to bypass the audio cache.
+ const newTakes=new Set('choosePlay tinyHay tinyApple tinyCarrot tinyWash tinyMilk tinyBottle tinyCup tinyTruck tinyGo tinyShop tinyThanks tinyStrawberry tinyPeach tinyCherry tinyShelf tinyWrong tinyStar juniorYes newFriend newLand newBottle newMilk newBreakfast newNight newShip'.split(' ').map(k=>'anya-'+k))
+ const media=k=>window.embedded?.[k+'.m4a']||'assets/'+k+'.m4a'+(newTakes.has(k)?'?v=3.5.0':['anya-day2','anya-week'].includes(k)?'?v=3.3.0':'')
  function bytes(key){
   const url=media(key)
   if(url.startsWith('data:'))return Promise.resolve(Uint8Array.from(atob(url.slice(url.indexOf(',')+1)),c=>c.charCodeAt(0)).buffer)
@@ -16685,16 +17062,21 @@ const GameAudio=(()=>{
   }
   return true
  }
- function effect(id,cow=0){
+ function effect(id,cow=0,unavailable=null){
   if(!audioOn||document.hidden)return
   if(!ac)unlock()
-  if(!ac||!volume('fx'))return
+  if(!ac||!volume('fx'))return unavailable?.()
+  if(id==='count'){
+   const hz=[0,523.25,659.25,783.99][cow]
+   if(hz)clink(hz,.058,.066,.46)
+   return
+  }
   if(foley(id))return
   let sample='',amount=.41
   switch(id){
-   case 'moo':
-    if(ac.currentTime-lastMoo<(priorCow===cow?2.1:.72))return
-    lastMoo=ac.currentTime;priorCow=cow;foley('brush')
+   case 'clueMoo':case 'moo':
+    if(id==='moo'&&ac.currentTime-lastMoo<(priorCow===cow?2.1:.72))return
+    lastMoo=ac.currentTime;priorCow=cow;if(id==='moo')foley('brush')
     moo=moo?(moo+Math.floor(Math.random()*3))%4+1:1+Math.floor(Math.random()*4)
     sample='moo-'+moo;amount=moo===3?.49:.56;break
    case 'new':case 'success':case 'sell':
@@ -16718,9 +17100,11 @@ const GameAudio=(()=>{
    }
    recent.set(id,batch)
    buffer('fx-'+sample).then(b=>{
-    if(epoch!==generation||recent.get(id)!==batch||ac.currentTime-stamp>2.1||!b)return
+    if(epoch!==generation||recent.get(id)!==batch)return
+    if(ac.currentTime-stamp>2.1||!b)return unavailable?.()
     const node=batch.node=play(b,'fx',amount,false,false,pitch,pan)
     if(node)node.source.onended=()=>{batch.node=null}
+    else unavailable?.()
    })
   }
  }
@@ -16911,9 +17295,9 @@ const GameAudio=(()=>{
  function localVoice(){
   try{return window.speechSynthesis?.getVoices().find(v=>v.localService&&/^ru(?:-|_)/i.test(v.lang))}catch{}
  }
- async function speak(k,exact='',target='speak:'+k){
+ async function speak(k,exact='',target='speak:'+k,finished=null,replace=false,unavailable=null){
   if(narrating){
-   const same=narrating.target===target
+   const same=narrating.target===target&&narrating.k===k&&!replace
    stopVoice()
    if(same)return
   }
@@ -16922,14 +17306,18 @@ const GameAudio=(()=>{
   unlock()
   const id=++shortToken
   narrating={k,target};speechState(true)
-  const end=()=>{if(id===shortToken){narrating=null;speechState(false)}}
+  const end=(played=false)=>{
+   if(id!==shortToken)return
+   narrating=null;speechState(false)
+   if(audioOn&&!document.hidden)(played?finished:unavailable)?.()
+  }
   const fallback=()=>{
    if(id!==shortToken||!audioOn||document.hidden||!volume('voice')){end();return}
    const v=localVoice()
    if(v&&window.SpeechSynthesisUtterance){
     const msg=new window.SpeechSynthesisUtterance(exact||AnyaLines[k])
     msg.lang='ru-RU';msg.voice=v;msg.volume=volume('voice');msg.rate=.92
-    msg.onend=msg.onerror=end;narrating.os=true
+    msg.onend=()=>end(true);msg.onerror=()=>end(false);narrating.os=true
     window.speechSynthesis.speak(msg)
    }else{end();toast(AnyaLines[k],'guide',true)}
   }
@@ -16940,14 +17328,14 @@ const GameAudio=(()=>{
   const node=play(track,'voice',1)
   if(!node){fallback();return}
   narrating.node=node
-  node.source.onended=end
+  node.source.onended=()=>end(true)
  }
  function syncVoice(target){
   if(!narrating)return
   if(target!==narrating.target)stopVoice()
   else speechState(true)
  }
- return {unlock,effect,motor,environment,stopVoice,speak,localVoice,presets,mix,syncVoice}
+ return {unlock,effect,motor,environment,stopVoice,speak,localVoice,presets,mix,syncVoice,reading:()=>narrating?.k,canPlay:()=>!!ac&&ac.state!=='closed'&&!!volume('fx')}
 })()
 function sound(name,id){GameAudio.effect(name,id)}
 ;
@@ -17058,7 +17446,7 @@ Object.assign(paths,{
 })
 const card=(...x)=>'<div class="card">'+x.join('')+'</div>'
 const row=(a,b='')=>'<div class="row">'+a+b+'</div>'
-const tip=t=>'<div class="tip">'+img('guide')+'<span>'+t+'</span></div>'
+const tip=t=>'<div class="tip">'+friendPortrait()+'<span>'+t+'</span></div>'
 const details=(name,...body)=>'<details><summary>'+name+'</summary>'+body.join('')+'</details>'
 const group=(...x)=>'<div class="group">'+x.join('')+'</div>'
 const hero=(pic,caption,title,body,cls='')=>`<div class="hero ${cls}">${img(pic,'showcase')}<div>${small(caption)}<h2>${title}</h2>${body}</div></div>`
@@ -17180,10 +17568,11 @@ function speechButton(){
  return Object.hasOwn(AnyaLines,key)?btn('speak:'+key,icon('sound'),'voice-control',false,'Послушать Аню'):''
 }
 function sheet(title,pic,body,buttons='',caption=''){
- return `<div class="head">${historyStack.length?btn('back',icon('back'),'plain',false,'Назад'):''}${pic?img(pic,'headpic'):''}<div class="flex"><h1 id="title">${title}</h1>${caption?small(caption):''}</div>${speechButton()}${btn('close',icon('close'),'plain',false,'Закрыть')}</div><div class="content">${coachCard(view.id)}${body}</div>${buttons?'<div class="bar">'+buttons+'</div>':''}`
+ return `<div class="head">${historyStack.length?btn('back',icon('back'),'plain',false,'Назад'):''}${pic?img(pic,'headpic'):''}<div class="flex"><h1 id="title">${title}</h1>${caption?small(caption):''}</div>${speechButton()}${closeSign()}</div><div class="content">${coachCard(view.id)}${body}</div>${buttons?'<div class="bar">'+buttons+'</div>':''}`
 }
 let focusReturn=null
 function render(keep=false){
+ stopCompanion()
  if(!keep||view.id==='mini')GameAudio.stopVoice()
  const scroll=keep?panel.querySelector('.content')?.scrollTop||0:0
  const current=keep?document.activeElement?.dataset?.act:null
@@ -17197,7 +17586,12 @@ function render(keep=false){
  if(!root.open)root.showModal()
  panel.querySelector('.content').scrollTop=scroll
  if(current)Array.from(panel.querySelectorAll('button[data-act]')).find(b=>b.dataset.act===current)?.focus({preventScroll:true})
- else if(!keep)panel.querySelector('[data-act=close]')?.focus({preventScroll:true})
+ else if(!keep){
+  // WebKit draws a focus ring around the close button on touch. Announce
+  // the heading instead, keeping the keyboard path through every button.
+  const title=panel.querySelector('#title')
+  if(title){title.tabIndex=-1;title.focus({preventScroll:true})}
+ }
  startScenes()
  portraits()
  if(view.id==='mini')playRound()
@@ -17216,6 +17610,7 @@ function back(){
  view=historyStack.pop();if(s&&!newVisit())audioOn=s.sound;render()
 }
 function closePanel(force=false){
+ stopCompanion()
  if(!force&&s&&newVisit())audioOn=s.sound
  if(!force&&s?.booklet)return returnToBook()
  GameAudio.stopVoice()
@@ -17318,7 +17713,7 @@ function about(){
  return sheet('Молочная долина','cow',
   strip('pasture')+'<h2>От первой коровы до своего завода</h2><p>Ухаживайте за стадом, создавайте новые вкусы и везите свежие продукты в магазины. У каждого покупателя свои привычки, а у каждой коровы свой характер.</p>'+
   tip('Я Аня, ваша соседка. Помогу обустроить ферму и выполнить первый заказ.')+
-  btn('replayIntro',icon('play')+' Путь молока · вступление')+small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.4.0.'),
+  btn('replayIntro',icon('play')+' Путь молока · вступление')+small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.5.0.'),
   btn('river','Испытание «Ливень»')+mainBtn('close','Понятно'))
 }
 function slots({replaceMode}){
@@ -17353,7 +17748,7 @@ function setup(){
  warmIcons()
  return sheet('Ваш участок','shed','<div class="strip new-plot" style="background-image:url('+asset('land-spring')+'),url('+asset('land-spring-quick')+')"><div class="plot-preview">'+img('shelter-small','')+'</div></div>'+
  fieldInput('farmname','Как назовем ферму?',draft.name)+tip('Добро пожаловать! Я привезла доски и корм. Давайте поставим коровник на два места и выберем первую буренку.')+
- metrics(['На старте','2 400 ₽'],['Сено','80 кг'],['Стройка','В подарок']),mainBtn('firstBarn','Поставить коровник'),'Новая ферма · 1 из 2')
+ metrics(['На старте','2 400 ₽'],['Сено','80 кг'],['Стройка','В подарок']),mainBtn('firstBarn',draft.play==='junior'?showPicture('shed','Поставить коровник'):'Поставить коровник'),'Новая ферма · 1 из 2')
 }
 function chooseBreed(b,coat,available,prefix){
  const r=D.breeds[b],c=makePortrait(b,coat)
@@ -17364,7 +17759,7 @@ function chooseBreed(b,coat,available,prefix){
 function firstCow(){
  if(draft.play==='junior')previewArt('stickers')
  return sheet('Кто поселится на ферме?','cow',chooseBreed(draft.breed,draft.coat,[0,1,2],'choose')+
- nicknameInput(draft.cow),mainBtn('startFarm','Заселить бесплатно'),'Новая ферма · 2 из 2')
+ nicknameInput(draft.cow),mainBtn('startFarm',draft.play==='junior'?icon('heart')+' Заселить бесплатно':'Заселить бесплатно'),'Новая ферма · 2 из 2')
 }
 function downloadFarm(i,source='current'){
  const a=source==='original'?vault.originals[i]:source==='raw'?vault.damaged[i]:vault.records[i]?.state
@@ -17469,8 +17864,8 @@ function farm(){
   (s.cows.length>1&&!a.why?small('Общее доение включает кормление. За личный уход коровы дадут больше молока. Израсходуем '+a.feed+' кг корма.'):'')+
   (!isFirst()?(s.cows.length>2?'':yardDoor())+visitDoor():'')+
   group(link('field','Поле'),link('buy:feed','Поставщики'),link('build:barn','Расширить')),
-  s.cows.length===1&&!a.why?mainBtn('cow:'+next.id,'К корове · '+cowName(next)):
-   !a.why?mainBtn('herdMilk','Подоить стадо · '+a.qty+' л'):milkReady()?mainBtn('watch','К молоковозу'):a.qty?mainBtn(a.feed>s.feed?'field':'factory',a.feed>s.feed?'Заготовить корм':'На завод'):mainBtn(D.raw(s)?'factory':'guide','Дальше'),
+  s.cows.length===1&&!a.why?mainBtn('cow:'+next.id,kidAction('stroke','К корове · '+cowName(next))):
+   !a.why?mainBtn('herdMilk',kidAction('bucket','Подоить стадо · '+a.qty+' л')):milkReady()?mainBtn('watch',kidAction('ride','К молоковозу')):a.qty?mainBtn(a.feed>s.feed?'field':'factory',a.feed>s.feed?kidAction('tractor','Заготовить корм'):kidAction('plant','На завод')):mainBtn(D.raw(s)?'factory':'guide',D.raw(s)?kidAction('plant','На завод'):kidAction('guide','Дальше')),
    'Ферма «'+safe(s.name)+'»')
 }
 const plusPct=x=>(x>0?'+':'')+num(Math.round(x*1000)/10)+'%'
@@ -17482,9 +17877,10 @@ function cowPage({cowId}){
  const fed=c.lastFeed===s.day,done=c.lastMilk===s.day,loved=c.lastCare===s.day
  const level=D.cowLevel(c),points=D.points(c),levelEnd=[0,12,35,72,125][level]
  const next=fed?'milk':'feed',blocked=!fed&&s.feed<b.feed||fed&&a.why
+ const ask=(pic,label)=>D.junior(s)?showPicture(pic,label):label
  const actions=done?(milkReady()?mainBtn('watch','К молоковозу'):mainBtn('farm','К стаду')):
-  blocked?mainBtn(!fed?'field':'factory',!fed?'Заготовить корм':'Освободить танк'):
-   btn('easy:'+next+':'+c.id,'Поручить')+mainBtn('mini:'+next+':'+c.id,fed?'Подоить':'Покормить · '+b.feed+' кг')
+  blocked?mainBtn(!fed?'field':'factory',!fed?ask('tractor','Заготовить корм'):'Освободить танк'):
+   btn('easy:'+next+':'+c.id,'Поручить')+mainBtn('mini:'+next+':'+c.id,fed?ask('bucket','Подоить'):ask('hay','Покормить · '+b.feed+' кг'))
  return sheet(cowName(c),'',
   `<div class="cow-window" style="background-image:url('${asset('barn')}')"><div id="encounter">${pictureCow(c,loved?'happy':fed?'eat':'idle')}</div>${btn((loved?'nuzzle:':'pet:')+c.id,icon('heart')+(loved?'Еще раз':'Погладить'),'coat pet',false,loved?'Погладить еще раз':'Погладить')}</div>`+
   small(loved?'Можно гладить еще. Доверие снова вырастет завтра.':'Проведите пальцем по голове или спине. Корова узнает вас и замычит.')+
@@ -17512,7 +17908,8 @@ function skills({cowId}){
  return sheet('Навыки · '+cowName(c),'star',card(row('<b>Уровень '+D.cowLevel(c)+'</b>',flag('Свободно · '+points)),small('Кормление, ласка и дойка приносят опыт. Каждый новый уровень дает одно очко.'))+
   D.skills.map((label,i)=>card(row('<b>'+label+' · '+c.skills[i]+'</b>',btn('point:'+cowId+':'+i,icon('plus'),'square',points<=0,'Развить навык '+label)),small(['На 5,5% больше молока от базового удоя','На 3 пункта больше к качеству сырья','На 23% меньше потери из-за жары, холода и осадков'][i]))).join(''),mainBtn('back','Готово'))
 }
-function shop({breed,coat,name}){
+function shop({breed,coat,name,full}){
+ if(D.junior(s)&&s.guide&&!full)return juniorShop(breed,coat,name)
  const a=D.purchaseInfo(s,breed)
  return sheet('Ярмарка буренок','cow',compareCows(breed,coat)+
   nicknameInput(name)+cashLine()+
@@ -17533,7 +17930,7 @@ function field(){
   line('hay','Купить корм','Поставщик выручит, когда одного сбора мало. Сравните цены и сроки.','buy:feed',flag('Купить'))+
   line('mill',s.buildings.mill?'Запустить мельницу':'Построить мельницу',s.buildings.mill?'До '+(b.qty-a.qty)+' кг к урожаю':'Смешивайте корм на своей мельнице','mill')+
   (s.buildings.field<3?link('build:field',s.buildings.field?'Улучшить поле':'Купить поле'):''),
-  s.today.cut?mainBtn('farm','К стаду'):btn('buy:feed','Купить')+mainBtn('harvest','Собрать · '+rub(a.cost),!!a.why))
+  s.today.cut?mainBtn('farm','К стаду'):btn('buy:feed','Купить')+mainBtn('harvest',D.junior(s)?showPicture('tractor','Собрать · '+rub(a.cost)):'Собрать · '+rub(a.cost),!!a.why))
 }
 function millPage(){
  if(!s.buildings.mill)return buildPage({key:'mill'})
@@ -17564,7 +17961,7 @@ function buildPage({key}){
   (key==='works'&&!a.n?tip('Сейчас соседний цех берет 120 ₽ за каждый ящик сверх обычной цены. Своя линия уберет доплату и удвоит выпуск.'):'')+
   (!now&&a.n<3&&!a.why&&s.day>1?projectCash(key):'')+
   desc+link('upgrades','Все участки'),
-  now?mainBtn('watch:'+key,'Смотреть стройку'):btn('centerSite:'+atSite[key],'На карте')+(a.n===3?mainBtn('close','Готово'):mainBtn('buildNow:'+key,(a.n?'Улучшить':key==='field'?'Купить поле':'Построить')+' · '+rub(a.cost),!!a.why)),cashCaption())
+  now?mainBtn('watch:'+key,'Смотреть стройку'):btn('centerSite:'+atSite[key],'На карте')+(a.n===3?mainBtn('close','Готово'):mainBtn('buildNow:'+key,kidAction('tools',(a.n?'Улучшить':key==='field'?'Купить поле':'Построить')+' · '+rub(a.cost)),!!a.why)),cashCaption())
 }
 
 const learnOrder=[0,5,6,7,1,8,2,4,9,10,3,11]
@@ -17583,8 +17980,9 @@ function coopSizes(p,n,select,a){
   const action=q===n+1?'more':q===n-1?'less':'max:'+q
   const cause={limit:'Лимит дня',space:'Нет места',cash:'Мало денег',recipe:'Нет рецепта',raw:'Еще '+Math.max(0,-b.after)+' л'}[b.reason]
   const title=plural(q)+', '+b.litres+' л, '+(cause||rub(b.fee))
+  const pics=D.junior(s)&&s.guide?'<span class="qty-pics" aria-hidden="true">'+sticker('pack').repeat(q)+'</span>':''
   return '<button type="button" data-act="'+action+'" class="coop-size" aria-label="'+title+'" aria-pressed="'+on+'" '+(b.why?'disabled':'')+'>'+
-    '<b>'+plural(q)+'</b><span>'+b.litres+' л</span><small>'+(cause||rub(b.fee))+'</small></button>'
+    pics+'<b>'+plural(q)+'</b><span>'+b.litres+' л</span><small>'+(cause||rub(b.fee))+'</small></button>'
  }).join('')
  return '<div class="coop-sizes" role="group" aria-label="Сколько ящиков выпустить">'+choices+'</div>'
 }
@@ -17598,6 +17996,14 @@ function factory({p=0,n=1,select=false,forOrder}){
  const reason=({recipe:'lab:'+p,limit:'end',space:'warehouse',raw:milkReady()?'watch':D.unmilked(s).length?'farm':'buy:raw',cash:'finance'})[a.reason]||'warehouse'
  const why=a.blocked.map(x=>whyNote(x.text)).join('')+(need&&milkReady()?jobLink():'')
  const fitting=a.max>0&&n>a.max
+ const alternative=stock?'orders':reason
+ const [picture,caption,cue]=({
+  orders:['shop','К заказам','juniorToOrder'],farm:['stroke','К коровам','juniorToFarm'],
+  'buy:raw':['bottle','Купить молоко','juniorRaw'],warehouse:['pack','На склад','juniorStoreRoom'],
+  end:['star','К итогам дня','juniorOut'],finance:['coin','К финансам','juniorBalance'],
+  watch:['ride','К молоковозу','juniorToVan']
+ })[alternative]||['lab','К исследованиям','juniorMissing']
+ if(D.junior(s)&&s.guide)view.coopTip=fitting?'newFast':pending&&a.why?'juniorPlantWait':a.why?cue:''
  const badge=a.max?'Можно сделать '+plural(a.max):a.reason==='limit'?'На сегодня розлив закончен':'Что нужно для розлива'
  const quick=!s.buildings.works&&a.total<=3&&n<=3&&a.line>0&&(!isFirst()||n>1||raw>=2*t.raw)
  const allowance='<div class="production-limit"><b>'+badge+'</b>'+flag('Сегодня '+a.commit+' из '+a.total,'subtle')+'</div>'+
@@ -17613,7 +18019,7 @@ function factory({p=0,n=1,select=false,forOrder}){
   small('Цех сам докупает недостающее. Заранее заказанные материалы снижают плату за розлив.'),
   link('buy:pack','Найти поставщика'))
  return sheet(s.buildings.works?'Молокозавод':'Кооператив','plant',
-  lineWindow(p)+recipeList(p,'makeChoice')+gridDoor(a,p,n)+seriesCard(p,!pickup)+
+  gridDoor(a,p,n,select)+lineWindow(p)+recipeList(p,'makeChoice')+seriesCard(p,!pickup)+
   (trial?line('truck','Один ящик на пробу','«Добрая лавка» заплатит '+rub(trial.unit)+' за ящик. Самовывоз · 0 ₽.','order:'+trial.id,flag('Сегодня','yellow')):'')+
   (isFirst()&&s.guide&&!a.why?tip('Для магазина «У дома» нужен один ящик. Соседи разольют 20 л по бутылкам и довезут до склада.'):'')+
   line('p'+p,article(p),t.pack+' в ящике',s.buildings.lab?'lab:'+p:'',flag('Есть · '+stock))+
@@ -17630,8 +18036,8 @@ function factory({p=0,n=1,select=false,forOrder}){
   info+group(link('build:works',s.buildings.works?'Расширить':'Свой завод'),link('lab','Рецепты'),link('warehouse','Склад')),
   pickup&&a.why&&!fitting&&!pending?btn('orders','К заказам')+mainBtn('sampleOffer:'+p,'Самовывоз'):
   (pickup?btn('sampleOffer:'+p,'Самовывоз'):'')+
-  (fitting?mainBtn('max:'+a.max,'Выбрать доступное · '+plural(a.max)):pending&&a.why?mainBtn('watch','К конвейеру'):!a.why?mainBtn('produce',(a.busyUntil>D.now(s)?'В очередь · ':'Выпустить ')+plural(n)+' · '+rub(a.fee)):
-    mainBtn(stock?'orders':reason,stock?'К заказам':{'farm':'К коровам','buy:raw':'Купить молоко','warehouse':'На склад','end':'К итогам дня','finance':'К финансам','watch':'К молоковозу'}[reason]||'К исследованиям')),
+  (fitting?mainBtn('max:'+a.max,kidAction('pack','Выбрать · '+plural(a.max))):pending&&a.why?mainBtn('watch',kidAction('pack','К конвейеру')):!a.why?mainBtn('produce',kidAction('pack',(a.busyUntil>D.now(s)?'В очередь · ':'Выпустить ')+plural(n)+' · '+rub(a.fee))):
+    mainBtn(alternative,kidAction(picture,caption))),
   s.buildings.works?'Уровень '+s.buildings.works+' · '+cashCaption():cashCaption())
 }
 function freshnessAlert(){
@@ -17681,18 +18087,21 @@ function labPage({p,track:tech}){
  const active=r?card(row('<b>'+title+'</b>',flag(ready?'Готово':'День '+r.ready)),
     track((s.day-r.start)/(r.ready-r.start)*100),ready?mainBtn('launch','Внедрить в производство'):small('Разработка займет еще '+days(r.ready-s.day))):''
  const canBuild=!s.buildings.lab||s.buildings.lab<t.lab||unlocked&&s.tech[p][k]>=s.buildings.lab&&s.buildings.lab<3
+ const guided=D.junior(s)&&s.guide
+ const showBuild=canBuild&&(!guided||!r&&!D.buildInfo(s,'lab').why)
+ if(guided)view.labTip=ready?'juniorLaunch':showBuild?'juniorBuildLab':r?'juniorBack':'juniorLabs'
  const unlockedInfo=unlocked?tabs(techTitles.map((v,i)=>['tech:'+i,v]),'tech:'+k)+
    note(techDetails[k]+' · Ур. '+s.tech[p][k]+' из 3'):''
  return sheet('Лаборатория','lab',active+
-  (!s.buildings.lab?tip('Здесь можно придумать десерт, усовершенствовать вкус и продлить свежесть. Начните со строительства лаборатории.'):'')+
+  (!s.buildings.lab?tip(guided&&!showBuild?'Попробуем бесплатный опыт с Аней! Для выпуска по новому рецепту позже понадобится лаборатория.':'Здесь можно придумать десерт, усовершенствовать вкус и продлить свежесть. Начните со строительства лаборатории.'):'')+
   tastingDoor(p)+shelf(learnOrder,p,'lab',true)+hero('p'+p,t.brand,t.name,small(t.raw+' л на ящик · '+t.pack))+labInvitation(p)+
   (!unlocked&&t.prev>=0?line('p'+t.prev,'Основа · '+pr(t.prev).name,'Нужна лаборатория ур. '+t.lab,'lab:'+t.prev,flag(s.recipes.includes(t.prev)?'Готово':'Изучить')):'')+
   unlockedInfo+(r?'':metrics(['Образец',a.litres+' л'],['Работа',days(a.days)],['Бюджет',rub(a.fee)])+whyNote(a.why)+
    (!a.why?details('Быстрый опыт',small('Соберите вкус за четыре шага. В конце спишем молоко и плату за опыт. Отличный образец ускорит долгий проект на день.'),btn('mini:lab','Дегустация · '+rub(a.fee))):'')+
    (a.litres>D.raw(s)?link('buy:raw','Купить молоко'):''))+
   group(link('build:lab','Здание'),unlocked?link('factory:'+p,'В цех'):link('market:'+p,'Спрос')),
-  ready?mainBtn('launch','Внедрить'):canBuild?mainBtn('build:lab',s.buildings.lab?'Улучшить лабораторию':'Построить'):
-  r?mainBtn('close','К карте'):btn('easy:lab','Поручить','quiet',!!a.why)+mainBtn('workshop:'+p,'Опыт с Аней'),
+  ready?mainBtn('launch',kidAction('lab','Внедрить')):showBuild?mainBtn('build:lab',kidAction('lab',s.buildings.lab?'Улучшить лабораторию':'Построить')):
+  r?mainBtn('close',kidAction('shed','К карте')):btn('easy:lab','Поручить','quiet',!!a.why)+mainBtn('workshop:'+p,kidAction('lab','Опыт с Аней')),
   'Открыто '+s.recipes.length+' из '+D.products.length+' рецептов')
 }
 function staffPage(){
@@ -17736,7 +18145,7 @@ function supplies({kind='feed',n=1,vendor}){
   details('Как сэкономить',small('Объем на продажу обновляется по утрам. У постоянных клиентов бывает до двух дополнительных партий.'),kind==='raw'&&s.day>=6?small('У соседей после первых 40 л доплата 8% на оставшиеся литры. В жару и сильный снег еще 5% на весь срочный заказ. Заказать с доставкой на завтра дешевле.'):'',small('За каждые три дня с покупками у одного поставщика получаете скидку 2% со следующего утра. От пяти партий за раз еще −4%. Общая скидка до 14%.'),
     m.credit?small('Каждый комплект уменьшает плату цеху за ящик на '+rub(m.credit)+'.'):'')+
   (s.inbound.length||s.jobs.length?link('logistics','Ближайшие поставки'):''),
-  mainBtn('purchaseSupply','Заказать · '+rub(a.cost),!!a.why),cashCaption())
+  mainBtn('purchaseSupply',kidAction('ride','Заказать · '+rub(a.cost)),!!a.why),cashCaption())
 }
 function formatOrder(o){
  const a=D.delivery(s,o),b=stores(o.store),c=D.cover(s,o)
@@ -17761,16 +18170,22 @@ function closedShelves(p=null){
 function orders(){
  const orders=s.orders.slice().sort((a,b)=>Number(b.accepted)-Number(a.accepted)||a.until-b.until)
  const inTransit=s.jobs.filter(j=>j.type==='order'||j.type==='sale')
+ const urgent=orders.filter(o=>o.accepted)
+ const available=orders.filter(o=>!o.accepted)
+ const promise=urgent[0]
+ const active=promise?s.focusOrder&&urgent.find(o=>o.id===s.focusOrder&&o.until===promise.until)||promise:null
+ const head=urgent.length?'<section class="commitments"><h3>Обязательные · '+urgent.length+'</h3>'+urgent.map(formatOrder).join('')+'</section>':''
  return sheet('Заказы магазинов','list',(s.total.ship?outlets('orders'):'')+
   (isFirst()&&s.guide?strip('shop')+tip('В магазине «У дома» ждут ящик молока. Для первого рейса можно взять машину кооператива.'):
   !orders.length?note('Все заказы разобрали. Покупатели на рынке тоже будут рады вашей продукции.'):'')+
-  tourDoor()+(s.league?displayDoor():'')+orders.map(formatOrder).join('')+closedShelves()+
+  head+tourDoor()+(s.league?displayDoor():'')+
+  (promise&&available.length?'<h3>Свободные заказы</h3>':'')+available.map(formatOrder).join('')+closedShelves()+
   (s.total.deals>=3?customerDoor():'')+
   (inTransit.length?line('truck','В пути · '+inTransit.length,'Ближайшая доставка в '+eta(inTransit[0].end),'logistics',flag('Рейсы')):'')+
   (s.today.done.length?details('Доставлено сегодня · '+s.today.done.length,...s.today.done.map(o=>line('p'+o.p,stores(o.store).name,plural(o.q),null,priceText(o.net)))):'')+
   (s.total.ship?details('Магазины и условия',...D.shops.map(b=>line('',b.name,b.about+' '+(b.standard?'Качество от '+b.standard+'. ':'')+(b.lag?'Оплата через '+days(b.lag)+'.':'Платит сразу.'),'',flag(s.rep>=b.rep?'Открыто':b.rep+' реп.')))):''),
   isFirst()?orders.length?mainBtn('order:'+orders[0].id,'Открыть заказ'):mainBtn('watch','Наблюдать'):
-    btn('logistics','Рейсы')+mainBtn('market','На рынок'),s.total.ship?'Репутация '+s.rep+' / 100':'Первая поставка')
+    btn('logistics','Рейсы')+(active?btn('market','Рынок')+mainBtn('order:'+active.id,kidAction('shop','К заказу')):mainBtn('market','На рынок')),s.total.ship?'Репутация '+s.rep+' / 100':'Первая поставка')
 }
 const transport={pool:'Сборный',hire:'Наемный',own:'Свой'}
 function roadPic(k,bad){
@@ -17837,7 +18252,7 @@ function orderPage({orderId,mode,route,expanded}){
   (o.accepted?small('За срыв поставки удержат '+rub(D.penalty(o))+' и 6 пунктов репутации.'):
    !isFirst()&&!o.trial?details('Закрепить за собой',small('Можете везти заказ и без обещания. Принятые заказы остаются в списке до срока. За отказ после принятия удержат '+rub(D.penalty(o))+' и 6 пунктов репутации.'),btn('accept:'+o.id,'Принять обязательство')):''),
   need?mainBtn(soon?watch:'cookFor:'+o.id,soon?'К партии':canMake>=missing?'Произвести · '+plural(missing):canMake?'Доступно · '+plural(canMake):'Как выполнить заказ'):
-   mainBtn('ship:'+o.id,o.trial?'Передать на пробу':'Отправить · '+rub(a.freight),!!a.why),b.standard?'Качество от '+b.standard:b.about)
+   mainBtn('ship:'+o.id,kidAction('ride',o.trial?'Передать на пробу':'Отправить · '+rub(a.freight)),!!a.why),b.standard?'Качество от '+b.standard:b.about)
 }
 function logistics(){
  const jobs=activeJobs()
@@ -17943,7 +18358,7 @@ function spot({p=0,markup=0}){
   '<div id="estimate">'+spotEstimate(p,markup)+'</div>')+
   small('Оптовики заберут один лот каждого продукта в день. Можно снизить цену, чтобы освободить склад или догнать соперника.')+
   link('market:'+p,'Посмотреть прогноз'),
-  D.stock(s,p)?mainBtn('sellSpot','Продать · '+rub(a.value),!!a.why):mainBtn('factory:'+p,'В цех'))
+  D.stock(s,p)?(D.junior(s)&&s.guide&&(a.why&&!D.spotInfo(s,p,-25,view.release).why)?btn('spotBid',icon('down')+' Найти цену'):'')+mainBtn('sellSpot',kidAction('coin','Продать · '+rub(a.value)),!!a.why):mainBtn('factory:'+p,'В цех'))
 }
 function fair({p=0,n=1}){
  const a=D.fairInfo(s,p,n,view.release)
@@ -18166,7 +18581,7 @@ function eventPage(){
   (s.story.chosen===null?card('<b>Оставить как есть</b>',small(effects(e.basic)))+
     card(row('<b>'+e.choice+'</b>',flag(rub(e.cost))),small(effects(e.active)),s.cash<e.cost?whyNote('Не хватает денег'):''):
     note(effects(D.mods(s)))+small('Действует по день '+s.story.ends+'. Решение принято.')),
-  s.story.chosen===null?btn('decide:0','Оставить')+mainBtn('decide:1',e.choice+' · '+rub(e.cost),s.cash<e.cost):mainBtn('close','К игре'),e.group+' · '+cashCaption())
+  s.story.chosen===null?btn('decide:0',kidAction('shed','Оставить'))+mainBtn('decide:1',kidAction('coin',e.choice+' · '+rub(e.cost)),s.cash<e.cost):mainBtn('close','К игре'),e.group+' · '+cashCaption())
 }
 function breakdown(a,end=D.dayEnd(s)){
  const wages=D.wages(end),costs=a.overhead-wages
@@ -18187,7 +18602,7 @@ function eveChoice(){
   card('<b>Если оставить как есть</b>',small(effects(e.basic)))+
   card('<b>'+e.choice+' · '+rub(e.cost)+'</b>',small(effects(e.active)))+
   small('Можно вернуться к делам. После перехода на следующий день изменить решение уже нельзя.'),
-  btn('event','Выбрать решение')+mainBtn('skipDecision','Оставить и начать день '+(s.day+1)))
+  btn('event','Выбрать решение')+mainBtn('skipDecision',kidAction('star','Оставить и начать день '+(s.day+1))))
 }
 function endPage(){
  const end=D.dayEnd(s),summary=D.calendar(s,end),a=summary.f,first=isFirst()&&!s.jobs.some(j=>j.type==='order'&&j.end<s.day*840)
@@ -18209,7 +18624,7 @@ function endPage(){
   (s.jobs.length||s.building?note('Учли работу до 21:59. '+(unsettled?'Поздние рейсы прибудут завтра.':'Машины в пути доедут сами.')):'')+
   upcoming(end)+shiftDoor()+breakdown(a,end)+small('Изменение денег с утра '+signed(a.cash-yesterday)+'. Стройки и запасы оплачиваем сразу. Себестоимость партии вычитаем из прибыли при продаже.')+
   line('journal','Сохранения','Перед переходом оставим копию этого дня','slots'),
-  btn('close','Вернуться')+mainBtn('tomorrow',s.story?.chosen===null?'Решить перед сном':'Начать день '+(s.day+1)),'День '+s.day+' · Прогноз')
+  btn('close','Вернуться')+mainBtn('tomorrow',s.story?.chosen===null?'Решить перед сном':D.junior(s)?showPicture('star','Начать день '+(s.day+1)):'Начать день '+(s.day+1)),'День '+s.day+' · Прогноз')
 }
 function morning(){
  const y=s.history[0],hint=lessons.find(a=>a[0]===s.day),c=D.climate(s),suggest=s.guide&&districtSuggestion()
@@ -18224,7 +18639,7 @@ function morning(){
   (s.journal.some(j=>j.day===s.day&&j.text?.includes('Успешный сезон'))||s.log.some(l=>l.day===s.day&&l.name==='Успешный сезон')?hero('trophy','Сезон завершен','План выполнен',signed(s.log.find(l=>l.day===s.day&&l.name==='Успешный сезон')?.amount||s.today.bonus)):'')+
   metrics(['За вчера',signed(y.profit)],['Новых заявок',s.orders.length],['В кассе',rub(s.cash)])+
   (s.journal.filter(j=>j.day===s.day).length?link('journal','События утра'):''),
-  btn('close','К карте')+(s.story?.chosen===null?mainBtn('event','Что случилось?'):mainBtn('guide','Начать день')))
+  btn('close','К карте')+(s.story?.chosen===null?mainBtn('event',kidAction('journal','Что случилось?')):mainBtn('guide',D.junior(s)?showPicture('star','Начать день'):'Начать день')))
 }
 function finance(){
  const summary=D.calendar(s),a=summary.f
@@ -18235,7 +18650,7 @@ function finance(){
   details('Движение денег',...s.log.slice(0,40).map(r=>count(safe(r.name)+' · '+r.day,priceText(r.amount))),!s.log.length?small('Пока операций нет.'):'')+
   details('Последние 30 дней',...s.history.map(y=>count('День '+y.day+' · '+plural(y.sent||0),priceText(y.profit))),!s.history.length?small('Итоги появятся вечером.'):'')+
   line('journal','Заем кооператива',s.loan?'К возврату '+rub(s.loan):'На расширение хозяйства','loan'),
-  btn('planner','План поставок')+mainBtn('end','К итогам'))
+  btn('planner','План поставок')+mainBtn('end',kidAction('star','К итогам')))
 }
 function loan(){
  return sheet('Заем кооператива','coin',metrics(['На счету',rub(s.cash)],['Долг',rub(s.loan)],['Проценты',rub(D.forecast(s).interest)])+
@@ -18435,7 +18850,7 @@ function beginRound(kind,id,easy=false){
  const rates=o?Object.fromEntries(Object.keys(D.paths).map(r=>[r,D.shipInfo(s,o,mode,r)])):{}
  const product=article(p),unitCost=D.stock(s,p)?D.take(s,p,1).cost:D.unitCost(s,p)+pr(p).raw*24
  const machine=s.buildings.barn>=2
- const context={machine,untimed:D.junior(s),point:D.pointsOut(s),guideVoice:roundVoice,teachMilk:s.guide&&!s.lessons.includes(machine?'milkMachine':'milkHand'),seed:s.seed,day:s.day,weather:D.sky(s),sky:t=>D.sky(s,t),yard:asset('yard-seasons'),journey:asset('journey'),cow,reduced:reduced(),sound,
+ const context={machine,untimed:D.junior(s),helper:D.junior(s)&&s.guide,picture:showPicture,washing:cleanHands,point:D.pointsOut(s),guideVoice:roundVoice,teachMilk:s.guide&&!s.lessons.includes(machine?'milkMachine':'milkHand'),seed:s.seed,day:s.day,weather:D.sky(s),sky:t=>D.sky(s,t),yard:asset('yard-seasons'),journey:asset('journey'),cow,reduced:reduced(),sound,
    price:bid.price,minUnit:bid.minUnit,quantity:o?.q??bid.q,cost:unitCost,product,buyer:buyer.name,
    roadIcon:r=>roadPic(r,D.roadImpact(s)>1.005),motor:motion=>GameAudio.motor(motion),route,routeLocked:false,rates,mode,bridge:D.district(s,0),intro:s.day===1,quickFeed:!!cow?.breakfast}
  activity={kind,id,p,mode,route,tech,context,sample:v.id==='workshop'?v.sample:undefined}
@@ -18449,16 +18864,32 @@ function miniPage(){
 }
 // The same control follows the current task inside a round. Changing
 // steps may request a new cue once. A repeated click never restarts it.
-function roundVoice(key){
- if(view.id!=='mini'||!Object.hasOwn(AnyaLines,key))return
+function roundVoice(key,step,repeat=false){
+ if(view.id!=='mini'||!activity||!Object.hasOwn(AnyaLines,key))return
  const speaker=panel.querySelector('.head .voice-control')
- if(!speaker||speaker.dataset.act==='speak:'+key)return
- GameAudio.stopVoice()
- speaker.dataset.act='speak:'+key
- if(D.narrates(s)){
-  const spoken=activity.cues||(activity.cues=new Set())
-  if(!spoken.has(key)){spoken.add(key);autoRead(key)}
+ if(!speaker)return
+ const change=speaker.dataset.act!=='speak:'+key
+ if(change){
+  GameAudio.stopVoice()
+  speaker.dataset.act='speak:'+key
  }
+ if(!D.narrates(s))return
+ const spoken=activity.cues||(activity.cues=new Set())
+ // Identical next foods can follow each other. Request a cue per real step,
+ // with a gentle replay after a miss, never once per animation frame.
+ if(step!==undefined){
+  const before=activity.lastStep
+  activity.lastStep=step
+  if(before!==step||repeat&&!GameAudio.reading()){
+   stopCompanion()
+   const at=performance.now()
+   const swift=before!==undefined&&at-activity.lastPrompt<1600&&!repeat
+   activity.lastPrompt=at
+   spoken.add(key)
+   if(repeat||swift||step.startsWith('hand-')&&step!=='hand-0')afterStory(()=>autoRead(key),repeat?600:swift?1150:790)
+   else autoRead(key)
+  }
+ }else if(change&&!spoken.has(key)){spoken.add(key);autoRead(key)}
 }
 function playRound(){
  const a=activity
@@ -18549,20 +18980,33 @@ function finishRound(a,r,easy=false,ending=null){
 }
 function resultPage(){
  const a=currentResult,trip=a.go&&orderFor(a.go.orderId),q=trip?D.shipInfo(s,trip,a.go.mode,a.go.route):null
+ const young=D.junior(s)&&s.guide
+ const after=(a.kind==='feed'?'bucket':a.kind==='milk'?'ride':a.kind==='mill'?'tractor':null)
+ const label=young&&after?showPicture(after,a.label):a.label
  return sheet(a.title,a.pic,
   (a.ending&&canDrawScenes()?'<div class="result-cow"><div id="playEnding"></div>'+img(a.score===100?'trophy':a.pic,'round-medal')+'</div>':'<div class="resultBurst">'+img(a.score===100?'trophy':a.pic,'')+'</div>')+
   (a.easy?'':row('<b>Результат</b>',flag(a.score+' из 100'))+track(a.score))+
-  (a.summary?small(a.summary):'')+note(a.detail)+
+  (a.summary?small(a.summary):'')+note(a.detail.replaceAll(' ₽',' ₽'))+
   (a.turns?.some(r=>!r.ok)?details('Где сменить темп',
    small('Результат — среднее за четыре участка. За слишком быстрый ход теряем больше баллов, чем за медленный.'),
    ...a.turns.map(r=>row('<div class="flex"><b>'+safe(r.name)+'</b>'+small(r.ok?safe(r.you)+' · верно':safe(r.you)+' → <b>'+safe(r.ideal)+'</b>')+'</div>',flag(r.score+' / 100',r.ok?'':'subtle')))):'')+
   (q?card(row('<b>'+stores(trip.store).name+'</b>',flag(eta(q.end))),small(transport[q.mode]+' рейс · '+D.paths[q.route][0]+' · '+plural(trip.q)),count('Прибыль с учетом рейса',priceText(q.net)),whyNote(q.why)):''),
-  q?btn('resultNext',a.label)+mainBtn('confirmTrip','Отправить · '+rub(q.freight),!!q.why):a.next==='watch'?mainBtn('resultNext',a.label):btn('close','На карту')+mainBtn('resultNext',a.label))
+  q?btn('resultNext',a.label)+mainBtn('confirmTrip',young?showPicture('ride','Отправить · '+rub(q.freight)):'Отправить · '+rub(q.freight),!!q.why):
+   a.next==='watch'?mainBtn('resultNext',label):btn('close','На карту')+mainBtn('resultNext',label))
 }
 function resultNext(){
  const a=currentResult
  currentResult=null
  if(a.go)return show('order',a.go,true)
+ if(a.kind==='feed'&&D.junior(s)&&s.guide){
+  const cowId=Number(a.next.split(':')[1])
+  if(D.cow(s,cowId)&&!D.milkInfo(s,cowId).why){
+   // Back from the lesson still leads to the cow, without flashing a
+   // second bucket prompt or repeating the completed breakfast.
+   view={id:'cow',cowId}
+   return beginRound('milk',cowId)
+  }
+ }
  closePanel()
  if(a.where&&!reduced())Valley.burst(a.where,a.float,a.pic)
  act(a.next)
@@ -18597,6 +19041,7 @@ function stopScenes(){
 function startScenes(){
  if(!canDrawScenes())return
  if(view.id==='book')return bookScene()
+ if(view.id==='riddle')return
  if(view.id==='result'&&currentResult?.ending){
   const m=currentResult.ending
   MiniScenes.mount($('#playEnding'),m.kind,m.c,null,m)
@@ -18612,7 +19057,7 @@ function startScenes(){
   if(host&&c){
    host.replaceChildren()
    Encounter.mount(host,c,{barn:asset('barn'),reduce:reduced(),climate:D.sky(s),
-    fed:c.lastFeed===s.day,milked:c.lastMilk===s.day,pet:c.lastCare===s.day,onStroke:id=>sound('moo',id),onPet:id=>careFor(id)})
+    fed:c.lastFeed===s.day,milked:c.lastMilk===s.day,pet:c.lastCare===s.day,tapPet:D.junior(s),onTap:id=>sound('moo',id),onStroke:id=>sound('moo',id),onPet:id=>careFor(id)})
   }
  }
  if(view.id==='reviewPlan'||view.id==='logistics'){
@@ -18628,7 +19073,9 @@ function startScenes(){
  }
  if(view.id==='ride'){
   const params=travelParams(view.job)
-  TripArt.mount($('#travelView'),params)
+  const memory=!!(view.arrived&&params.progress>=1&&!reduced())
+  if(view.job.type==='order'&&D.junior(s))params.destinationArt=asset(window.navigator?.connection?.saveData&&!window.embedded?'stickers-quick':'stickers')
+  TripArt.mount($('#travelView'),memory?{...params,preview:true,hold:false,seconds:1.75}:params)
   if(view.job.tour)Roads.locate(params.progress)
  }
  if(view.id==='outing'){
@@ -18662,7 +19109,10 @@ function lineStep(remainder=false){
  if(left<=0||s.today.minutes>=839)return
  followTime(remainder?left:Math.min(left,s.speed||1),remainder)
  if(!liveView())return
- if(D.now(s)>=j.end||s.today.minutes>=839){render(true);return}
+ if(D.now(s)>=j.end||s.today.minutes>=839){
+  view.arrived=!!(remainder&&view.hold&&view.id==='ride'&&D.junior(s)&&s.guide&&j.type==='order'&&D.now(s)>=j.end)
+  render(true);return
+ }
  const a=view.id==='ride'?travelParams(j):lineParams(j,j.lot.p)
  if(view.id==='ride'){TripArt.update(a);if(j.tour)Roads.locate(a.progress)}
  else LineArt.update(a)
@@ -18719,7 +19169,7 @@ function outing({cowId,place=0}){
   metrics(['Доверие',taken?c.trust+' / 100':c.trust===100?'Полное':'+'+Math.min(a.trust,100-c.trust)],['Опыт','+'+a.xp],['Здоровье',taken||c.health===100||!a.health?c.health+'%':'+'+Math.min(a.health,100-c.health)+'%'])+
   card('<b>К завтрашнему молоку</b>',a.liters?count('Количество','+'+a.liters+' л'):'',a.grade?count('Качество','+'+a.grade):'',a.fat?count('Жирность','+'+num(a.fat)+' п. п.'):'')+
   (taken?'':whyNote(a.why)+small('Одна прогулка в день. Доверие и здоровье растут до 100.')),
-  taken?mainBtn('farm','К стаду'):a.why?mainBtn('cow:'+c.id,'К корове'):mainBtn('stroll','Идем гулять'),D.climate(s).name+' · '+D.climate(s).temp+'°C')
+  taken?mainBtn('farm',kidAction('shed','К стаду')):a.why?mainBtn('cow:'+c.id,'К корове'):mainBtn('stroll',kidAction('star','Идем гулять')),D.climate(s).name+' · '+D.climate(s).temp+'°C')
 }
 
 // The forecast uses the very same copy as the nightly settlement, including
@@ -18995,10 +19445,14 @@ function travelParams(j){
  return {weather:D.sky(s),asset:asset('journey'),variant:j.id%4,...roadStops(j),route:j.route,
   progress:D.clamp((D.now(s)-j.start)/(j.end-j.start),0,1),hold:view.hold||D.now(s)>=j.end,reduce:reduced()}
 }
+function followingStop(j){
+ return j.tour&&s.jobs.find(t=>t.tour?.id===j.tour.id&&t.tour.index===j.tour.index+1&&t.start<=D.now(s))
+}
 function ride({job:j,hold}){
  const {origin,destination,progress}=travelParams(j)
  const done=progress>=1,late=s.today.minutes===839&&!done
- const onward=j.tour&&s.jobs.find(t=>t.tour?.id===j.tour.id&&t.tour.index===j.tour.index+1&&t.start<=D.now(s))
+ const onward=followingStop(j)
+ const guided=D.junior(s)&&s.guide&&j.type==='order'
  const next=onward||activeJobs().find(x=>x.type&&x.start<=D.now(s)&&x.end>D.now(s))
  const money=j.value?count('Сумма заказа',rub(j.value))+small(j.lag?'Оплата в день '+(Math.floor(j.end/840)+1+j.lag)+'.':'Оплата при получении.'):''
  const label=j.type==='sale'||j.mode==='pickup'?'Самовывоз':j.type==='order'?D.paths[j.route][0]:j.type==='milk'?'Молоковоз':j.origin==='field'?'Трактор':j.type==='boxes'?'Развозка':'Закупка'
@@ -19012,10 +19466,11 @@ function ride({job:j,hold}){
   runMap(j,done)+
   (money?card(money,j.batch?count('Качество у получателя',j.batch.quality+(j.batch.loss?' · потеря в пути '+j.batch.loss:'')):''):'')+
   (done?'':link('watch:'+j.id,'Показать на карте')),
-  done?onward?btn('close','Карта')+mainBtn('seeRide:'+onward.id,'Следующая точка · '+safe(onward.name)):
+  done?onward?btn('close','Карта')+mainBtn('seeRide:'+onward.id,kidAction('ride','Следующая точка · '+safe(onward.name))):
+    guided?btn('finance','Итоги рейса')+mainBtn('close',showPicture('shed','На карту')):
     (next?btn((next.type==='make'?'seeLine:':'seeRide:')+next.id,'Дальше'):btn('close','Карта'))+
     mainBtn(endPage,({finance:'К расчетам',orders:'К заказам',farm:'К стаду',factory:'В цех',warehouse:'На склад'})[endPage]):
-   late?mainBtn('end','Итоги дня'):btn('close','Карта')+mainBtn('finishLine','До прибытия'),
+   late?mainBtn('end','Итоги дня'):btn('close','Карта')+mainBtn('finishLine',guided?showPicture('shop','До прибытия'):'До прибытия'),
    (j.tour?'Точка '+(j.tour.index+1)+' из '+j.tour.stores.length+' · ':'')+label+' · '+(j.end-j.start)+' мин')
 }
 
@@ -19359,7 +19814,7 @@ function tour({ids,route,confirm=false}){
  const footer=(a.mode==='pool'?'Машина кооператива':'Свой фургон')+' · '+a.minutes+' мин'
  if(confirm)return sheet('Отправляем фургон?','truck',map+dashboard+compare+flow+
     card(count('Поступит от магазинов',rub(a.revenue)),row('<b>Заработаем</b>',priceText(a.net)),small('За вычетом дороги и себестоимости. Расходы на весь путь спишем при отправке.'))+
-    whyNote(a.why),btn('tourEdit','Изменить')+mainBtn('tourGo','В путь · '+rub(a.freight),!!a.why),footer)
+    whyNote(a.why),btn('tourEdit','Изменить')+mainBtn('tourGo',kidAction('ride','В путь · '+rub(a.freight)),!!a.why),footer)
  const choices=shops.filter(o=>!ids.includes(o.id)).map(o=>{
   const chosen=ids.some(k=>orderFor(k).store===o.store),ok=D.readyToLoad(s,o)
   return line('p'+o.p,stores(o.store).name,pr(o.p).name+' · '+plural(o.q)+(o.accepted?' · Обещали':''),ok?'tourPick:'+o.id:'order:'+o.id,flag(!ok?'Подготовить':chosen?'Заменить':'+ В рейс',ok?'':'yellow'))
@@ -19375,7 +19830,7 @@ function tour({ids,route,confirm=false}){
   (shops.length<2?note('Нужно хотя бы два магазина. Витрины и договоры помогут собрать больше заказов.'):'')+
   small(s.buildings.garage?'Стрелка ↑ поднимает остановку в очереди. На шоссе груз остается холодным.':'До постройки гаража можно совместить заказы «У дома» и «Доброй лавки». Вместе поместится до трех ящиков.')+
   (s.tours?small('Развозок · '+s.tours.count+' · разница с отдельными рейсами '+signed(s.tours.saved)):''),
-  btn('orders','К заказам')+mainBtn('tourReview','Проверить рейс',!!a.why),footer)
+  btn('orders','К заказам')+mainBtn('tourReview',kidAction('map','Проверить рейс'),!!a.why),footer)
 }
 function sendTour(){
  if(view.id!=='tour'||!view.confirm)return
@@ -19494,7 +19949,7 @@ function surplus({n=0}){
   (a.hold?note('Сначала оставим '+a.hold+' л для принятых заказов. Уже готовые ящики и партии в цехе учтены.'):'')+
   (a.why?whyNote(a.why):card(control,'<input id="rawVolume" aria-label="Сколько литров продать" type="range" min="1" max="'+cap+'" value="'+qty+'">',count('После сделки останется',(a.total-qty)+' л'),count('Вы получите',rub(a.value)),count('После вычета затрат',priceText(a.value-a.cost))))+
   small('Сыроварня сегодня берет до '+a.daily+' л. Уже продали '+a.sold+' л. Завтра цена и объем могут измениться.'),
-  btn('factory','В цех')+mainBtn(a.why?'warehouse':'sellMilk:'+qty,a.why?'На склад':'Продать '+qty+' л · '+rub(a.value)))
+  btn('factory','В цех')+mainBtn(a.why?'warehouse':'sellMilk:'+qty,a.why?'На склад':kidAction('bottle','Продать '+qty+' л · '+rub(a.value))))
 }
 function visitSummary(v){
  const person=D.locals[v.who],c=D.cow(s,v.id)
@@ -19601,7 +20056,7 @@ function coachCard(id){
   orders:s.day<4?'Свободный заказ можно пропустить. Если пообещали поставку, проверьте срок. За опоздание есть штраф.':'Сначала выполните обещания. Несколько близких заказов можно объединить в один рейс.',
   warehouse:'Сначала отгружаем партии с коротким сроком. Сегодня последний день? Ищите покупателя до закрытия дня.',
   factory:id==='factory'?productionCoach(view):'',
-  tour:'Добавьте магазины. Если изменить порядок остановок, могут измениться расходы и время в дороге.',
+  tour:view.confirm?'Посмотрите, что останется после оплаты рейса. Если все подходит, отправляйте машину.':view.ids?.length>1?'Магазины уже в маршруте. Можно поменять очередность или сразу проверить рейс.':'Добавьте магазины. Порядок остановок влияет на расходы и время в дороге.',
   market:'Когда у магазина полная полка, он не заказывает товар. Проверьте оптовую цену или дождитесь утра.',
   spot:'Попробуйте снизить цену на пару делений. Сравните, сколько ящиков купят и сколько денег останется.',
   buy:'Недорогой товар может приехать только завтра. Сравните дату поставки со сроком заказа.',
@@ -19614,7 +20069,7 @@ function coachCard(id){
  }
  const message=hints[id]
  if(!message)return ''
- return '<aside class="coach">'+img('guide','')+'<span>'+message+'</span>'+btn('gotIt:'+id,icon('check'),'coach-dismiss',false,'Понятно, больше не показывать этот совет')+'</aside>'
+ return '<aside class="coach">'+friendPortrait()+'<span>'+message+'</span>'+btn('gotIt:'+id,icon('check'),'coach-dismiss',false,'Понятно, больше не показывать этот совет')+'</aside>'
 }
 ;
 /* workshop.js */
@@ -19694,40 +20149,48 @@ function workshop(v){
  const {p,part,track:k,found,done,hint,curd,sample}=v,t=pr(p),id=curd?12:p
  const [pic,question,choices,story,sequence,linkTo]=foodLibrary.notes[id]
  const proto=D.prototypes(s,p,k),a=proto.a
+ const guided=D.junior(s)&&s.guide
  const steps=curd?3:5,labels=['Знакомство','Как это делают',curd?'Готово!':'Поставщики','Два образца','Начать опыт']
  const progress='<div class="recipe-flow">'+Array.from({length:steps},(_,i)=>'<i class="'+(i<=part?'done':'')+'"></i>').join('')+'</div>'
  const heroFood='<div class="dish">'+ingredient(pic)+'<div><b>'+(curd?'Сырок с глазурью':t.name)+'</b>'+small(curd?'Мастерская Ани':t.brand)+'</div></div>'
  const backOne=part>0?btn('labPart:'+(part-1),'Назад'):btn('back','В лабораторию')
- const next=(text,block=false)=>backOne+mainBtn('labPart:'+(part+1),text,block)
+ const next=(text,block=false)=>backOne+mainBtn('labPart:'+(part+1),guided?text+icon('next'):text,block)
  const response=hint?'<div class="recipe-hint" aria-live="polite">'+small(hint)+'</div>':''
  let body='',buttons=''
  if(part===0){
-  body=heroFood+tip(story)+'<h3>'+question+'</h3><div class="food-options">'+foodDeck(choices,0).map(({x,i})=>
+  body=heroFood+(guided?'':tip(story))+'<h3>'+question+'</h3><div class="food-options">'+foodDeck(choices,0).map(({x,i})=>
    btn('labPick:'+i,ingredient(x)+'<b>'+foodLibrary.labels[x]+'</b>','food-card '+(found&&i===0?'right':''),found)).join('')+'</div>'+response+
-   details('Откуда эти сведения',small('Общий принцип из материалов брендов. Вкусы, названия партий, цены и сроки в долине условные. Это игровой пример.')+
+   (guided?tip(story):'')+details('Откуда эти сведения',small('Общий принцип из материалов брендов. Вкусы, названия партий, цены и сроки в долине условные. Это игровой пример.')+
     '<a href="'+linkTo+'" target="_blank" rel="noopener noreferrer">О продукте на сайте бренда ↗</a>'+
     '<a href="https://logikamoloka.ru/science" target="_blank" rel="noopener noreferrer">Как появляются новые продукты ↗</a>')
   buttons=next('Дальше',!found)
  }else if(part===1){
-  body=heroFood+'<h2>Собери цепочку</h2>'+small('Нажимай по порядку, от сырья до готового продукта.')+
+  body=guided?pictureRecipe(id,done,sequence,response):heroFood+'<h2>Собери цепочку</h2>'+small('Нажимай по порядку, от сырья до готового продукта.')+
    '<div class="lab-chain">'+sequence.map((name,i)=>'<span class="'+(i<done?'filled':'')+'"><b>'+(i+1)+'</b>'+(i<done?name:'…')+'</span>').join('')+'</div>'+
    foodDeck(sequence,1).map(({x,i})=>i<done?'':btn('labStep:'+i,x,'quiet')).join('')+response+
    (done===3?tip(curd?'Сырок готов! Под глазурью осталась творожная начинка.':'Отлично! Теперь проверим, что нужно цеху для выпуска.'):'')
-  buttons=next(curd?'Попробовали!':'К поставщикам',done!==3)
+  buttons=next(guided?'Дальше':curd?'Попробовали!':'К поставщикам',done!==3)
  }else if(curd){
   body='<div class="lab-success">'+ingredient(4)+icon('next')+ingredient(5)+'</div><h2>Одна основа, разные продукты</h2>'+small('Творог послужил начинкой для сырка. А из оставшейся сыворотки в долине можно разработать напиток «Актуаль». За этот опыт ничего не списано.')
-  buttons=backOne+mainBtn('lab:9','К напитку')
+  buttons=guided?btn('lab:9','К напитку')+mainBtn('close',kidAction('shed','К карте')):backOne+mainBtn('lab:9','К напитку')
  }else if(part===2){
   body=materialChoice(p)
-  buttons=next('Сравнить образцы')
+  buttons=next(guided?'Сравнить':'Сравнить образцы')
  }else if(part===3){
   const brief={cost:'Магазину нужен самый доступный вариант. У какого образца ниже себестоимость?',quality:'Кафе выбирает по качеству. Какой образец получит более высокую оценку?',life:'Магазин далеко. Какой образец дольше сохранит свежесть?'}[proto.aim]
   const samples=proto.samples.map((z,i)=>btn('tasteTest:'+i,ingredient(pic)+'<strong>'+(i?'Б · Отборный':'А · Обычный')+'</strong>'+
-   small('Себестоимость')+'<b>'+rub(z.cost)+'</b>'+small('Качество')+'<b>'+z.quality+' / 100</b>'+small('Срок')+'<b>'+days(z.life)+'</b>',
-   'food-card sample '+(sample===i?'right':''))).join('')
-  body=tip(brief)+'<div class="food-options samples">'+samples+'</div>'+response+
-   small('По текущей цене '+rub(proto.quote)+' на рынке ждут '+plural(proto.quantity)+'. Цены в долине могут измениться к запуску.'+(proto.approximate?' Недостающее молоко оценили по цене соседей.':''))
-  buttons=next('Проверить выбор',sample===-1)
+   (guided?labCompare(proto,z):small('Себестоимость')+'<b>'+rub(z.cost)+'</b>'+small('Качество')+'<b>'+z.quality+' / 100</b>'+small('Срок')+'<b>'+days(z.life)+'</b>'),
+   'food-card sample '+(sample===i?(guided&&proto.expected>=0&&proto.expected!==i?'retry':'right'):''))).join('')
+  const advice=small('По текущей цене '+rub(proto.quote)+' на рынке ждут '+plural(proto.quantity)+'. Цены в долине могут измениться к запуску.'+(proto.approximate?' Недостающее молоко оценили по цене соседей.':''))
+  body=tip(brief)+'<div class="food-options samples">'+samples+'</div>'
+  if(guided){
+   const diff=Math.abs(proto.samples[1][proto.aim]-proto.samples[0][proto.aim])
+   const delta={life:days(diff),cost:rub(diff),quality:diff+' п.'}
+   const msg=proto.expected===-1?'Оба образца подходят.':(sample>=0?(sample===proto.expected?'Верно! ':'Попробуй еще раз. '):'')+'Разница — '+delta[proto.aim]+'.'
+   body+=small(msg+' Полоски показывают, где больше и где меньше.')+
+    details('Сравнить все свойства',...proto.samples.map((z,i)=>count(i?'Б · Отборный':'А · Обычный',rub(z.cost)+' · '+z.quality+' / 100 · '+days(z.life))),advice)
+  }else body+=response+advice
+  buttons=next(guided?'Проверить':'Проверить выбор',sample===-1)
  }else{
   const right=sample===proto.expected||proto.expected===-1
   const target={cost:'меньше расходов на ящик',quality:'высокую оценку',life:'долгую свежесть'}[proto.aim]
@@ -20179,13 +20642,14 @@ const tales=[
 ]
 const newVisit=()=>['styles','intro','tinyPick','setup','firstCow'].includes(view.id)
 function openingVoice(){
+ if(view.id==='riddle')return puzzleVoice(view)
  if(view.id==='parents')return 'tinyMenu'
  if(view.id==='settings'&&D.junior(s))return 'weekBreak'
  if(view.id==='discoveries'){
   if(view.index===null)return D.discoveries(s).every(Boolean)?'weekDone':'weekPath'
   return discoveryTopics[view.index]?.[2]
  }
- if(view.id==='morning'&&D.junior(s)&&s.day===2&&s.total.ship&&s.cows.length===1)return 'youngGate'
+ if(view.id==='morning'&&D.junior(s)&&s.guide)return s.story?.chosen===null?'juniorStory':guideStep().action==='shop'?'juniorWelcome':'juniorNight'
  if(view.id==='styles')return 'choosePlay'
  if(view.id==='intro')return tales[view.slide][0]
  if(view.id==='tinyPick')return 'tinyPick'
@@ -20236,7 +20700,7 @@ function prefetchScene(id){
 function styles(){
  previewArt('opening')
  return sheet('Как будем играть?','guide',
-  '<div class="mode-hello">'+img('guide','')+'<p>'+AnyaLines.choosePlay+'</p></div>'+
+  '<div class="mode-hello">'+friendPortrait()+'<p>Коровка ждет угощение. А у красного домика можно построить ферму!</p></div>'+
   '<div class="mode-list">'+D.styles.map(k=>{
    const a=plays[k]
    return btn('pickMode:'+k,img(a.icon,'')+'<span><b>'+a.name+'</b>'+small(a.copy)+'</span><strong>'+a.age+'</strong>','mode-pick '+k)
@@ -20251,12 +20715,12 @@ function intro({slide:i,listen,replay}){
  const text=replay?'Вернуться':draft.play==='little'?'Выбрать коровку':'На ферму'
  const nav=tales.map(([name,label,image],n)=>btn('slide:'+n,img(image,'')+'<span>'+['Ферма','Цех','Магазин'][n]+'</span>',(n===i?'here ':n<i?'done ':'')+'tale-stop',false,label)).join('')
  return sheet(title,pic,
-  '<div class="tale-frame tale-'+i+'" role="img" aria-label="'+alt+'"><div class="tale-art"></div>'+
-    '<i></i><i></i><i></i><i></i><i></i></div>'+
-  '<div class="tale-text">'+img('guide','')+'<p aria-live="polite">'+AnyaLines[key]+'</p></div>'+
+  '<button type="button" class="tale-frame tale-'+i+'" data-act="'+(more?'slide:'+(i+1):action)+'" aria-label="'+alt+'. '+(more?'Дальше':text)+'"><span class="tale-art"></span>'+
+    '<i></i><i></i><i></i><i></i><i></i></button>'+
+  '<div class="tale-text">'+friendPortrait()+'<p aria-live="polite">'+AnyaLines[key]+'</p></div>'+
   '<div class="tale-road">'+nav+'</div>'+
   btn('introVoice',icon(listen&&audioOn?'sound':'muted')+(listen&&audioOn?'Читать вслух · вкл.':'Читать вслух · выкл.'),'reading-toggle'),
-  (more?btn(action,replay?'Вернуться':'Пропустить')+mainBtn('slide:'+(i+1),['В цех','В магазин'][i]+icon('next')):mainBtn(action,text+icon('play'))),'Путь молока · '+(i+1)+' из 3')
+  (more?btn(action,replay?'Вернуться':'Пропустить')+mainBtn('slide:'+(i+1),showPicture(i?'ride':'plant',['В цех','В магазин'][i])):mainBtn(action,showPicture(draft?.play==='little'?'stroke':'shed',text))),'Путь молока · '+(i+1)+' из 3')
 }
 function introAction(id,a){
  if(id==='replayIntro')return show('intro',{slide:0,replay:true,listen:audioOn})
@@ -20267,7 +20731,7 @@ function introAction(id,a){
   prefetchScene('barn-small')
   if(a==='little')previewArt('stickers')
   else if(!window.navigator?.connection?.saveData)Terrain.warm(null)
-  return show('intro',{slide:0,listen:draft.narrate&&audioOn})
+  return show('intro',{slide:0,listen:draft.narrate&&audioOn,follow:draft.narrate})
  }
  if(view.id!=='intro')return
  if(id==='slide'){
@@ -20276,6 +20740,7 @@ function introAction(id,a){
   return show('intro',{...view,slide:+a},true)
  }
  if(id==='introVoice'){
+  GameAudio.stopVoice()
   view.listen=!view.listen||!audioOn
   if(view.listen&&!audioOn){
    audioOn=true
@@ -20301,11 +20766,11 @@ function tinyPick(){
  prefetchScene('barn')
  return sheet('Выбери коровку','cow',
   '<div class="tiny-choices">'+[0,1,2].map(i=>btn('tinyCow:'+i,'<span aria-hidden="true" class="pick-paint" style="'+MiniScenes.backdrop(['pasture','field','barn'][i])+'"></span>'+pictureCow(makePortrait(i,i))+'<b>'+D.breeds[i].name+'</b>','tiny-choice')).join('')+'</div>'+
-   '<div class="tale-text">'+img('guide','')+'<p>'+AnyaLines.tinyPick+'</p></div>','','Вместе с малышом')
+   '<div class="tale-text">'+friendPortrait()+'<p>'+AnyaLines.tinyPick+'</p></div>','','Вместе с малышом')
 }
 
 // Guided attention is decorative. No overlay intercepts touches, no clock is started here.
-let cueFrame=0,spokenMap='',previousCue='',firstPrompt=false
+let cueFrame=0,spokenMap='',previousCue=''
 function resetCues(){
  cancelAnimationFrame(cueFrame)
  spokenMap=previousCue=''
@@ -20313,16 +20778,21 @@ function resetCues(){
 }
 function autoRead(key,target){
  if(!audioOn||document.hidden||!Object.hasOwn(AnyaLines,key)||!((s?.mix?.voice??90)>0))return
- GameAudio.speak(key,'',target)
+ readForKids(key,target,true)
 }
-function shortWeek(){return D.junior(s)&&s.guide&&s.day>1&&s.day<=7}
+function juniorDays(){return D.junior(s)&&s.guide&&s.day>1}
 function mapCue(g){
- if(shortWeek()){
+ if(juniorDays()){
   const [act,key]=g.action.split(':')
-  if(act==='build')return key==='lab'?'weekStudy':key==='works'?'weekPlant':'upgrade'
-  if(act==='cow')return D.cow(s,+key)?.lastFeed===s.day?'newMilk':'newFeed'
-  return ({fast:'weekGo',shop:'weekFriends',farm:s.cows.length>1?'weekHerd':'farm',field:'weekHarvest',end:'weekGoodnight',
-   factory:'weekBoxes',batch:'weekBoxes',cookFor:'weekBoxes',spot:'weekSpot',buyPlan:'weekPlan',planner:'weekPlan',lab:'weekRecipe'})[act]
+  if(act==='build')return 'juniorMapBuild'
+  if(act==='lab')return 'juniorMapLab'
+  if(act==='spot'||act==='surplus')return 'juniorMarketPath'
+  if(act==='outing')return 'juniorMapWalk'
+  if(act==='cow')return D.cow(s,+key)?.lastFeed===s.day?'juniorMapMilk':'newFeed'
+  if(['orderRoute','order','tour'].includes(act))return 'juniorRoadDay'
+  if(['factory','batch','cookFor'].includes(act))return 'juniorKitchen'
+  return ({fast:'weekGo',shop:'juniorMapCow',farm:'juniorMapHerd',field:'juniorMapGrass',end:'juniorMapFinish',
+   buyPlan:'juniorNextTask',planner:'juniorNextTask'})[act]||'juniorNextTask'
  }
  if(!g.training)return
  if(g.action==='fast'){
@@ -20331,16 +20801,16 @@ function mapCue(g){
   if(!j.type&&j.id==='barn')return 'newBarn'
   return {milk:'newVan',make:'newLine',boxes:'newBoxRide',order:'newDrive'}[j.type]
  }
- return ['','newFeed','newMilk','newPour','newRoad','','newWin'][g.i]
+ return ['','newFeed',D.junior(s)?'juniorMapMilk':'newMilk','newPour','newRoad','','newWin'][g.i]
 }
 function markMap(step){
  if(root.open||!s||s.booklet)return
- const g=step||guideStep(),point=s.guide&&D.pointsOut(s)&&(g.training||shortWeek())
+ const g=step||guideStep(),point=s.guide&&D.pointsOut(s)&&(g.training||juniorDays())
  previewStep(g)
  $('#task').classList.toggle('take-step',!!point&&!journey)
  previousCue=''
  if(!s.guide||!D.narrates(s)||journey)return
- const key=mapCue(g)||(!g.training&&(s.day<=3||shortWeek())?voiceKey(...g.action.split(':')):'')
+ const key=mapCue(g)||(!g.training&&(s.day<=3||juniorDays())?voiceKey(...g.action.split(':')):'')
  if(!key||!Object.hasOwn(AnyaLines,key))return
  const id=s.day+'-'+g.action+'-'+key
  if(id===spokenMap)return
@@ -20355,17 +20825,76 @@ function pageCue(){
  const bar='.bar .primary:not(:disabled)'
  const cue=(voice,where=bar)=>({voice,where})
  if(view.id==='morning')return cue('')
- if(shortWeek()){
+ if(D.junior(s)){
+  if(optionalTrip()){
+   const help={showcase:'chooseShelf',village:'chooseVillage',cup:'chooseCup',cupPlan:'chooseCup',tasting:'tryRecipes'}
+   return cue(help[view.id]||'chanceHome','.guide-exit')
+  }
+  if(view.id==='orders'&&s.orders.some(o=>o.accepted))return cue('storeChoice')
+  if(view.id==='orders'&&s.orders.length)return cue('offerShop','[data-act^="order:"]')
+  if(view.id==='workshop')return workshopCue(view,cue)
+  if(view.id==='lab')return cue(view.labTip||'juniorLabs')
+  if(view.id==='shop'&&!view.full){
+   const a=D.purchaseInfo(s,view.breed)
+   const choose=D.breeds.findIndex((_,i)=>!D.purchaseInfo(s,i).why)
+   if(a.why&&choose<0)return s.cows.length>=D.beds(s)?cue('juniorShed','[data-act="build:barn"]'):cue('weekReserve','[data-act="close"]')
+   if(a.why)return cue(a.price>s.cash?'juniorBusy':'weekReserve','[data-act="selectCow:'+choose+'"]')
+   return cue('juniorMarket')
+  }
+  if(view.id==='farm'){
+   const cow=D.unmilked(s)[0]
+   if(cow)return cue(s.cows.length>1&&!D.milkInfo(s).why?'juniorHerd':'juniorSelect','[data-act="cow:'+cow.id+'"]')
+   return cue(milkReady()?'juniorToVan':D.raw(s)?'juniorPlantVisit':'newFast')
+  }
+  if(view.id==='event'&&s.story?.chosen===null)return cue('event'+s.story.id,'[data-act="decide:0"]')
+  if(view.id==='eveChoice')return cue('juniorStorySkip')
+  if(view.id==='outing')return s.walk?.day===s.day?cue('juniorBack'):cue('juniorOuting')
+  if(view.id==='finance')return cue('juniorBill')
+  if(view.id==='buy'){
+   const kind=view.kind||'feed',vendor=D.sellers.find(v=>v.id===view.vendor&&v.kinds.includes(kind))||D.sellers.find(v=>v.kinds.includes(kind))
+   if(vendor&&!D.buyInfo(s,vendor.id,kind,view.n||1).why)return cue('juniorSupply')
+  }
+  if(view.id==='spot'&&D.stock(s,view.p??0)){
+   const p=view.p??0,mark=view.markup??0
+   if(!D.spotInfo(s,p,mark,view.release).why)return cue('juniorTrade')
+   if(!D.spotInfo(s,p,-25,view.release).why)return cue('juniorPrice','[data-act="spotBid"]')
+  }
+  if(view.id==='tour'&&view.ids?.length&&!D.tourInfo(s,view.ids,view.route).why)return cue(view.confirm?'juniorTravel':'juniorCheck')
+  if(view.id==='ride'&&view.job?.type==='order'){
+   const j=view.job,done=D.now(s)>=j.end
+   if(done)return cue(followingStop(j)?'juniorNextStop':'juniorReturn')
+   if(s.today.minutes<839)return cue(view.hold?'juniorArrive':'juniorStore')
+  }
+  if(view.id==='factory'){
+   const a=D.plan(s,view.p??0,view.n??1,!!view.select)
+   if(a.why&&view.coopTip)return cue(view.coopTip)
+   if(!a.why)return cue(a.max>1&&!s.buildings.works?'juniorMany':'juniorCrate','[data-act="produce"]')
+  }
+  if(view.id==='order'&&!simpleVisit()){
+   const o=orderFor(view.orderId)
+   if(o&&!D.delivery(s,o,view.mode,view.route).why)return cue('juniorNext','[data-act^="ship:"]:not(:disabled)')
+  }
+  if(view.id==='build'&&view.key&&!D.buildInfo(s,view.key).why)return cue('juniorBuild','[data-act^="buildNow:"]:not(:disabled)')
+  if(view.id==='surplus'&&!D.rawQuote(s).why)return cue('juniorExtra','[data-act^="sellMilk:"]')
+  if(view.id==='result'){
+   const kind=currentResult?.kind
+   if(kind==='feed')return cue('juniorFed')
+   if(kind==='milk')return cue('juniorMilked')
+   if(kind==='load'||kind==='drive')return cue('juniorRide')
+  }
+  if(view.id==='field'&&!s.today.cut&&!D.harvestInfo(s).why)return cue('juniorGrass')
+  if(view.id==='end'&&!D.missingOrders(s).length&&s.day>1&&s.story?.chosen!==null)return cue('juniorRest')
+ }
+ if(juniorDays()){
   switch(view.id){
    case 'shop':return cue('weekReserve','[data-act^="selectCow:"]')
-   case 'farm':return cue(s.cows.length>1?'weekHerd':'farm','[data-act^="cow:"]')
    case 'field':return s.today.cut?cue('field'):cue('weekHarvest')
    case 'orders':return cue('orders','[data-act^="order:"]')
    case 'order':return cue('',bar)
    case 'factory':return cue(D.plan(s,view.p??0,view.n??1).why?'':'weekBoxes',bar)
-   case 'planner':return cue('weekPlan')
+   case 'planner':return cue('juniorPlan')
+   case 'reviewPlan':return cue('juniorConfirm','[data-act="runPlan"]')
    case 'spot':return cue('weekSpot','')
-   case 'lab':return cue(s.research?'':'weekRecipe',s.research?bar:'[data-act^="workshop:"]')
    case 'result':return cue('newFast')
    case 'end':return cue('weekGoodnight',D.missingOrders(s).length?'':bar)
    case 'cow':break
@@ -20377,14 +20906,15 @@ function pageCue(){
   case 'cow':{
    const c=D.cow(s,view.cowId)
    if(!c||c.lastMilk===s.day)return
-   if(c.lastCare!==s.day&&c.lastFeed!==s.day)return cue('newPat','.pet')
+   if(c.lastFeed!==s.day&&s.feed<D.breeds[c.breed].feed)return cue('juniorGrass','[data-act="field"]')
+   if(c.lastCare!==s.day&&c.lastFeed!==s.day)return cue(D.junior(s)?'juniorPet':'newPat','.pet')
    if(c.lastFeed!==s.day)return cue('newBreakfast','[data-act^="mini:feed:"]:not(:disabled)')
    return cue('newMilk','[data-act^="mini:milk:"]:not(:disabled)')
   }
   case 'factory':if(!D.plan(s,view.p??0,view.n??1).why)return cue('newBottle','[data-act="produce"]');return
   case 'order':{
    const o=orderFor(view.orderId)
-   if(o&&!view.expanded&&!D.delivery(s,o,view.mode,view.route).why)return cue('newShip','[data-act^="ship:"]:not(:disabled)')
+   if(o&&!view.expanded&&!D.delivery(s,o,view.mode,view.route).why)return cue(s.today.load[o.id]?'juniorRide':'newShip','[data-act^="ship:"]:not(:disabled)')
    return
   }
   case 'end':if(s.total.ship)return cue('newNight');if(earlyExit())return cue('youngOrder');return
@@ -20398,14 +20928,22 @@ function markSheet(keep){
  const showingIntro=id==='intro'
  const help=isOpening?(showingIntro&&view.replay?false:D.pointsOut(draft)):D.pointsOut(s)
  const target=cue?.where??(isOpening?({intro:'.bar .primary',setup:'.bar .primary',firstCow:'.bar .primary'})[id]:'')
- if(help&&target)panel.querySelector(target)?.classList.add('take-step')
+ if(help&&target){
+  const button=panel.querySelector(target)
+  button?.classList.add('take-step')
+  // On small phones the lesson must stay in view with its picture cards.
+  if(button&&(id==='workshop'||id==='farm'||id==='orders')&&button.closest?.('.content')){
+   const body=panel.querySelector('.content')
+   const a=button.getBoundingClientRect(),b=body.getBoundingClientRect()
+   if(a.bottom>b.bottom-6||a.top<b.top+6)body.scrollTop+=a.top-b.top-Math.max(7,(body.clientHeight-a.height)/2)
+  }
+ }
  const b=panel.querySelector('.head .voice-control')
  const key=b?.dataset.act?.split(':')[1]||openingVoice()
  if(!key||!audioOn)return
- const auto=id==='styles'?(!firstPrompt&&newest()<0):showingIntro?view.listen:
+ const auto=id==='styles'?(!keep&&(newest()<0||D.young(vault.records[newest()]?.state))):showingIntro?view.listen:
   isOpening?draft?.narrate:D.narrates(s)&&!!s&&
    !['profile','about','slots','settings','manual','restore','textFarm','river','cherry'].includes(id)
- if(id==='styles')firstPrompt=true
  const token=id+'/'+key
  if(id==='mini'&&activity){
   if(activity.cues?.has(key))return
@@ -20414,6 +20952,7 @@ function markSheet(keep){
  // Repainting after a slider or a quantity change must not repeat speech.
  if(!auto||keep&&token===previousCue&&id!=='intro')return
  previousCue=token
+ if(id==='riddle'&&view.listen&&!view.done){playPuzzle(true);return}
  autoRead(key)
 }
 
@@ -20433,29 +20972,31 @@ function firstFill(a){
   tip('В магазине ждут один ящик. В нем 20 бутылок по литру. Соседи помогут нам с розливом.')+
   row('<b>Работа цеха</b>',flag(rub(a.fee)))+row('Останется молока','<b>'+a.after+' л</b>')+
   link('fullDetails','Показать все расчеты'),
-  mainBtn('produce','Наполнить ящик · '+rub(a.fee)),'Кооператив')
+  mainBtn('produce',showPicture('pack','Наполнить ящик · '+rub(a.fee))),'Кооператив')
 }
 function firstTripPage(o,a,b){
  return sheet('Везем молоко','truck',
   pictureSum('ride',plural(o.q),'shop',b.name)+
-  tip('Водитель уже выбрал дорогу. Нажми «Отправить» или помоги ему с погрузкой, чтобы поездка обошлась дешевле.')+
+  tip(s.today.load[o.id]?'Все в кузове! Теперь отправим груз в магазин.':'Водитель все сделает сам. Поможешь загрузить ящики? Тогда поездка обойдется дешевле.')+
   row('<b>Магазин заплатит</b>',flag(rub(a.value)))+
   row('Заплатим за рейс','<b>'+rub(a.freight)+'</b>')+
-  (!s.today.load[o.id]?btn('mini:load:'+o.id,icon('play')+' Помочь с погрузкой'):'')+
   link('fullDetails','Выбрать дорогу или сесть за руль'),
-  mainBtn('ship:'+o.id,'Отправить · '+rub(a.freight)),D.paths[a.route][0]+' · приедем к '+eta(a.end))
+  (!s.today.load[o.id]?btn('mini:load:'+o.id,showPicture('pack','Погрузить')):'')+
+  mainBtn('ship:'+o.id,showPicture('ride','Отправить · '+rub(a.freight))),D.paths[a.route][0]+' · приедем к '+eta(a.end))
 }
 function firstEvening(a){
  if(earlyExit())return sheet('Успеем до вечера!','sun',
   tip('Магазин пока ждет молоко. Вернемся на карту? Я покажу, что делать дальше.')+
   pictureSum('pack','1 ящик','shop','Магазин')+link('fullDetails','Все же перейти к итогам'),mainBtn('close','На карту'))
+ previewArt('opening')
  return sheet('Первая доставка!','trophy',
-  morningArt(D.climate(s))+
+  '<div class="tale-frame tale-2 first-stamp" role="img" aria-label="Аня вручает первый ящик магазину"><div class="tale-art"></div><i></i><i></i><i></i><i></i>'+
+  '<span>'+img('trophy','')+'</span></div>'+
   tip('Молоко в магазине! Завтра поглядим, кто еще хочет у нас покупать.')+
   discoveryDoor()+metrics(['Доставили',plural(s.today.sent)],['За день',signed(a.profit)],['В кассе',rub(a.cash)])+
   small('До конца седьмого дня соседи оплачивают половину содержания фермы. Сегодня с нас '+rub(a.overhead)+'.')+
   link('fullDetails','Как получилась эта сумма?'),
-  btn('close','К карте')+mainBtn('tomorrow','Начать день 2'))
+  btn('close','К карте')+mainBtn('tomorrow',showPicture('star','Начать день 2')))
 }
 
 // A short view of the job behind the next highlighted step. A paused
@@ -20556,6 +21097,7 @@ const littleCards=[
 ]
 function sticker(id,label=''){
  previewArt('stickers')
+ if(id==='stroke'&&s?.booklet&&canDrawScenes())return pictureCow(s.cows[0],'idle','cartoon friend-cow')
  const [i]=pantryCards[id]
  if(typeof i==='string')return img(i,'cartoon')
  return '<i class="cartoon" data-toy="'+pantryCards[id][1]+'" '+(label?'role="img" aria-label="'+safe(label)+'"':'aria-hidden="true"')+
@@ -20564,13 +21106,13 @@ function sticker(id,label=''){
 function bookCard(s){
  const a=s.booklet,page=a.page,key=D.littleChoice(s)
  const info={
-  recipe:['Что приготовим?','tinyShelf',0],stroke:[cowName(s.cows[0]),'newPat',0],
+  recipe:['Что приготовим?',wishVoice(s),0],stroke:[cowName(s.cows[0]),'littleGuide',0],
   hay:['Завтрак','tinyHay',0],treat:['Угощение',key==='apple'?'tinyApple':'tinyCarrot',0],
   wash:['Чистые руки','tinyWash',1],milk:['Кап-кап!','tinyMilk',1],
   berry:['Новый вкус',({1:'tinyStrawberry',10:'tinyPeach',11:'tinyCherry'})[a.p],2],
   fill:[a.p?'По стаканчикам':'По бутылочкам',a.p?'tinyCup':'tinyBottle',2],
   pack:['Загрузим ящик','tinyTruck',3],ride:['Поехали!','tinyGo',3],shop:['К магазину!','tinyShop',3],
-  star:['Спасибо!',s.day===1?'tinyStar':'tinyThanks',4]
+  star:[s.day===littleCards.length?'Альбом собран!':'Спасибо!',wishVoice(s,true),4]
  }[page]
  return {page,key,title:info[0],voice:info[1],phase:info[2]}
 }
@@ -20587,11 +21129,11 @@ function book(){
  const a=s.booklet,{page,key,title,voice,phase}=bookCard(s)
  const choose=(id,label,inside='',extra='')=>btn('touch:'+page+':'+id,inside||sticker(id),'play-object '+extra+
   (D.pointsOut(s)&&id===key?' pick-this':''),false,label||pantryCards[id][1])
- const album=littleCards[(s.day-1)%littleCards.length]
- const path=['stroke','bucket','bottle','ride','star'].map((icon,i)=>'<div class="'+(i===phase?'now':i<phase?'visited':'soon')+'">'+sticker(icon)+'</div>').join('')
+ const album=littleCards[s.day-1]
+ const path=['stroke','bucket',a.p&&page!=='recipe'?fruitFor(a.p):'bottle','ride','star'].map((pic,i)=>'<div class="'+(i===phase?'now':i<phase?'visited':'soon')+'">'+sticker(pic)+'</div>').join('')
  let play='',stage='<div id="bookCloseup"></div>'
  if(page==='recipe'){
-  stage='<div class="tale-frame tale-1"><div class="tale-art"></div></div>'
+  stage=D.littleWish(s)===null?'<div class="tale-frame tale-1"><div class="tale-art"></div></div>':littleRequest(D.littleWish(s))
   play=D.tinyRecipes(s).map(p=>choose(p,pr(p).name,p===0?sticker('bottle'):sticker(({1:'strawberry',10:'peach',11:'cherry'})[p]),'fruit-choice')).join('')
  }else if(page==='treat'||page==='berry'){
   const items=page==='berry'?['strawberry','peach','cherry']:['apple','carrot','hay']
@@ -20601,35 +21143,48 @@ function book(){
   play=[0,1,2].map(n=>{
    const id=(milk?'drop':'cup')+n,done=!!(a.touched&1<<n)
    const label=milk?'Капля молока':a.p?'Стаканчик':'Бутылка'
-   const content=milk?sticker('wash'):a.p?img('p'+a.p,'cartoon'):sticker('bottle')
+   const content=milk?sticker('wash'):tinyVessel(a.p,n,done)
    return done?'<span class="play-object collected'+(milk?' milk-drop':'')+'">'+content+'<b>'+icon('check')+'</b></span>':choose(id,label+' '+(n+1),content,milk?'milk-drop':'to-fill')
   }).join('')
  }else if(page==='star'){
-  stage='<div class="tale-frame tale-2"><div class="tale-art"></div></div>'+
-   btn('stickers:'+((s.day-1)%littleCards.length),sticker(album[0]),'won-sticker',false,'Посмотреть наклейку')
+  stage=(a.p?onCounter(a.p):'<div class="tale-frame tale-2"><div class="tale-art"></div></div>')+
+   (album?btn('stickers:'+(s.day-1),sticker(album[0]),'won-sticker',false,'Посмотреть наклейку'):
+    btn('stickers',img('journal','cartoon'),'won-sticker',false,'Открыть альбом'))+
+   (D.littleWish(s)===a.p?'<span class="wish-met" aria-hidden="true">'+icon('heart')+'</span>':'')
   play=choose('star','Играть дальше')
+ }else if(page==='wash'){
+  stage=cleanHands()
+  play=choose(page)
+ }else if(page==='pack'){
+  play=choose('pack','Положить ящик в грузовик',tinyFreight(a.p))
  }else play=choose(page)
+ // The large drawing and the object below it refer to the same step.
+ // A food choice is deliberate. The scene can only repeat its instruction.
+ const direct=['wash','milk','fill','pack','ride','shop'].includes(page)
+ if(direct)stage+=btn('sceneKid:'+page,'','scene-hit',false,({wash:'Помыть руки',milk:'Собрать каплю',fill:'Наполнить',pack:'Погрузить ящик',ride:'Поехать',shop:'Доставить'})[page])
+ if(['treat','berry','recipe'].includes(page))stage+=btn('helpBook','','scene-hit',false,'Подскажи еще раз')
  const hint=AnyaLines[voice]
- return bookHead(title,voice,'День '+s.day+' · '+(phase===4?'Наклейка':D.seasons[D.sky(s).season]))+
+ return bookHead(title,voice,'День '+s.day+' · '+(phase===4?album?'Наклейка':'Доставка':D.seasons[D.sky(s).season]))+
   '<div class="content book-page page-'+page+'">'+
    '<div aria-hidden="true" class="book-road">'+path+'</div>'+
    '<div class="book-scene">'+stage+(page==='stroke'&&D.pointsOut(s)?'<span class="stroke-demo" aria-hidden="true">'+icon('heart')+'</span>':'')+'</div>'+
-   '<div class="tale-text">'+img('guide','')+'<p role="status">'+hint+'</p></div>'+
-   '<div class="toy-box">'+play+'</div></div>'
+   '<div class="tale-text">'+btn('helpBook',img('guide',''),'book-friend',false,'Аня, подскажи!')+'<p role="status">'+hint+'</p></div>'+
+   '<div class="toy-box">'+(page==='star'?puzzleDoor():'')+play+'</div></div>'
 }
 function bookScene(){
  const {page}=bookCard(s),host=$('#bookCloseup'),a=s.booklet
+ if(['hay','treat','berry','pack','ride','wash','milk','fill','shop'].includes(page))bookGestures(page)
+ if(page==='wash')prefetchScene('creamery')
  if(!host)return
- if(['hay','treat','berry','pack','ride'].includes(page))bookGestures(page)
  const c=s.cows[0],weather=D.sky(s),reduce=reduced()
  if(page==='treat')prefetchScene('yard-seasons')
- if(page==='wash')prefetchScene('creamery')
  if(page==='fill')prefetchScene('journey')
+ if(a.p&&page==='pack')prefetchScene('mini-town')
  if(['stroke','hay','treat','wash'].includes(page)){
   host.className='visit-animal'
   Encounter.mount(host,c,{barn:asset('barn'),reduce,climate:weather,
    fed:page==='wash',pet:page!=='stroke',milked:false,onStroke:()=>sound('moo',c.id),
-   onPet:()=>bookTouch(page,'stroke')})
+   onPet:()=>bookTouch(page,'stroke'),tapPet:page==='stroke',onTouch:()=>{if(page==='hay')bookTouch(page,'hay')}})
  }else if(page==='milk'){
   const ctx={cow:c,seed:s.seed,day:s.day,weather,sky:t=>D.sky(s,t),yard:asset('yard-seasons'),reduced:reduce,tiny:true}
   MiniScenes.visitMilk(host,ctx,a.n)
@@ -20640,7 +21195,7 @@ function bookScene(){
   host.className='book-journey'
   const trip=page==='shop'
   TripArt.mount(host,{asset:asset('journey'),weather,kind:'order',route:weather.rain?'safe':'short',
-   origin:'Цех',destination:'Магазин',variant:(s.day-1)%4,progress:trip?1:0,preview:trip,hold:!trip,reduce,seconds:4})
+   origin:'Цех',destination:'Магазин',destinationArt:asset(window.navigator?.connection?.saveData&&!window.embedded?'stickers-quick':'stickers'),variant:(s.day-1)%4,progress:trip?1:0,preview:trip,hold:!trip,reduce,seconds:4})
  }
 }
 function bookTouch(page,name){
@@ -20648,25 +21203,24 @@ function bookTouch(page,name){
  const id=page==='recipe'?+name:name
  if(!D.littleAction(s,id)){
   if(page==='milk'||page==='fill')return
-  const el=panel.querySelector('.play-object.pick-this')
-  if(!reduced())el?.animate?.([{transform:'rotate(-7deg)'},{transform:'rotate(7deg)'},{transform:'rotate(0)'}],{duration:420})
-  sound('try')
-  if(D.narrates(s))autoRead('tinyWrong','speak:'+bookCard(s).voice)
-  return
+  return bookRetry(id)
  }
  const effect=({stroke:'moo',hay:'chew',treat:'chew',wash:'wash',milk:'milk',berry:'pop',fill:'bottle',pack:'crate',ride:'drive',shop:'shop',star:'chime',recipe:'page'})[page]
  sound(effect,s.cows[0].id)
+ if(page==='milk'||page==='fill')sound('count',s.booklet.n||3)
  persist()
  const same=page===s.booklet.page
  render(same)
- const effectPic=page==='wash'?'wash':page==='hay'||page==='treat'||page==='berry'?id:page==='milk'&&!same?'bucket':page==='fill'&&!same?'pack':null
+ if(same)countToThree(page,id)
+ const effectPic=page==='pack'?'pack':page==='wash'?'wash':page==='hay'||page==='berry'?id:page==='milk'&&!same?'bucket':page==='fill'&&!same?'pack':null
  if(effectPic&&!reduced()&&canDrawScenes()){
   const el=document.createElement('span')
-  el.className='book-reply';el.innerHTML=sticker(effectPic);el.setAttribute('aria-hidden','true')
+  el.className='book-reply reply-'+page
+  el.innerHTML=effectPic==='pack'?tinyFreight(s.booklet.p,'reply'):page==='wash'?soapBubbles():sticker(effectPic);el.setAttribute('aria-hidden','true')
   panel.querySelector('.book-scene').append(el)
-  el.addEventListener('animationend',()=>el.remove(),{once:true})
+  el.addEventListener('animationend',e=>{if(e.target===el)el.remove()})
  }
- if(page==='stroke'||page==='hay'||page==='treat')Encounter.nuzzle(s.cows[0].id)
+ if(page==='stroke'||page==='hay')Encounter.nuzzle(s.cows[0].id)
 }
 function stickers(){
  const earned=D.sum(s.booklet.delivered,n=>n)
@@ -20786,10 +21340,17 @@ function gridDelta(delta){
  if(!delta)return 'Базовая цена'
  return delta<0?'Экономия '+rub(-delta):'Доплата '+rub(delta)
 }
-function gridDoor(a,p,n){
+function gridDoor(a,p,n,select=false){
  if(!D.expert(s))return ''
  const t=s.today
  const flexible=t.made&&t.grid&&t.grid!=='flat'&&D.capacity(s)>t.made
+ if(a?.grid&&!t.made){
+  const choices=D.tariffs.map(key=>D.tariffInfo(s,key,p,n,select)).filter(x=>!x.why).sort((x,y)=>x.fee-y.fee)
+  const best=choices[0],save=a.grid.fee-best.fee
+  const lead=gridNames[t.grid||'flat']+' · '+rub(a.grid.fee)
+  const hint=save>0?'«'+gridNames[best.key]+'» на '+rub(save)+' дешевле.':'Можно сравнить по часам.'
+  return line('sun',lead,'Розлив · '+plural(n)+'. '+hint,'power',flag('Тарифы'))
+ }
  const tail=t.made?'Сегодня · '+gridDelta(t.energyDelta||0)+'. '+(flexible?'Сравните время следующего розлива.':'Можно выбрать тариф на завтра.'):
   a?.grid?'За '+plural(n)+' · '+gridDelta(a.grid.delta)+'. Изменить можно до первого розлива.':'Утверждаем до первого розлива.'
  return line('sun','Тариф · '+gridNames[t.grid||'flat'],tail,t.made&&!flexible?'power:next':'power',flag(t.made?flexible?'По часам':'На завтра':'Выбрать'))
@@ -20848,14 +21409,18 @@ function powerPage({later,key,p,n,select,wait}){
   return btn('tariff:'+k,'<span><b>'+gridNames[k]+'</b>'+small(summary)+'</span>'+
    (key===k?icon('check'):x.why?icon('lock'):''),'trip-option '+(key===k?'selected':''),!!x.why)
  }).join('')
- const times=later?[0,180,300,480,600,765]:[s.today.minutes,...[120,180,240,300,360,420,480,540,630,720,780].filter(m=>m>s.today.minutes+7)]
+ const times=later?[0,180,300,480,600,765]:D.gridTimes(s)
  const waiting=wait&&!later&&D.gridAhead(s,key,p,n,select,wait)
+ const cheap=!later&&!waiting&&D.cheaperSlot(s,key,p,n,select)
+ const offer=cheap?line('sun',formatTime(cheap.minute)+' · на '+rub(cheap.save)+' дешевле',
+  'Розлив за '+num(cheap.fee)+' вместо '+num(a.fee)+' ₽. На складе к '+eta(cheap.finish)+'.',
+  'gridSelect:'+cheap.minute,flag('Сравнить'),'power-offer'):''
  const current=!!locked&&!later
  const extra=waiting?waiting.grid.fee-a.fee:0
  const preview=waiting?'<div class="card" id="time-quote">'+
   row('<b>Начать в '+formatTime(waiting.grid.minute)+'</b>',flag(rub(waiting.grid.fee)))+
   small(extra<0?'Дешевле на '+rub(-extra)+' по сравнению с запуском сейчас.':extra?'Дороже на '+rub(extra)+' по сравнению с запуском сейчас.':'Цена не изменится.')+
-  (waiting.why?note(waiting.why,'warn'):small('Ящики будут на складе к '+eta(waiting.finish)+'. Оставьте время на рейс.'))+
+  (waiting.why?note(waiting.why,'warn'):small('Партия будет на складе к '+eta(waiting.finish)+'. '+(waiting.finish>=s.day*840?'Сегодня отправить не успеете.':'До вечера останется '+(s.day*840-waiting.finish)+' мин. Проверьте, хватит ли на рейс.')))+
   small('Нажмите «Дождаться», чтобы перевести часы. '+(waiting.pending?'Начатые дела продолжатся. ':'')+
     (waiting.auto?'Помощники запустят еще '+plural(waiting.auto)+'. ':'')+'Розлив этой партии подтвердите отдельно.')+'</div>':''
  const schedule=times.map(m=>{
@@ -20871,7 +21436,7 @@ function powerPage({later,key,p,n,select,wait}){
   (current?small('Первая партия закрепила тариф до вечера. Можно выбрать время или тариф на завтра.'):'')+
   (later?small('Пример для одного ящика в 08:00. После события погода и цены могут измениться.'):row('<b>'+plural(n)+' · '+pr(p).name+'</b>',flag(formatTime(morning))))+
   (current?row('<b>Тариф · '+gridNames[key]+'</b>',flag('До вечера')):'<div class="grid-choices">'+chooser+'</div>')+
-  tip(explain[key])+
+  offer+tip(explain[key])+
   (!later?card(count('Базовый розлив',rub(a.regular)),count('С тарифом',rub(a.fee)),small('Включая ваши запасы сырья для цеха. Цена розлива не опустится ниже 35 ₽ за ящик.')):'')+
   (key==='flat'?'':'<h2>Разница в цене за ящик</h2>'+
    small((later?'':'Выберите время для сравнения. ')+ 'Минус означает скидку. Аренда в таблицу не входит.')+
@@ -21178,10 +21743,449 @@ function kitchenAction(id,a,b){
  }
 }
 ;
+/* companion.js */
+// Family guidance belongs to the open screen. A recorded sentence may turn a
+// story page, never pay a bill, move time on the farm or earn a reward.
+let companionDelay=0,companionToken=0
+function stopCompanion(){
+ clearTimeout(companionDelay)
+ companionToken++
+}
+function afterStory(f,delay=530){
+ const token=companionToken,at=view
+ clearTimeout(companionDelay)
+ companionDelay=setTimeout(()=>{
+  if(token===companionToken&&root.open&&view===at&&!document.hidden&&audioOn&&!GameAudio.reading())f()
+ },delay)
+}
+function readForKids(k,target='speak:'+k,force=false){
+ const current=view
+ if(current.id==='book')panel.querySelector('.puzzle-door')?.classList.remove('invite')
+ if(current.id==='styles'&&k==='choosePlay'){
+  const cards=panel.querySelectorAll('.mode-pick')
+  const cue=i=>Array.from(cards).forEach((el,n)=>el.classList.toggle('introducing',n===i))
+  const cancel=GameAudio.reading()===k&&!force
+  cue(cancel?-1:0)
+  return GameAudio.speak(k,'',target,()=>{
+   if(current!==view||!root.open)return
+   cue(1)
+   GameAudio.speak('pickJunior','',target,()=>cue(-1))
+  },force)
+ }
+ if(current.id==='event'&&D.junior(s)&&s.guide&&s.story?.chosen===null&&k.startsWith('event')){
+  return GameAudio.speak(k,'',target,()=>afterStory(()=>{
+   if(s.story?.chosen===null)GameAudio.speak('juniorEvent','',target)
+  }),force)
+ }
+ if(current.id==='book'&&s?.booklet?.page==='star'&&s.day>1&&D.narrates(s)){
+  return GameAudio.speak(k,'',target,()=>afterStory(()=>{
+   const door=panel.querySelector('.puzzle-door')
+   if(!door||s.booklet.page!=='star')return
+   door.classList.add('invite')
+   GameAudio.speak('guessGo','',target,()=>door.classList.remove('invite'))
+  }),force)
+ }
+ if(current.id==='intro'&&current.listen&&current.follow){
+  return GameAudio.speak(k,'',target,()=>{
+   if(current===view&&root.open&&view.follow&&view.listen)afterStory(()=>{
+    if(view.slide<2)introAction('slide',view.slide+1)
+    else if(!view.replay)introAction('introDone')
+   })
+  },force)
+ }
+ return GameAudio.speak(k,'',target,null,force)
+}
+function speakAgain(key){
+ stopCompanion()
+ if(view.id==='event'&&GameAudio.reading()==='juniorEvent')return GameAudio.stopVoice()
+ if(key==='startMenu'&&!home.hidden&&!root.open)return readForKids(newest()<0?'coverStart':'coverMore','speak:startMenu')
+ if(view.id==='riddle'&&key==='soundGame')return playPuzzle(true)
+ if(view.id==='book'&&GameAudio.reading()==='guessGo'){
+  GameAudio.stopVoice()
+  panel.querySelector('.puzzle-door')?.classList.remove('invite')
+  return
+ }
+ if(view.id==='styles'&&GameAudio.reading()==='pickJunior'){
+  GameAudio.stopVoice()
+  panel.querySelector('.introducing')?.classList.remove('introducing')
+  return
+ }
+ return readForKids(key)
+}
+function showPicture(kind,label,cls='kid-pic'){
+ return '<span aria-hidden="true" class="'+cls+'">'+(kind in pantryCards?sticker(kind):img(kind,''))+'</span><span>'+label+'</span>'
+}
+function kidAction(pic,label){
+ return D.junior(s)&&s.guide?showPicture(pic,label):label
+}
+function homeFriend(){
+ if(home.hidden||root.open)return
+ sound('moo',1)
+ const b=$('#helloCow')
+ if(!reduced()&&b?.animate){
+  const h=document.createElement('i')
+  h.innerHTML=icon('heart');b.append(h)
+  h.animate([{transform:'translateY(0) scale(.6)',opacity:0},{opacity:1,offset:.25},{transform:'translateY(-76px) scale(1.2) rotate(10deg)',opacity:0}],{duration:1100}).onfinish=()=>h.remove()
+ }
+ if(audioOn&&!GameAudio.reading())GameAudio.speak(newest()<0?'coverStart':'coverMore','','speak:startMenu')
+}
+
+// Optional listening or picture games, reached from the earned sticker.
+// The same persisted end page remains available on reload and after leaving.
+const clueSounds={stroke:'clueMoo',ride:'beep',wash:'wash'}
+function puzzleVoice(v){
+ if(!v.done)return v.listen?'soundGame':'shapeGame'
+ return v.listen?({stroke:'soundCow',ride:'soundVan',wash:'soundDrop'})[v.correct]:'shapeYes'
+}
+function openPuzzle(round){
+ if(!s?.booklet||s.booklet.page!=='star')return
+ const content=D.littlePuzzle(s,round,audioOn&&GameAudio.canPlay())
+ show('riddle',{round,...content},true)
+ if((!D.narrates(s)||s.mix?.voice===0)&&content.listen)playPuzzle(false)
+}
+function revealPuzzle(v){
+ if(v!==view||!root.open||v.id!=='riddle'||!v.listen||v.done)return
+ GameAudio.stopVoice()
+ show('riddle',{...v,listen:false},true)
+}
+function playPuzzle(say){
+ const v=view
+ if(v.id!=='riddle'||!v.listen||v.done)return
+ const play=()=>{
+  if(view!==v||!root.open||document.hidden||!audioOn)return
+  const b=panel.querySelector('.listen-toy')
+  GameAudio.effect(clueSounds[v.correct],1,()=>revealPuzzle(v))
+  if(b&&!reduced())b.animate?.([{scale:1},{scale:1.09},{scale:1},{scale:1.07},{scale:1}],{duration:790})
+ }
+ if(say&&(s.mix?.voice??90)>0)GameAudio.speak('soundGame','','speak:soundGame',play,true,play)
+ else{GameAudio.stopVoice();play()}
+}
+function puzzleAction(id,k){
+ if(!s?.booklet||s.booklet.page!=='star')return
+ if(id==='riddle'&&view.id==='book')return openPuzzle(0)
+ if(view.id!=='riddle')return
+ if(id==='nextPuzzle'&&view.done)return openPuzzle(view.round+1)
+ if(id==='finishPuzzle'){
+  view={id:'book'}
+  return bookTouch('star','star')
+ }
+ if(id==='hearPuzzle')return playPuzzle(false)
+ if(id==='showClue')return revealPuzzle(view)
+ if(id!=='solve'||view.done||!view.choices.includes(k))return
+ if(k!==view.correct){
+  const correct=panel.querySelector('[data-act="solve:'+view.correct+'"]')
+  const wrong=panel.querySelector('[data-act="solve:'+k+'"]')
+  sound('try')
+  wrong?.classList.add('tried')
+  if(D.pointsOut(s))correct?.classList.add('pick-this')
+  if(view.listen)playPuzzle(false)
+  else if(D.narrates(s))autoRead('guessAgain')
+  return
+ }
+ sound('chime')
+ show('riddle',{...view,done:true},true)
+}
+function puzzleDoor(){
+ return btn('riddle',icon('star')+'<span>Угадайка</span>','puzzle-door',false,'Поиграть в угадайку')
+}
+function riddlePage(v){
+ const key=puzzleVoice(v)
+ const slot=v.done?'<div class="riddle-win">'+sticker(v.correct)+icon('check')+'</div>':
+  v.listen?btn('hearPuzzle',icon('sound'),'listen-toy',false,'Слушать еще раз')+
+   btn('showClue','<svg viewBox="0 0 32 32" aria-hidden="true"><path fill="white" stroke="currentColor" stroke-width="2.7" d="M2 16Q16 -4 30 16Q16 36 2 16Z"/><circle cx="16" cy="16" r="6" fill="currentColor"/><circle cx="18" cy="14" r="2" fill="white"/></svg>','peek-toy',false,'Показать картинку вместо звука'):
+   '<div class="match-toy">'+sticker(v.correct)+'</div>'
+ const row=v.done?btn('nextPuzzle',icon('star')+' Еще раз','primary',false,'Еще одна загадка'):
+  v.choices.map(item=>btn('solve:'+item,sticker(item),'play-object',false,pantryCards[item][1])).join('')
+ return bookHead(v.done?'Получилось!':'Угадайка',key,v.listen?'По звуку':'По картинке','returnBook')+
+  '<div class="content puzzle-page"><div class="clue-stage">'+slot+'</div>'+
+   '<div class="tale-text">'+friendPortrait()+'<p role="status">'+AnyaLines[key]+'</p></div>'+
+   '<div class="toy-box">'+row+'</div></div>'+
+  '<div class="bar">'+btn('returnBook',showPicture('stroke','К наклейке'))+
+  btn('finishPuzzle',showPicture('star','Дальше'),'quiet',false,'Играть дальше')+'</div>'
+}
+
+// A single hint is tied to the current page. A child can get it immediately
+// from the portrait or keep playing without waiting for the end of a line.
+function bookHint(){
+ const {page,key}=bookCard(s)
+ if(!D.pointsOut(s))return
+ const answer=panel.querySelector('.toy-box button[data-act="touch:'+page+':'+key+'"]')
+ if(answer)answer.classList.add('pick-this','help-now')
+ else panel.querySelectorAll('.fruit-choice').forEach(b=>b.classList.add('choose-one'))
+}
+function helpBook(){
+ stopCompanion()
+ bookHint()
+ const k=bookCard(s).voice
+ if(audioOn)readForKids(k,'speak:'+k,true)
+}
+function bookRetry(id){
+ const {page,voice}=bookCard(s)
+ const tile=Array.from(panel.querySelectorAll('.toy-box button')).find(b=>b.dataset.act==='touch:'+page+':'+id)
+ if(!tile)return
+ sound('try')
+ tile.classList.add('tried')
+ bookHint()
+ if(!GameAudio.reading()&&D.narrates(s)){
+  const before=view
+  GameAudio.speak('tinyWrong','','speak:'+voice,()=>{
+   if(before===view&&root.open&&s.booklet.page===page&&!document.hidden)autoRead(voice)
+  })
+ }
+}
+function countToThree(page,id){
+ if(!['milk','fill'].includes(page))return
+ const a=s.booklet
+ const filled=panel.querySelectorAll('.toy-box .play-object')[+id.slice(-1)]
+ filled?.classList.add('just-filled')
+ if(!D.narrates(s)||!audioOn)return
+ const k=(page==='milk'?'count':a.p?'cup':'bottle')+(a.n===1?'Next':'Last')
+ afterStory(()=>readForKids(k,'speak:'+bookCard(s).voice),GameAudio.reading()?3300:1900)
+}
+function fruitFor(p){return ({1:'strawberry',10:'peach',11:'cherry'})[p]}
+// A transparent vessel, its fill and its lid are independent. The number in
+// the illustration always comes from the three touch bits, including reloads.
+function tinyVessel(p,n,done){
+ const label=p?fruitFor(p):'bottle'
+ const c=['#208b42','#e15065'][+!!p]
+ const milk=({1:'#ffb9c4',10:'#ffd088',11:'#ec98aa'})[p]||'#fffef0'
+ const outline=p?'M14 24 Q50 30 86 24 L78 83 Q76 94 50 94 Q24 94 22 83 Z':'M36 13 V24 C36 34 24 34 24 50 V82 Q24 93 39 93 H61 Q76 93 76 82 V50 C76 34 64 34 64 24 V13Z'
+ const id='vessel-'+n
+ return '<span class="jar" aria-hidden="true">'+
+  '<svg viewBox="0 0 100 100" fill="none"><defs><clipPath id="'+id+'"><path d="'+outline+'"/></clipPath>'+
+  '<linearGradient id="'+id+'-light"><stop stop-color="#608893" stop-opacity=".58"/><stop offset=".2" stop-color="#fff"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/><stop offset=".83" stop-color="#5b838c" stop-opacity=".19"/><stop offset="1" stop-color="#fff"/></linearGradient></defs>'+
+  '<ellipse cx="50" cy="92" rx="31" ry="5" fill="#6f462d" opacity=".22"/>'+
+  '<path d="'+outline+'" fill="#c9edfa" fill-opacity=".6"/>'+
+  (done?'<g clip-path="url(#'+id+')"><path d="M10 30 Q30 25 50 30 T92 30 V96 H10Z" fill="'+milk+'" class="jar-liquid"/></g>':'')+
+  '<path d="'+outline+'" fill="url(#'+id+'-light)" stroke="#59818c" stroke-width="2"/>'+
+  (done?'<rect x="'+(p?9:31)+'" y="'+(p?15:5)+'" width="'+(p?82:38)+'" height="12" rx="4" fill="'+(p?milk:c)+'" stroke="'+(p?'#9a4e44':'#236124')+'" stroke-width="2"/>'+
+  '<path d="'+(p?'M15 19H73':'M35 9H55')+'" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".74"/>':
+  '<ellipse cx="50" cy="'+(p?24:13)+'" rx="'+(p?36:15)+'" ry="'+(p?6:4)+'" fill="#99c4d7" stroke="#578490" stroke-width="2"/>')+
+  (p?'':'<path d="M25 51Q50 55 75 51 V73 Q50 77 25 73Z" fill="#79b63a"/><path d="M50 55Q35 71 50 71 Q65 71 50 55Z" fill="#fff"/>')+
+  '<path d="'+(p?'M23 35L27 64':'M38 33Q31 38 31 46')+'" stroke="white" opacity=".89" stroke-width="4" stroke-linecap="round"/></svg>'+
+  (p?sticker(label):'')+'</span>'
+}
+function tinyFreight(p,prefix='pack'){
+ if(!p)return sticker('pack')
+ return '<span class="fruit-crate" aria-hidden="true">'+[0,1,2].map(i=>tinyVessel(p,prefix+i,true)).join('')+
+  '<i>'+sticker(fruitFor(p))+'</i></span>'
+}
+function soapBubbles(){
+ return '<span aria-hidden="true" class="soap-bubbles">'+Array.from({length:8},(_,i)=>'<i style="--j:'+i+'"></i>').join('')+'</span>'
+}
+
+function cleanHands(){
+ return `<div class="wash-station" aria-hidden="true"><svg viewBox="0 0 360 168" fill="none" role="presentation">
+  <defs>
+   <linearGradient id="tiles" x2="0" y2="1"><stop stop-color="#66bebe"/><stop offset="1" stop-color="#a7ded2"/></linearGradient>
+   <linearGradient id="skin"><stop stop-color="#df8353"/><stop offset=".22" stop-color="#ffb579"/><stop offset=".85" stop-color="#ffd598"/><stop offset="1" stop-color="#ffba78"/></linearGradient>
+   <linearGradient id="metal"><stop stop-color="#517991"/><stop offset=".4" stop-color="#faf9e8"/><stop offset=".75" stop-color="#b5d4dc"/><stop offset="1" stop-color="#50778a"/></linearGradient>
+   <linearGradient id="basin" x2="0" y2="1"><stop stop-color="#5799b1"/><stop offset=".8" stop-color="#d5f6eb"/><stop offset="1" stop-color="#faffff"/></linearGradient>
+   <pattern id="tile" width="45" height="40" patternUnits="userSpaceOnUse"><rect width="45" height="40" fill="url(#tiles)"/><rect x="1" y="1" width="43" height="38" rx="5" stroke="#e7f8f0" stroke-width="2"/><path d="M6 13V8Q6 5 9 5H27" stroke="white" opacity=".46" stroke-width="3"/></pattern>
+  </defs>
+  <rect width="360" height="168" fill="url(#tile)"/>
+  <path d="M0 76H360V168H0Z" fill="#e3b87e"/>
+  <path d="M0 77H360M0 100H360M0 125H360" stroke="#b08155" stroke-width="2"/>
+  <ellipse cx="180" cy="127" rx="135" ry="46" fill="#5c431e" opacity=".26"/>
+  <ellipse cx="180" cy="124" rx="135" ry="46" fill="#dcf5ea" stroke="#86b5af" stroke-width="4"/>
+  <ellipse cx="180" cy="119" rx="119" ry="34" fill="url(#basin)" stroke="#fcfffd" stroke-width="7"/>
+  <g stroke="#48738c" stroke-linejoin="round" stroke-width="2">
+   <ellipse cx="120" cy="85" rx="21" ry="6" fill="url(#metal)"/>
+   <path d="M108 85V45C108 0 191 0 191 45V53H168V45C168 27 132 27 132 45V85Q120 88 108 85Z" fill="url(#metal)"/>
+   <path d="M117 46Q121 18 157 23" stroke="white" stroke-linecap="round" stroke-width="5"/>
+   <rect x="165" y="46" width="29" height="10" rx="4" fill="url(#metal)"/>
+   <path d="M98 79H78V67H86V51H94V67H98Z" fill="url(#metal)"/>
+   <rect x="72" y="47" width="36" height="10" rx="4" fill="#438ed6"/>
+  </g>
+  <g stroke-width="2" stroke-linejoin="round">
+   <path d="M280 49V30H304" stroke="#497e80" stroke-width="6" stroke-linecap="round"/>
+   <rect x="269" y="40" width="22" height="9" rx="4" fill="white" stroke="#549a9a"/>
+   <rect x="262" y="48" width="36" height="37" rx="10" fill="#ffe181" stroke="#b07b45"/>
+   <path d="M280 55Q262 76 280 76Q298 76 280 55Z" fill="#e6894d"/>
+   <path d="M267 65V59Q267 54 272 54" stroke="#fff8ca" stroke-width="4" stroke-linecap="round"/>
+  </g>
+  <path d="M170 56H189L193 120H167Z" fill="#57cdf6" opacity=".88"/>
+  <path class="wash-stream" d="M175 57L172 115M184 60L185 117" stroke="#c8f4ff" stroke-width="4" stroke-linecap="round"/>
+  <g stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2">
+   <g class="rub-one" stroke="#ab613d">
+    <path d="M25 166L127 103Q132 87 146 82L162 73Q170 72 169 80L158 90L194 70C203 66 208 75 203 80L210 78C218 76 221 86 215 90L211 93Q224 91 219 102L211 108Q220 111 211 119L178 141Q166 148 148 144L95 194Z" fill="url(#skin)"/>
+    <path d="M202 81L176 97M211 93L183 109M211 108L190 119" stroke="#df9256"/>
+    <path d="M-10 165L77 123Q102 129 116 179L-10 193Z" fill="#52aa72" stroke="#226d54"/>
+    <path d="M65 130Q90 144 97 172" stroke="#acf093" stroke-width="9"/>
+   </g>
+   <g class="rub-two" stroke="#b46a42">
+    <path d="M328 180L230 105Q226 92 219 88L196 75Q185 69 185 80L200 95L164 74C155 70 150 79 156 84L146 81C138 78 135 88 141 92L146 95C136 94 133 104 141 108L154 116C145 116 145 125 151 128L184 146Q196 153 213 148L265 182Z" fill="url(#skin)"/>
+    <path d="M156 84L188 102M146 95L181 115M154 116L175 129" stroke="#df9256"/>
+    <path d="M356 178L284 127Q255 132 247 175L261 187Z" fill="#58b97c" stroke="#226d54"/>
+    <path d="M294 135Q270 146 267 171" stroke="#acf093" stroke-width="9"/>
+   </g>
+  </g>
+  <g fill="#f2fffe" stroke="#9bddea" stroke-width="2" opacity=".93">
+   <circle cx="172" cy="87" r="10"/><circle cx="159" cy="93" r="7"/><circle cx="187" cy="83" r="9"/>
+   <circle cx="182" cy="101" r="7"/><circle cx="194" cy="91" r="5"/><circle cx="164" cy="105" r="4"/>
+  </g>
+ </svg>`+soapBubbles()+'</div>'
+}
+
+function juniorShop(breed,coat,name){
+ const selected=D.purchaseInfo(s,breed)
+ const space=s.cows.length<D.beds(s)
+ const cards=D.breeds.map((b,i)=>{
+  const {price,why}=D.purchaseInfo(s,i)
+  return btn('selectCow:'+i,pictureCow(makePortrait(i,coat),breed===i?'happy':'idle')+
+   '<b>'+b.name+'</b><small>'+rub(price)+'</small>'+
+   (why?icon('lock'):breed===i?icon('check'):''),
+   'fair-cow'+(why?' locked':'')+(breed===i?' selected':''),false,
+   safe(b.name+' · '+rub(price)+(why?' · '+why:'')))
+ }).join('')
+ const r=D.breeds[breed],left=s.cash-selected.price,food=D.feedNeed(s)+r.feed
+ return sheet('Ярмарка буренок','cow',
+  '<div class="fair-list">'+cards+'</div>'+
+  (selected.why?whyNote(selected.why):row('<b>'+r.name+'</b>','<b>Останется '+rub(left)+'</b>'))+
+  metrics(['Молоко',r.yieldL+' л'],['Жирность',num(r.fat)+'%'],['Корм',r.feed+' кг'])+
+  (!selected.why?small('На все стадо нужно '+food+' кг корма. В запасе '+num(s.feed)+' кг.'):'')+
+  nicknameInput(name)+row(btn('coat','Другой окрас'),link('fullDetails','Сравнить породы')),
+  btn('close','К карте')+(space?mainBtn('purchase',icon('heart')+' Купить · '+rub(selected.price),!!selected.why):
+   mainBtn('build:barn',showPicture('shed','Расширить'))),
+  'В кассе '+rub(s.cash))
+}
+
+function friendPortrait(){
+ const image=img('guide','')
+ return (newVisit()?view.id==='styles'||D.young(draft):D.young(s))&&audioOn?
+  btn('askAnya',image,'ask-anya',false,'Аня, повтори!'):image
+}
+function askAnya(){
+ if(!root.open||!audioOn)return
+ const key=panel.querySelector('.head .voice-control')?.dataset.act?.split(':')[1]
+ if(!key)return
+ stopCompanion()
+ if(view.id==='riddle'&&key==='soundGame')return playPuzzle(true)
+ readForKids(key,'speak:'+key,true)
+}
+
+// Moving the price slider keeps focus on it and never submits a sale.
+function syncMarketHint(quote,button){
+ const step=pageCue()
+ let offer=panel.querySelector('[data-act="spotBid"]')
+ const show=step?.voice==='juniorPrice'
+ if(show&&!offer){
+  button.insertAdjacentHTML('beforebegin',btn('spotBid',icon('down')+' Найти цену'))
+  offer=panel.querySelector('[data-act="spotBid"]')
+ }
+ if(offer)offer.hidden=!show
+ const b=panel.querySelector('.head .voice-control')
+ const key=step?.voice||'weekSpot'
+ if(b&&b.dataset.act!=='speak:'+key){
+  GameAudio.stopVoice()
+  b.dataset.act='speak:'+key
+ }
+ if(D.pointsOut(s)){
+  button.classList.toggle('take-step',!quote.why)
+  offer?.classList.toggle('take-step',show)
+ }
+}
+
+function onCounter(p){
+ return '<div class="tale-frame delivery-counter" style="'+MiniScenes.backdrop('shop')+'">'+
+  img('guide','shop-friend')+'<span class="counter-top"></span>'+
+  '<div class="counter-pack">'+tinyFreight(p,'shop')+'</div>'+
+  '<div class="counter-cup">'+tinyVessel(p,'last',true)+'</div>'+
+  '<i></i><i></i><i></i><i></i></div>'
+}
+
+// Match each pictured action with the same operation written in the notebook.
+// The position is shuffled by foodDeck; prompts refer to an object, never a slot.
+const labActions=[
+ ['labMilk','labHeat','labPack'],['labMilk','labCulture','labBerry'],
+ ['labMilk','labCulture','labGlass'],['labCurd','labSpoon','labLayer'],
+ ['labMilk','labCream','labCheck'],['labMilk','labCulture','labCool'],
+ ['labCream','labCulture','labCool'],['labCulture','labWhey','labPack'],
+ ['labWarm','labCool','labCulture'],['labWhey','labDrink','labCheck'],
+ ['labMilk','labCulture','labPeach'],['labCurd','labSpoon','labCherry'],
+ ['labSpoon','labShape','labChocolate']
+]
+function labSymbol(key){
+ const i={labMilk:9,labBerry:2,labPeach:3,labCherry:7,labCream:0,labCurd:4,labSpoon:6,labLayer:2,labDrink:3,labShape:5}[key]
+ if(i!==undefined)return ingredient(i)
+ if(key==='labGlass'||key==='labPack')return sticker('pack')
+ const drawing={
+  labWarm:'<path d="M26 40V13a6 6 0 1 1 12 0v27a11 11 0 1 1-12 0Z" fill="#fff6e8" stroke="#506d79" stroke-width="3"/><circle cx="32" cy="48" r="7" fill="#e45235"/><path d="M32 48V21" stroke="#e45235" stroke-width="5" stroke-linecap="round"/><path d="M42 13h9m-9 8h6m-6 8h9" stroke-width="3" stroke="#46545c"/>',
+  labCheck:'<path d="m39 39 16 16" stroke="#825439" stroke-width="11" stroke-linecap="round"/><circle cx="26" cy="26" r="19" stroke="#395e68" stroke-width="6" fill="#96e3f7"/><path d="M15 25q1-9 10-10" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round"/>',
+  labCulture:[ [35,16,11],[18,41,13],[46,43,9] ].map(([cx,cy,r])=>'<g><circle cx="'+cx+'" cy="'+cy+'" r="'+r+'" fill="#ace8fa" stroke="#3b8fb8" stroke-width="2.5"/><circle cx="'+(cx-3)+'" cy="'+(cy-3)+'" r="4" fill="white"/></g>').join(''),
+  labWhey:'<path d="M32 5C25 19 13 30 13 40a19 19 0 1 0 38 0C51 30 39 18 32 5Z" fill="#ffdc44" stroke="#cc852a" stroke-width="3"/><path d="M22 41q-1-5 5-12" stroke="white" stroke-width="5" stroke-linecap="round" fill="none"/>',
+  labChocolate:'<g transform="rotate(18 32 32)"><rect x="11" y="4" width="42" height="57" rx="5" fill="#63311e"/>'+Array.from({length:6},(_,n)=>'<g transform="translate('+(14+n%2*19)+' '+(7+Math.floor(n/2)*17)+')"><rect width="17" height="15" rx="3" fill="#a35a31"/><path d="M3 10V3h11" fill="none" stroke="#cd8957" stroke-linecap="round" stroke-width="2"/></g>').join('')+'</g>'
+ }
+ if(key==='labCool')return icon('snow')
+ return '<svg viewBox="0 0 64 64" class="'+key+'" aria-hidden="true">'+drawing[key==='labHeat'?'labWarm':key]+'</svg>'
+}
+function labCompare(proto,z){
+ const {aim,samples}=proto
+ const [a,b]=samples.map(x=>x[aim]),value=z[aim]
+ // Two lengths are a ranking for the listening task. The badges and
+ // comparison table carry the actual values and the exact difference.
+ const width=a===b?68:value===Math.max(a,b)?98:45
+ const caption={quality:'Качество · '+value+' / 100',life:'Срок · '+days(value),cost:'Расход · '+rub(value)}
+ return '<div class="taste-scale"><b>'+caption[aim]+'</b><i><i style="width:'+width+'%"></i></i></div>'
+}
+function workshopCue(v,cue){
+ const {p,part,track:k,found,done,curd,sample}=v
+ if(part===0)return found?cue('labNext'):cue(curd?'curd':'food'+p,'[data-act="labPick:0"]')
+ if(part===1)return done===3?cue('labNext'):cue(labActions[curd?12:p][done],'[data-act="labStep:'+done+'"]')
+ if(curd)return cue('juniorBack')
+ if(part===2)return cue('labShops')
+ const recipe=D.prototypes(s,p,k)
+ if(part===3){
+  if(sample===-1)return cue(recipe.expected===-1?'labTie':({cost:'labPrice',life:'labLife',quality:'labQuality'})[recipe.aim],'.samples')
+  const right=recipe.expected===-1||recipe.expected===sample
+  return right?cue('labWinner'):cue('labMiss','[data-act="tasteTest:'+recipe.expected+'"]')
+ }
+ return cue(recipe.a.why?'labNeed':'labFund')
+}
+
+const stepNames={labMilk:'Молоко',labHeat:'Нагрев',labWarm:'Нагрев',labPack:'Упаковать',labGlass:'Розлив',labBerry:'Клубника',
+ labPeach:'Персик',labCherry:'Вишня',labSpoon:'Смешать',labCulture:'Закваска',labCream:'Сливки',labCool:'Охладить',labCheck:'Проверка',
+ labCurd:'Творог',labWhey:'Сыворотка',labLayer:'Ягоды',labDrink:'Сок',labShape:'Форма',labChocolate:'Глазурь'}
+function pictureRecipe(id,done,sequence,response){
+ const signs=labActions[id]
+ const icons=i=>'<span class="prep-art" aria-hidden="true">'+labSymbol(signs[i])+'</span>'
+ const steps=sequence.map((label,i)=>'<span class="'+(i<done?'picked':i===done?'now':'')+'">'+
+  (i<done?icons(i)+stepNames[signs[i]]:'<b>'+(i+1)+'</b>')+'</span>').join(icon('next'))
+ const deck=foodDeck(sequence,1).map(({x,i})=>i<done?'':btn('labStep:'+i,icons(i)+stepNames[signs[i]],'food-card',false,x)).join('')
+ return '<div class="recipe-pictures"><div class="recipe-slots">'+steps+'</div>'+
+  (done===3?'<div class="lab-success">'+ingredient(foodLibrary.notes[id][0])+'<strong>Готово!</strong></div>'+tip(id===12?'Под глазурью осталась творожная начинка.':'Вспомни, с чего начинали. Теперь заглянем в цех.'):
+   '<h3>'+['С чего начнем?','А что дальше?','Что осталось сделать?'][done]+'</h3><div class="recipe-deck">'+deck+'</div>')+response+'</div>'
+}
+
+function wishVoice(state,arrived=false){
+ const asked=D.littleWish(state),{p}=state.booklet
+ if(!arrived)return asked===null?'tinyShelf':({0:'askBottle',1:'askBerry',10:'askPeach',11:'askCherry'})[asked]
+ if(state.day===1)return 'tinyStar'
+ if(state.day===littleCards.length)return 'allCards'
+ if(asked===p)return ({0:'loveBottle',1:'loveBerry',10:'prizePeach',11:'loveCherry'})[p]
+ return ({1:'fruitDay',10:'peachDay',11:'cherryDay'})[p]||(state.day>littleCards.length?'milkAgain':'tinyThanks')
+}
+function littleRequest(p){
+ const pic=p===0?'bottle':fruitFor(p)
+ return '<div class="tale-frame shop-wish" style="'+MiniScenes.backdrop('shop')+'">'+
+  btn('touch:recipe:'+p,sticker(pic),'ask-bubble',false,'Приготовить для магазина · '+safe(pr(p).name))+
+  '<i></i><i></i><i></i></div>'
+}
+
+// In the second week, a visit to a contest or a construction project
+// is a choice. Point at a safe exit, never a bid, fee or a new contract.
+function optionalTrip(){
+ if(!s||!D.junior(s)||!s.guide||historyStack.length||s.day<2)return false
+ return ['showcase','village','cup','cupPlan','tasting','weekResult','showWinner','neighborsPage'].includes(view.id)
+}
+function closeSign(){
+ return optionalTrip()?btn('close',sticker('shed'),'plain guide-exit',false,'Вернуться на ферму'):btn('close',icon('close'),'plain',false,'Закрыть')
+}
+;
 /* game.js */
 // Browser controller. Only this layer connects player input and the simulation clock.
 'use strict'
-const pages={sampleOffer:pickupPage,discoveries:discoveryPage,kitchen:kitchenPage,power:powerPage,book,parents,stickers,styles,intro,tinyPick,cupPlan,tasting,roadmap,workshop,eveChoice,yard,surplus,neighborsPage,weekResult,tour,ride,cherry,buyers,showcase,reviewPlan,team,outing,showWinner,textFarm,lineView,about,river:riverPage,village,slots,confirmSlot,restore,setup,firstCow,legacy,shop,farm,cow:cowPage,skills,renameCow:renamePage,
+const pages={riddle:riddlePage,sampleOffer:pickupPage,discoveries:discoveryPage,kitchen:kitchenPage,power:powerPage,book,parents,stickers,styles,intro,tinyPick,cupPlan,tasting,roadmap,workshop,eveChoice,yard,surplus,neighborsPage,weekResult,tour,ride,cherry,buyers,showcase,reviewPlan,team,outing,showWinner,textFarm,lineView,about,river:riverPage,village,slots,confirmSlot,restore,setup,firstCow,legacy,shop,farm,cow:cowPage,skills,renameCow:renamePage,
  field,mill:millPage,upgrades,build:buildPage,factory,warehouse,lot:lotPage,lab:labPage,staff:staffPage,buy:supplies,
  orders,order:orderPage,logistics,garage,planner,market,competition,cup,spot,fair,contract:contractPage,negotiate,
  mini:miniPage,result:resultPage,weather:weatherPage,event:eventPage,end:endPage,morning,finance,loan,profile,journal,manual,settings,map:directory}
@@ -21207,6 +22211,7 @@ function hud(){
  if(s.booklet){document.body.classList.toggle('reduce',reduced());return}
  const e=experience(),g=guideStep()
  mapScreen.classList.toggle('reduce',reduced())
+ mapScreen.classList.toggle('for-juniors',D.junior(s)&&s.guide)
  mapScreen.classList.toggle('guided-start',D.junior(s)&&s.day===1&&s.guide)
  document.body.classList.toggle('reduce',reduced())
  const item=(a,pic,label,title)=>btn(a,img(pic,'')+'<span>'+label+'</span>','stat',false,title)
@@ -21305,6 +22310,10 @@ function act(action){
   if(!['plus','minus','view','center'].includes(id))clearJourney()
  }
  switch(id){
+ case 'riddle':case 'solve':case 'nextPuzzle':case 'hearPuzzle':case 'showClue':case 'finishPuzzle':return puzzleAction(id,a)
+ case 'askAnya':return askAnya()
+ case 'helpBook':if(view.id==='book')return helpBook();return
+ case 'sceneKid':if(view.id==='book'&&s.booklet?.page===a)return bookTouch(a,D.littleChoice(s));return
  case 'touch':return bookTouch(a,b)
  case 'stickers':return openAlbum(k)
  case 'parents':if(s?.booklet)return show('parents',{},true);return
@@ -21326,7 +22335,8 @@ function act(action){
  case 'river':show('river');return
  case 'loadRiver':pendingFarm=ValleySaves.validate(RiverFarm());show('slots',{replaceMode:'import'});return
  case 'speakTask':return speakMission()
- case 'speak':return GameAudio.speak(a)
+ case 'helloCow':return homeFriend()
+ case 'speak':return speakAgain(a)
  case 'audio':
   audioOn=!audioOn;coverOverride=audioOn
   if(audioOn)GameAudio.unlock()
@@ -21642,6 +22652,11 @@ function act(action){
  case 'sign':if(D.sign(s,p)){refresh('Договор подписан!','journal');sound('success')}return
  case 'allow':return update({allowBuy:!!k})
  case 'priceMark':return changePrice(k)
+ case 'spotBid':{
+  if(view.id!=='spot')return
+  for(let m=(view.markup??0)-1;m>=-25;m--)if(!D.spotInfo(s,view.p??0,m,view.release).why)return update({markup:m})
+  return
+ }
  case 'sellSpot':return success(D.spot(s,p,view.markup||0,view.release),'Оптовики забирают товар.','truck')
  case 'stall':return success(D.fair(s,p,n,view.release),'Ярмарка открыта.','market')
  case 'borrow':case 'pay':if(D.credit(s,id==='pay'))refresh(id==='pay'?'Платеж внесен.':'Деньги в кассе.','coin');return
@@ -21661,7 +22676,7 @@ document.addEventListener('click',e=>{
  if(!button||button.disabled||e.defaultPrevented)return
  GameAudio.unlock()
  const key=button.dataset.act.split(':')[0]
- if(!['audio','speak','speakTask','touch','slide','pickMode','mixPart','stickers','toggleSeries','sampleSave','sampleFund'].includes(key))sound('click')
+ if(!['audio','speak','speakTask','helloCow','touch','sceneKid','helpBook','askAnya','riddle','solve','hearPuzzle','nextPuzzle','slide','pickMode','mixPart','stickers','toggleSeries','sampleSave','sampleFund'].includes(key))sound('click')
  act(button.dataset.act==='build'&&button.dataset.building?'build:'+button.dataset.building:button.dataset.act)
 })
 root.addEventListener('cancel',e=>{e.preventDefault();closePanel()})
@@ -21689,7 +22704,11 @@ function changePrice(markup){
  $('#markupText').textContent=plusPct(markup/100)
  $('#estimate').innerHTML=spotEstimate(p,markup)
  const button=panel.querySelector('[data-act=sellSpot]')
- if(button){button.disabled=!!a.why;button.textContent='Продать · '+rub(a.value)}
+ if(button){
+  button.disabled=!!a.why
+  button.innerHTML=kidAction('coin','Продать · '+rub(a.value))
+  if(D.junior(s)&&s.guide)syncMarketHint(a,button)
+ }
 }
 document.addEventListener('keydown',e=>{
  if(e.defaultPrevented||e.repeat||e.altKey||e.ctrlKey||e.metaKey)return

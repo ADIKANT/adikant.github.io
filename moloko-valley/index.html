@@ -28,8 +28,8 @@ document.addEventListener('error',event=>{
  else resume()
 },true)
 </script>
-<link rel="stylesheet" href="valley-game.css?v=3.4.0.90d8f87d6a8c">
-<script defer src="valley-game.js?v=3.4.0.c62df23de6e9"></script>
+<link rel="stylesheet" href="valley-game.css?v=3.5.0.f924ac3cd75c">
+<script defer src="valley-game.js?v=3.5.0.c0b3b358679e"></script>
 </head>
 <body>
 <section id="welcome" aria-label="Главное меню">
@@ -40,6 +40,7 @@ document.addEventListener('error',event=>{
   <h1><picture><source media="(max-width: 600px)" srcset="assets/wordmark-small.webp"><img src="assets/wordmark.webp" alt="Молочная долина" fetchpriority="high"></picture></h1>
   <div class="menu-buttons" id="startButtons"><span class="loading" role="status">Открываем долину…</span><a class="retry-boot" href="">Загрузка остановилась? Обновить</a></div>
  </div>
+ <button id="helloCow" type="button" data-act="helloCow" aria-label="Поздороваться с коровкой и послушать Аню"></button>
  <div id="coverInfo"></div>
 </section>
 <main id="screen" hidden aria-label="Молочная долина">

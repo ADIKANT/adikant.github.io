@@ -29,7 +29,7 @@ function supplies({kind='feed',n=1,vendor}){
   details('Как сэкономить',small('Объем на продажу обновляется по утрам. У постоянных клиентов бывает до двух дополнительных партий.'),kind==='raw'&&s.day>=6?small('У соседей после первых 40 л доплата 8% на оставшиеся литры. В жару и сильный снег еще 5% на весь срочный заказ. Заказать с доставкой на завтра дешевле.'):'',small('За каждые три дня с покупками у одного поставщика получаете скидку 2% со следующего утра. От пяти партий за раз еще −4%. Общая скидка до 14%.'),
     m.credit?small('Каждый комплект уменьшает плату цеху за ящик на '+rub(m.credit)+'.'):'')+
   (s.inbound.length||s.jobs.length?link('logistics','Ближайшие поставки'):''),
-  mainBtn('purchaseSupply','Заказать · '+rub(a.cost),!!a.why),cashCaption())
+  mainBtn('purchaseSupply',kidAction('ride','Заказать · '+rub(a.cost)),!!a.why),cashCaption())
 }
 function formatOrder(o){
  const a=D.delivery(s,o),b=stores(o.store),c=D.cover(s,o)
@@ -54,16 +54,22 @@ function closedShelves(p=null){
 function orders(){
  const orders=s.orders.slice().sort((a,b)=>Number(b.accepted)-Number(a.accepted)||a.until-b.until)
  const inTransit=s.jobs.filter(j=>j.type==='order'||j.type==='sale')
+ const urgent=orders.filter(o=>o.accepted)
+ const available=orders.filter(o=>!o.accepted)
+ const promise=urgent[0]
+ const active=promise?s.focusOrder&&urgent.find(o=>o.id===s.focusOrder&&o.until===promise.until)||promise:null
+ const head=urgent.length?'<section class="commitments"><h3>Обязательные · '+urgent.length+'</h3>'+urgent.map(formatOrder).join('')+'</section>':''
  return sheet('Заказы магазинов','list',(s.total.ship?outlets('orders'):'')+
   (isFirst()&&s.guide?strip('shop')+tip('В магазине «У дома» ждут ящик молока. Для первого рейса можно взять машину кооператива.'):
   !orders.length?note('Все заказы разобрали. Покупатели на рынке тоже будут рады вашей продукции.'):'')+
-  tourDoor()+(s.league?displayDoor():'')+orders.map(formatOrder).join('')+closedShelves()+
+  head+tourDoor()+(s.league?displayDoor():'')+
+  (promise&&available.length?'<h3>Свободные заказы</h3>':'')+available.map(formatOrder).join('')+closedShelves()+
   (s.total.deals>=3?customerDoor():'')+
   (inTransit.length?line('truck','В пути · '+inTransit.length,'Ближайшая доставка в '+eta(inTransit[0].end),'logistics',flag('Рейсы')):'')+
   (s.today.done.length?details('Доставлено сегодня · '+s.today.done.length,...s.today.done.map(o=>line('p'+o.p,stores(o.store).name,plural(o.q),null,priceText(o.net)))):'')+
   (s.total.ship?details('Магазины и условия',...D.shops.map(b=>line('',b.name,b.about+' '+(b.standard?'Качество от '+b.standard+'. ':'')+(b.lag?'Оплата через '+days(b.lag)+'.':'Платит сразу.'),'',flag(s.rep>=b.rep?'Открыто':b.rep+' реп.')))):''),
   isFirst()?orders.length?mainBtn('order:'+orders[0].id,'Открыть заказ'):mainBtn('watch','Наблюдать'):
-    btn('logistics','Рейсы')+mainBtn('market','На рынок'),s.total.ship?'Репутация '+s.rep+' / 100':'Первая поставка')
+    btn('logistics','Рейсы')+(active?btn('market','Рынок')+mainBtn('order:'+active.id,kidAction('shop','К заказу')):mainBtn('market','На рынок')),s.total.ship?'Репутация '+s.rep+' / 100':'Первая поставка')
 }
 const transport={pool:'Сборный',hire:'Наемный',own:'Свой'}
 function roadPic(k,bad){
@@ -130,7 +136,7 @@ function orderPage({orderId,mode,route,expanded}){
   (o.accepted?small('За срыв поставки удержат '+rub(D.penalty(o))+' и 6 пунктов репутации.'):
    !isFirst()&&!o.trial?details('Закрепить за собой',small('Можете везти заказ и без обещания. Принятые заказы остаются в списке до срока. За отказ после принятия удержат '+rub(D.penalty(o))+' и 6 пунктов репутации.'),btn('accept:'+o.id,'Принять обязательство')):''),
   need?mainBtn(soon?watch:'cookFor:'+o.id,soon?'К партии':canMake>=missing?'Произвести · '+plural(missing):canMake?'Доступно · '+plural(canMake):'Как выполнить заказ'):
-   mainBtn('ship:'+o.id,o.trial?'Передать на пробу':'Отправить · '+rub(a.freight),!!a.why),b.standard?'Качество от '+b.standard:b.about)
+   mainBtn('ship:'+o.id,kidAction('ride',o.trial?'Передать на пробу':'Отправить · '+rub(a.freight)),!!a.why),b.standard?'Качество от '+b.standard:b.about)
 }
 function logistics(){
  const jobs=activeJobs()
@@ -236,7 +242,7 @@ function spot({p=0,markup=0}){
   '<div id="estimate">'+spotEstimate(p,markup)+'</div>')+
   small('Оптовики заберут один лот каждого продукта в день. Можно снизить цену, чтобы освободить склад или догнать соперника.')+
   link('market:'+p,'Посмотреть прогноз'),
-  D.stock(s,p)?mainBtn('sellSpot','Продать · '+rub(a.value),!!a.why):mainBtn('factory:'+p,'В цех'))
+  D.stock(s,p)?(D.junior(s)&&s.guide&&(a.why&&!D.spotInfo(s,p,-25,view.release).why)?btn('spotBid',icon('down')+' Найти цену'):'')+mainBtn('sellSpot',kidAction('coin','Продать · '+rub(a.value)),!!a.why):mainBtn('factory:'+p,'В цех'))
 }
 function fair({p=0,n=1}){
  const a=D.fairInfo(s,p,n,view.release)

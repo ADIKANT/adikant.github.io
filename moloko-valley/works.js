@@ -204,7 +204,8 @@ const DairyWorks=E=>{
   })
   const brief=Math.floor(E.roll(s.seed,s.day,p,track+2,8152)*3)
   const aim=brief===0?'cost':brief===1&&samples[0].quality!==samples[1].quality?'quality':'life'
-  const expected=aim==='cost'?(samples[0].cost===samples[1].cost?-1:0):1
+  const difference=samples[1][aim]-samples[0][aim]
+  const expected=difference===0?-1:Number(aim==='cost'?difference<0:difference>0)
   const quantity=Math.max(0,E.compete(s,p).buyers)
   return {a,samples,aim,expected,approximate,quantity,quote:E.quote(s,p)}
  }

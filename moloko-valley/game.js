@@ -1,6 +1,6 @@
 // Browser controller. Only this layer connects player input and the simulation clock.
 'use strict'
-const pages={sampleOffer:pickupPage,discoveries:discoveryPage,kitchen:kitchenPage,power:powerPage,book,parents,stickers,styles,intro,tinyPick,cupPlan,tasting,roadmap,workshop,eveChoice,yard,surplus,neighborsPage,weekResult,tour,ride,cherry,buyers,showcase,reviewPlan,team,outing,showWinner,textFarm,lineView,about,river:riverPage,village,slots,confirmSlot,restore,setup,firstCow,legacy,shop,farm,cow:cowPage,skills,renameCow:renamePage,
+const pages={riddle:riddlePage,sampleOffer:pickupPage,discoveries:discoveryPage,kitchen:kitchenPage,power:powerPage,book,parents,stickers,styles,intro,tinyPick,cupPlan,tasting,roadmap,workshop,eveChoice,yard,surplus,neighborsPage,weekResult,tour,ride,cherry,buyers,showcase,reviewPlan,team,outing,showWinner,textFarm,lineView,about,river:riverPage,village,slots,confirmSlot,restore,setup,firstCow,legacy,shop,farm,cow:cowPage,skills,renameCow:renamePage,
  field,mill:millPage,upgrades,build:buildPage,factory,warehouse,lot:lotPage,lab:labPage,staff:staffPage,buy:supplies,
  orders,order:orderPage,logistics,garage,planner,market,competition,cup,spot,fair,contract:contractPage,negotiate,
  mini:miniPage,result:resultPage,weather:weatherPage,event:eventPage,end:endPage,morning,finance,loan,profile,journal,manual,settings,map:directory}
@@ -26,6 +26,7 @@ function hud(){
  if(s.booklet){document.body.classList.toggle('reduce',reduced());return}
  const e=experience(),g=guideStep()
  mapScreen.classList.toggle('reduce',reduced())
+ mapScreen.classList.toggle('for-juniors',D.junior(s)&&s.guide)
  mapScreen.classList.toggle('guided-start',D.junior(s)&&s.day===1&&s.guide)
  document.body.classList.toggle('reduce',reduced())
  const item=(a,pic,label,title)=>btn(a,img(pic,'')+'<span>'+label+'</span>','stat',false,title)
@@ -124,6 +125,10 @@ function act(action){
   if(!['plus','minus','view','center'].includes(id))clearJourney()
  }
  switch(id){
+ case 'riddle':case 'solve':case 'nextPuzzle':case 'hearPuzzle':case 'showClue':case 'finishPuzzle':return puzzleAction(id,a)
+ case 'askAnya':return askAnya()
+ case 'helpBook':if(view.id==='book')return helpBook();return
+ case 'sceneKid':if(view.id==='book'&&s.booklet?.page===a)return bookTouch(a,D.littleChoice(s));return
  case 'touch':return bookTouch(a,b)
  case 'stickers':return openAlbum(k)
  case 'parents':if(s?.booklet)return show('parents',{},true);return
@@ -145,7 +150,8 @@ function act(action){
  case 'river':show('river');return
  case 'loadRiver':pendingFarm=ValleySaves.validate(RiverFarm());show('slots',{replaceMode:'import'});return
  case 'speakTask':return speakMission()
- case 'speak':return GameAudio.speak(a)
+ case 'helloCow':return homeFriend()
+ case 'speak':return speakAgain(a)
  case 'audio':
   audioOn=!audioOn;coverOverride=audioOn
   if(audioOn)GameAudio.unlock()
@@ -461,6 +467,11 @@ function act(action){
  case 'sign':if(D.sign(s,p)){refresh('Договор подписан!','journal');sound('success')}return
  case 'allow':return update({allowBuy:!!k})
  case 'priceMark':return changePrice(k)
+ case 'spotBid':{
+  if(view.id!=='spot')return
+  for(let m=(view.markup??0)-1;m>=-25;m--)if(!D.spotInfo(s,view.p??0,m,view.release).why)return update({markup:m})
+  return
+ }
  case 'sellSpot':return success(D.spot(s,p,view.markup||0,view.release),'Оптовики забирают товар.','truck')
  case 'stall':return success(D.fair(s,p,n,view.release),'Ярмарка открыта.','market')
  case 'borrow':case 'pay':if(D.credit(s,id==='pay'))refresh(id==='pay'?'Платеж внесен.':'Деньги в кассе.','coin');return
@@ -480,7 +491,7 @@ document.addEventListener('click',e=>{
  if(!button||button.disabled||e.defaultPrevented)return
  GameAudio.unlock()
  const key=button.dataset.act.split(':')[0]
- if(!['audio','speak','speakTask','touch','slide','pickMode','mixPart','stickers','toggleSeries','sampleSave','sampleFund'].includes(key))sound('click')
+ if(!['audio','speak','speakTask','helloCow','touch','sceneKid','helpBook','askAnya','riddle','solve','hearPuzzle','nextPuzzle','slide','pickMode','mixPart','stickers','toggleSeries','sampleSave','sampleFund'].includes(key))sound('click')
  act(button.dataset.act==='build'&&button.dataset.building?'build:'+button.dataset.building:button.dataset.act)
 })
 root.addEventListener('cancel',e=>{e.preventDefault();closePanel()})
@@ -508,7 +519,11 @@ function changePrice(markup){
  $('#markupText').textContent=plusPct(markup/100)
  $('#estimate').innerHTML=spotEstimate(p,markup)
  const button=panel.querySelector('[data-act=sellSpot]')
- if(button){button.disabled=!!a.why;button.textContent='Продать · '+rub(a.value)}
+ if(button){
+  button.disabled=!!a.why
+  button.innerHTML=kidAction('coin','Продать · '+rub(a.value))
+  if(D.junior(s)&&s.guide)syncMarketHint(a,button)
+ }
 }
 document.addEventListener('keydown',e=>{
  if(e.defaultPrevented||e.repeat||e.altKey||e.ctrlKey||e.metaKey)return

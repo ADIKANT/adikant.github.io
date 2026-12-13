@@ -14,6 +14,7 @@ const littleCards=[
 ]
 function sticker(id,label=''){
  previewArt('stickers')
+ if(id==='stroke'&&s?.booklet&&canDrawScenes())return pictureCow(s.cows[0],'idle','cartoon friend-cow')
  const [i]=pantryCards[id]
  if(typeof i==='string')return img(i,'cartoon')
  return '<i class="cartoon" data-toy="'+pantryCards[id][1]+'" '+(label?'role="img" aria-label="'+safe(label)+'"':'aria-hidden="true"')+
@@ -22,13 +23,13 @@ function sticker(id,label=''){
 function bookCard(s){
  const a=s.booklet,page=a.page,key=D.littleChoice(s)
  const info={
-  recipe:['Что приготовим?','tinyShelf',0],stroke:[cowName(s.cows[0]),'newPat',0],
+  recipe:['Что приготовим?',wishVoice(s),0],stroke:[cowName(s.cows[0]),'littleGuide',0],
   hay:['Завтрак','tinyHay',0],treat:['Угощение',key==='apple'?'tinyApple':'tinyCarrot',0],
   wash:['Чистые руки','tinyWash',1],milk:['Кап-кап!','tinyMilk',1],
   berry:['Новый вкус',({1:'tinyStrawberry',10:'tinyPeach',11:'tinyCherry'})[a.p],2],
   fill:[a.p?'По стаканчикам':'По бутылочкам',a.p?'tinyCup':'tinyBottle',2],
   pack:['Загрузим ящик','tinyTruck',3],ride:['Поехали!','tinyGo',3],shop:['К магазину!','tinyShop',3],
-  star:['Спасибо!',s.day===1?'tinyStar':'tinyThanks',4]
+  star:[s.day===littleCards.length?'Альбом собран!':'Спасибо!',wishVoice(s,true),4]
  }[page]
  return {page,key,title:info[0],voice:info[1],phase:info[2]}
 }
@@ -45,11 +46,11 @@ function book(){
  const a=s.booklet,{page,key,title,voice,phase}=bookCard(s)
  const choose=(id,label,inside='',extra='')=>btn('touch:'+page+':'+id,inside||sticker(id),'play-object '+extra+
   (D.pointsOut(s)&&id===key?' pick-this':''),false,label||pantryCards[id][1])
- const album=littleCards[(s.day-1)%littleCards.length]
- const path=['stroke','bucket','bottle','ride','star'].map((icon,i)=>'<div class="'+(i===phase?'now':i<phase?'visited':'soon')+'">'+sticker(icon)+'</div>').join('')
+ const album=littleCards[s.day-1]
+ const path=['stroke','bucket',a.p&&page!=='recipe'?fruitFor(a.p):'bottle','ride','star'].map((pic,i)=>'<div class="'+(i===phase?'now':i<phase?'visited':'soon')+'">'+sticker(pic)+'</div>').join('')
  let play='',stage='<div id="bookCloseup"></div>'
  if(page==='recipe'){
-  stage='<div class="tale-frame tale-1"><div class="tale-art"></div></div>'
+  stage=D.littleWish(s)===null?'<div class="tale-frame tale-1"><div class="tale-art"></div></div>':littleRequest(D.littleWish(s))
   play=D.tinyRecipes(s).map(p=>choose(p,pr(p).name,p===0?sticker('bottle'):sticker(({1:'strawberry',10:'peach',11:'cherry'})[p]),'fruit-choice')).join('')
  }else if(page==='treat'||page==='berry'){
   const items=page==='berry'?['strawberry','peach','cherry']:['apple','carrot','hay']
@@ -59,35 +60,48 @@ function book(){
   play=[0,1,2].map(n=>{
    const id=(milk?'drop':'cup')+n,done=!!(a.touched&1<<n)
    const label=milk?'Капля молока':a.p?'Стаканчик':'Бутылка'
-   const content=milk?sticker('wash'):a.p?img('p'+a.p,'cartoon'):sticker('bottle')
+   const content=milk?sticker('wash'):tinyVessel(a.p,n,done)
    return done?'<span class="play-object collected'+(milk?' milk-drop':'')+'">'+content+'<b>'+icon('check')+'</b></span>':choose(id,label+' '+(n+1),content,milk?'milk-drop':'to-fill')
   }).join('')
  }else if(page==='star'){
-  stage='<div class="tale-frame tale-2"><div class="tale-art"></div></div>'+
-   btn('stickers:'+((s.day-1)%littleCards.length),sticker(album[0]),'won-sticker',false,'Посмотреть наклейку')
+  stage=(a.p?onCounter(a.p):'<div class="tale-frame tale-2"><div class="tale-art"></div></div>')+
+   (album?btn('stickers:'+(s.day-1),sticker(album[0]),'won-sticker',false,'Посмотреть наклейку'):
+    btn('stickers',img('journal','cartoon'),'won-sticker',false,'Открыть альбом'))+
+   (D.littleWish(s)===a.p?'<span class="wish-met" aria-hidden="true">'+icon('heart')+'</span>':'')
   play=choose('star','Играть дальше')
+ }else if(page==='wash'){
+  stage=cleanHands()
+  play=choose(page)
+ }else if(page==='pack'){
+  play=choose('pack','Положить ящик в грузовик',tinyFreight(a.p))
  }else play=choose(page)
+ // The large drawing and the object below it refer to the same step.
+ // A food choice is deliberate. The scene can only repeat its instruction.
+ const direct=['wash','milk','fill','pack','ride','shop'].includes(page)
+ if(direct)stage+=btn('sceneKid:'+page,'','scene-hit',false,({wash:'Помыть руки',milk:'Собрать каплю',fill:'Наполнить',pack:'Погрузить ящик',ride:'Поехать',shop:'Доставить'})[page])
+ if(['treat','berry','recipe'].includes(page))stage+=btn('helpBook','','scene-hit',false,'Подскажи еще раз')
  const hint=AnyaLines[voice]
- return bookHead(title,voice,'День '+s.day+' · '+(phase===4?'Наклейка':D.seasons[D.sky(s).season]))+
+ return bookHead(title,voice,'День '+s.day+' · '+(phase===4?album?'Наклейка':'Доставка':D.seasons[D.sky(s).season]))+
   '<div class="content book-page page-'+page+'">'+
    '<div aria-hidden="true" class="book-road">'+path+'</div>'+
    '<div class="book-scene">'+stage+(page==='stroke'&&D.pointsOut(s)?'<span class="stroke-demo" aria-hidden="true">'+icon('heart')+'</span>':'')+'</div>'+
-   '<div class="tale-text">'+img('guide','')+'<p role="status">'+hint+'</p></div>'+
-   '<div class="toy-box">'+play+'</div></div>'
+   '<div class="tale-text">'+btn('helpBook',img('guide',''),'book-friend',false,'Аня, подскажи!')+'<p role="status">'+hint+'</p></div>'+
+   '<div class="toy-box">'+(page==='star'?puzzleDoor():'')+play+'</div></div>'
 }
 function bookScene(){
  const {page}=bookCard(s),host=$('#bookCloseup'),a=s.booklet
+ if(['hay','treat','berry','pack','ride','wash','milk','fill','shop'].includes(page))bookGestures(page)
+ if(page==='wash')prefetchScene('creamery')
  if(!host)return
- if(['hay','treat','berry','pack','ride'].includes(page))bookGestures(page)
  const c=s.cows[0],weather=D.sky(s),reduce=reduced()
  if(page==='treat')prefetchScene('yard-seasons')
- if(page==='wash')prefetchScene('creamery')
  if(page==='fill')prefetchScene('journey')
+ if(a.p&&page==='pack')prefetchScene('mini-town')
  if(['stroke','hay','treat','wash'].includes(page)){
   host.className='visit-animal'
   Encounter.mount(host,c,{barn:asset('barn'),reduce,climate:weather,
    fed:page==='wash',pet:page!=='stroke',milked:false,onStroke:()=>sound('moo',c.id),
-   onPet:()=>bookTouch(page,'stroke')})
+   onPet:()=>bookTouch(page,'stroke'),tapPet:page==='stroke',onTouch:()=>{if(page==='hay')bookTouch(page,'hay')}})
  }else if(page==='milk'){
   const ctx={cow:c,seed:s.seed,day:s.day,weather,sky:t=>D.sky(s,t),yard:asset('yard-seasons'),reduced:reduce,tiny:true}
   MiniScenes.visitMilk(host,ctx,a.n)
@@ -98,7 +112,7 @@ function bookScene(){
   host.className='book-journey'
   const trip=page==='shop'
   TripArt.mount(host,{asset:asset('journey'),weather,kind:'order',route:weather.rain?'safe':'short',
-   origin:'Цех',destination:'Магазин',variant:(s.day-1)%4,progress:trip?1:0,preview:trip,hold:!trip,reduce,seconds:4})
+   origin:'Цех',destination:'Магазин',destinationArt:asset(window.navigator?.connection?.saveData&&!window.embedded?'stickers-quick':'stickers'),variant:(s.day-1)%4,progress:trip?1:0,preview:trip,hold:!trip,reduce,seconds:4})
  }
 }
 function bookTouch(page,name){
@@ -106,25 +120,24 @@ function bookTouch(page,name){
  const id=page==='recipe'?+name:name
  if(!D.littleAction(s,id)){
   if(page==='milk'||page==='fill')return
-  const el=panel.querySelector('.play-object.pick-this')
-  if(!reduced())el?.animate?.([{transform:'rotate(-7deg)'},{transform:'rotate(7deg)'},{transform:'rotate(0)'}],{duration:420})
-  sound('try')
-  if(D.narrates(s))autoRead('tinyWrong','speak:'+bookCard(s).voice)
-  return
+  return bookRetry(id)
  }
  const effect=({stroke:'moo',hay:'chew',treat:'chew',wash:'wash',milk:'milk',berry:'pop',fill:'bottle',pack:'crate',ride:'drive',shop:'shop',star:'chime',recipe:'page'})[page]
  sound(effect,s.cows[0].id)
+ if(page==='milk'||page==='fill')sound('count',s.booklet.n||3)
  persist()
  const same=page===s.booklet.page
  render(same)
- const effectPic=page==='wash'?'wash':page==='hay'||page==='treat'||page==='berry'?id:page==='milk'&&!same?'bucket':page==='fill'&&!same?'pack':null
+ if(same)countToThree(page,id)
+ const effectPic=page==='pack'?'pack':page==='wash'?'wash':page==='hay'||page==='berry'?id:page==='milk'&&!same?'bucket':page==='fill'&&!same?'pack':null
  if(effectPic&&!reduced()&&canDrawScenes()){
   const el=document.createElement('span')
-  el.className='book-reply';el.innerHTML=sticker(effectPic);el.setAttribute('aria-hidden','true')
+  el.className='book-reply reply-'+page
+  el.innerHTML=effectPic==='pack'?tinyFreight(s.booklet.p,'reply'):page==='wash'?soapBubbles():sticker(effectPic);el.setAttribute('aria-hidden','true')
   panel.querySelector('.book-scene').append(el)
-  el.addEventListener('animationend',()=>el.remove(),{once:true})
+  el.addEventListener('animationend',e=>{if(e.target===el)el.remove()})
  }
- if(page==='stroke'||page==='hay'||page==='treat')Encounter.nuzzle(s.cows[0].id)
+ if(page==='stroke'||page==='hay')Encounter.nuzzle(s.cows[0].id)
 }
 function stickers(){
  const earned=D.sum(s.booklet.delivered,n=>n)

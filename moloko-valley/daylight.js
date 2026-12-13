@@ -36,10 +36,17 @@ function gridDelta(delta){
  if(!delta)return 'Базовая цена'
  return delta<0?'Экономия '+rub(-delta):'Доплата '+rub(delta)
 }
-function gridDoor(a,p,n){
+function gridDoor(a,p,n,select=false){
  if(!D.expert(s))return ''
  const t=s.today
  const flexible=t.made&&t.grid&&t.grid!=='flat'&&D.capacity(s)>t.made
+ if(a?.grid&&!t.made){
+  const choices=D.tariffs.map(key=>D.tariffInfo(s,key,p,n,select)).filter(x=>!x.why).sort((x,y)=>x.fee-y.fee)
+  const best=choices[0],save=a.grid.fee-best.fee
+  const lead=gridNames[t.grid||'flat']+' · '+rub(a.grid.fee)
+  const hint=save>0?'«'+gridNames[best.key]+'» на '+rub(save)+' дешевле.':'Можно сравнить по часам.'
+  return line('sun',lead,'Розлив · '+plural(n)+'. '+hint,'power',flag('Тарифы'))
+ }
  const tail=t.made?'Сегодня · '+gridDelta(t.energyDelta||0)+'. '+(flexible?'Сравните время следующего розлива.':'Можно выбрать тариф на завтра.'):
   a?.grid?'За '+plural(n)+' · '+gridDelta(a.grid.delta)+'. Изменить можно до первого розлива.':'Утверждаем до первого розлива.'
  return line('sun','Тариф · '+gridNames[t.grid||'flat'],tail,t.made&&!flexible?'power:next':'power',flag(t.made?flexible?'По часам':'На завтра':'Выбрать'))
@@ -98,14 +105,18 @@ function powerPage({later,key,p,n,select,wait}){
   return btn('tariff:'+k,'<span><b>'+gridNames[k]+'</b>'+small(summary)+'</span>'+
    (key===k?icon('check'):x.why?icon('lock'):''),'trip-option '+(key===k?'selected':''),!!x.why)
  }).join('')
- const times=later?[0,180,300,480,600,765]:[s.today.minutes,...[120,180,240,300,360,420,480,540,630,720,780].filter(m=>m>s.today.minutes+7)]
+ const times=later?[0,180,300,480,600,765]:D.gridTimes(s)
  const waiting=wait&&!later&&D.gridAhead(s,key,p,n,select,wait)
+ const cheap=!later&&!waiting&&D.cheaperSlot(s,key,p,n,select)
+ const offer=cheap?line('sun',formatTime(cheap.minute)+' · на '+rub(cheap.save)+' дешевле',
+  'Розлив за '+num(cheap.fee)+' вместо '+num(a.fee)+' ₽. На складе к '+eta(cheap.finish)+'.',
+  'gridSelect:'+cheap.minute,flag('Сравнить'),'power-offer'):''
  const current=!!locked&&!later
  const extra=waiting?waiting.grid.fee-a.fee:0
  const preview=waiting?'<div class="card" id="time-quote">'+
   row('<b>Начать в '+formatTime(waiting.grid.minute)+'</b>',flag(rub(waiting.grid.fee)))+
   small(extra<0?'Дешевле на '+rub(-extra)+' по сравнению с запуском сейчас.':extra?'Дороже на '+rub(extra)+' по сравнению с запуском сейчас.':'Цена не изменится.')+
-  (waiting.why?note(waiting.why,'warn'):small('Ящики будут на складе к '+eta(waiting.finish)+'. Оставьте время на рейс.'))+
+  (waiting.why?note(waiting.why,'warn'):small('Партия будет на складе к '+eta(waiting.finish)+'. '+(waiting.finish>=s.day*840?'Сегодня отправить не успеете.':'До вечера останется '+(s.day*840-waiting.finish)+' мин. Проверьте, хватит ли на рейс.')))+
   small('Нажмите «Дождаться», чтобы перевести часы. '+(waiting.pending?'Начатые дела продолжатся. ':'')+
     (waiting.auto?'Помощники запустят еще '+plural(waiting.auto)+'. ':'')+'Розлив этой партии подтвердите отдельно.')+'</div>':''
  const schedule=times.map(m=>{
@@ -121,7 +132,7 @@ function powerPage({later,key,p,n,select,wait}){
   (current?small('Первая партия закрепила тариф до вечера. Можно выбрать время или тариф на завтра.'):'')+
   (later?small('Пример для одного ящика в 08:00. После события погода и цены могут измениться.'):row('<b>'+plural(n)+' · '+pr(p).name+'</b>',flag(formatTime(morning))))+
   (current?row('<b>Тариф · '+gridNames[key]+'</b>',flag('До вечера')):'<div class="grid-choices">'+chooser+'</div>')+
-  tip(explain[key])+
+  offer+tip(explain[key])+
   (!later?card(count('Базовый розлив',rub(a.regular)),count('С тарифом',rub(a.fee)),small('Включая ваши запасы сырья для цеха. Цена розлива не опустится ниже 35 ₽ за ящик.')):'')+
   (key==='flat'?'':'<h2>Разница в цене за ящик</h2>'+
    small((later?'':'Выберите время для сравнения. ')+ 'Минус означает скидку. Аренда в таблицу не входит.')+

@@ -337,7 +337,7 @@ function practice(g,{weather,route,t,frame,variant,image},draw){
  lighting(g,o,t,m)
  g.restore()
 }
-function paint(g,o,t,image){
+function paint(g,o,t,image,shop){
  g.save();g.lineCap='round';g.lineJoin='round'
  if(o.reduce)t=0
  if(o.cow){walk(g,o,t,image);g.restore();return}
@@ -346,7 +346,13 @@ function paint(g,o,t,image){
  verge(g,o,m,t)
  road(g,o,m,t)
  sign(g,126-m.camera,246,o.origin)
- sign(g,W-103+(motion({...o,progress:1}).camera-m.camera),246,o.destination)
+ const arrival=W-103+(motion({...o,progress:1}).camera-m.camera)
+ if(shop&&arrival<W+123){
+  const w=shop.naturalWidth/4,h=shop.naturalHeight/4
+  // The same red awning as the child's destination tile, behind the truck.
+  dot(g,arrival,228,101,10,'#51332b52')
+  g.drawImage(shop,0,h*2,w,h,arrival-108,26,216,216)
+ }else sign(g,arrival,246,o.destination)
  driving(g,o,m,t)
  flowers(g,m.camera*1.29,o.weather.season,355,t)
  lighting(g,o,t,m)
@@ -358,6 +364,7 @@ function destroy(){
  const v=session;session=null
  if(v.frame)v.win.cancelAnimationFrame(v.frame)
  v.image.onload=null
+ if(v.shop)v.shop.onload=null
  v.win.removeEventListener('resize',v.resize)
  v.doc.removeEventListener('visibilitychange',v.visible)
  v.observer?.disconnect();v.box?.disconnect()
@@ -372,11 +379,11 @@ function mount(host,o){
  canvas.setAttribute('aria-label',o.cow?'Прогулка · '+o.cow.name:o.origin+' → '+o.destination)
  host.append(canvas)
  const v=session={doc,win,canvas,image:new win.Image(),ready:false,frame:0,time:0,stamp:0,
-  start:o.progress,from:o.progress,display:o.progress,lerp:1,opts:o,onscreen:true}
+  start:o.progress,from:o.progress,display:o.preview&&!o.reduce&&!o.hold?0:o.progress,lerp:1,opts:o,onscreen:true}
  function draw(){
   if(v!==session||doc.hidden||!v.onscreen)return
   g.setTransform(canvas.width/W,0,0,canvas.height/H,0,0)
-  paint(g,{...v.opts,progress:v.display},v.time,v.ready?v.image:null)
+  paint(g,{...v.opts,progress:v.display},v.time,v.ready?v.image:null,v.shop?.naturalWidth?v.shop:null)
  }
  function queue(){
   if(v!==session||v.frame||!v.onscreen||doc.hidden||v.opts.reduce||v.opts.hold)return
@@ -406,6 +413,11 @@ function mount(host,o){
    v.from=v.display=target.progress;v.lerp=1
   }
   draw();queue()
+ }
+ if(o.destinationArt){
+  v.shop=new win.Image()
+  v.shop.onload=draw
+  v.shop.src=o.destinationArt
  }
  v.image.onload=()=>{v.ready=true;draw()}
  v.image.src=o.asset

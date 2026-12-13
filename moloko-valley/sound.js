@@ -6,9 +6,9 @@ const GameAudio=(()=>{
  const decoded=new Map(),loops=new Map(),desired=new Map(),recent=new Map(),retryAfter=new Map()
  let generation=0,beatIndex=-1,priorCow=null,resume=false,playing=false
  const volume=k=>(s?.mix?.[k]??presets[k])/100
- // The two existing lessons were recorded again. Preserve cached music
- // and effects while requesting the matching speech for this version.
- const media=k=>window.embedded?.[k+'.m4a']||'assets/'+k+'.m4a'+(['anya-day2','anya-week'].includes(k)?'?v=3.3.0':'')
+ // Only new takes of existing instructions need to bypass the audio cache.
+ const newTakes=new Set('choosePlay tinyHay tinyApple tinyCarrot tinyWash tinyMilk tinyBottle tinyCup tinyTruck tinyGo tinyShop tinyThanks tinyStrawberry tinyPeach tinyCherry tinyShelf tinyWrong tinyStar juniorYes newFriend newLand newBottle newMilk newBreakfast newNight newShip'.split(' ').map(k=>'anya-'+k))
+ const media=k=>window.embedded?.[k+'.m4a']||'assets/'+k+'.m4a'+(newTakes.has(k)?'?v=3.5.0':['anya-day2','anya-week'].includes(k)?'?v=3.3.0':'')
  function bytes(key){
   const url=media(key)
   if(url.startsWith('data:'))return Promise.resolve(Uint8Array.from(atob(url.slice(url.indexOf(',')+1)),c=>c.charCodeAt(0)).buffer)
@@ -183,16 +183,21 @@ const GameAudio=(()=>{
   }
   return true
  }
- function effect(id,cow=0){
+ function effect(id,cow=0,unavailable=null){
   if(!audioOn||document.hidden)return
   if(!ac)unlock()
-  if(!ac||!volume('fx'))return
+  if(!ac||!volume('fx'))return unavailable?.()
+  if(id==='count'){
+   const hz=[0,523.25,659.25,783.99][cow]
+   if(hz)clink(hz,.058,.066,.46)
+   return
+  }
   if(foley(id))return
   let sample='',amount=.41
   switch(id){
-   case 'moo':
-    if(ac.currentTime-lastMoo<(priorCow===cow?2.1:.72))return
-    lastMoo=ac.currentTime;priorCow=cow;foley('brush')
+   case 'clueMoo':case 'moo':
+    if(id==='moo'&&ac.currentTime-lastMoo<(priorCow===cow?2.1:.72))return
+    lastMoo=ac.currentTime;priorCow=cow;if(id==='moo')foley('brush')
     moo=moo?(moo+Math.floor(Math.random()*3))%4+1:1+Math.floor(Math.random()*4)
     sample='moo-'+moo;amount=moo===3?.49:.56;break
    case 'new':case 'success':case 'sell':
@@ -216,9 +221,11 @@ const GameAudio=(()=>{
    }
    recent.set(id,batch)
    buffer('fx-'+sample).then(b=>{
-    if(epoch!==generation||recent.get(id)!==batch||ac.currentTime-stamp>2.1||!b)return
+    if(epoch!==generation||recent.get(id)!==batch)return
+    if(ac.currentTime-stamp>2.1||!b)return unavailable?.()
     const node=batch.node=play(b,'fx',amount,false,false,pitch,pan)
     if(node)node.source.onended=()=>{batch.node=null}
+    else unavailable?.()
    })
   }
  }
@@ -409,9 +416,9 @@ const GameAudio=(()=>{
  function localVoice(){
   try{return window.speechSynthesis?.getVoices().find(v=>v.localService&&/^ru(?:-|_)/i.test(v.lang))}catch{}
  }
- async function speak(k,exact='',target='speak:'+k){
+ async function speak(k,exact='',target='speak:'+k,finished=null,replace=false,unavailable=null){
   if(narrating){
-   const same=narrating.target===target
+   const same=narrating.target===target&&narrating.k===k&&!replace
    stopVoice()
    if(same)return
   }
@@ -420,14 +427,18 @@ const GameAudio=(()=>{
   unlock()
   const id=++shortToken
   narrating={k,target};speechState(true)
-  const end=()=>{if(id===shortToken){narrating=null;speechState(false)}}
+  const end=(played=false)=>{
+   if(id!==shortToken)return
+   narrating=null;speechState(false)
+   if(audioOn&&!document.hidden)(played?finished:unavailable)?.()
+  }
   const fallback=()=>{
    if(id!==shortToken||!audioOn||document.hidden||!volume('voice')){end();return}
    const v=localVoice()
    if(v&&window.SpeechSynthesisUtterance){
     const msg=new window.SpeechSynthesisUtterance(exact||AnyaLines[k])
     msg.lang='ru-RU';msg.voice=v;msg.volume=volume('voice');msg.rate=.92
-    msg.onend=msg.onerror=end;narrating.os=true
+    msg.onend=()=>end(true);msg.onerror=()=>end(false);narrating.os=true
     window.speechSynthesis.speak(msg)
    }else{end();toast(AnyaLines[k],'guide',true)}
   }
@@ -438,13 +449,13 @@ const GameAudio=(()=>{
   const node=play(track,'voice',1)
   if(!node){fallback();return}
   narrating.node=node
-  node.source.onended=end
+  node.source.onended=()=>end(true)
  }
  function syncVoice(target){
   if(!narrating)return
   if(target!==narrating.target)stopVoice()
   else speechState(true)
  }
- return {unlock,effect,motor,environment,stopVoice,speak,localVoice,presets,mix,syncVoice}
+ return {unlock,effect,motor,environment,stopVoice,speak,localVoice,presets,mix,syncVoice,reading:()=>narrating?.k,canPlay:()=>!!ac&&ac.state!=='closed'&&!!volume('fx')}
 })()
 function sound(name,id){GameAudio.effect(name,id)}

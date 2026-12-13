@@ -105,7 +105,7 @@ function tour({ids,route,confirm=false}){
  const footer=(a.mode==='pool'?'Машина кооператива':'Свой фургон')+' · '+a.minutes+' мин'
  if(confirm)return sheet('Отправляем фургон?','truck',map+dashboard+compare+flow+
     card(count('Поступит от магазинов',rub(a.revenue)),row('<b>Заработаем</b>',priceText(a.net)),small('За вычетом дороги и себестоимости. Расходы на весь путь спишем при отправке.'))+
-    whyNote(a.why),btn('tourEdit','Изменить')+mainBtn('tourGo','В путь · '+rub(a.freight),!!a.why),footer)
+    whyNote(a.why),btn('tourEdit','Изменить')+mainBtn('tourGo',kidAction('ride','В путь · '+rub(a.freight)),!!a.why),footer)
  const choices=shops.filter(o=>!ids.includes(o.id)).map(o=>{
   const chosen=ids.some(k=>orderFor(k).store===o.store),ok=D.readyToLoad(s,o)
   return line('p'+o.p,stores(o.store).name,pr(o.p).name+' · '+plural(o.q)+(o.accepted?' · Обещали':''),ok?'tourPick:'+o.id:'order:'+o.id,flag(!ok?'Подготовить':chosen?'Заменить':'+ В рейс',ok?'':'yellow'))
@@ -121,7 +121,7 @@ function tour({ids,route,confirm=false}){
   (shops.length<2?note('Нужно хотя бы два магазина. Витрины и договоры помогут собрать больше заказов.'):'')+
   small(s.buildings.garage?'Стрелка ↑ поднимает остановку в очереди. На шоссе груз остается холодным.':'До постройки гаража можно совместить заказы «У дома» и «Доброй лавки». Вместе поместится до трех ящиков.')+
   (s.tours?small('Развозок · '+s.tours.count+' · разница с отдельными рейсами '+signed(s.tours.saved)):''),
-  btn('orders','К заказам')+mainBtn('tourReview','Проверить рейс',!!a.why),footer)
+  btn('orders','К заказам')+mainBtn('tourReview',kidAction('map','Проверить рейс'),!!a.why),footer)
 }
 function sendTour(){
  if(view.id!=='tour'||!view.confirm)return

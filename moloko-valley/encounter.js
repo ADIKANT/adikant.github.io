@@ -724,7 +724,16 @@ function mount(host,cow,options={}){
   const p=cancelled?null:location(e)
   canvas.style.cursor=p?.zone?'grab':'default'
   if(e.pointerType!=='mouse')v.aim.to=0
-  if(!d.active)return
+  if(!d.active){
+   if(!p?.zone)return
+   if(options.tapPet&&!v.cared&&options.onPet){
+    options.onTap?.(cow.id)
+    v.cared=true
+    handoff={id:cow.id,x:p.x,y:p.y,zone:p.zone,time:Date.now()}
+    options.onPet(cow.id)
+   }else options.onTouch?.(cow.id)
+   return
+  }
   const u=v.touch
   u.hold=false
   // A nuzzling animal can move out from under a stationary fingertip.

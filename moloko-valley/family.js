@@ -98,7 +98,7 @@ function surplus({n=0}){
   (a.hold?note('Сначала оставим '+a.hold+' л для принятых заказов. Уже готовые ящики и партии в цехе учтены.'):'')+
   (a.why?whyNote(a.why):card(control,'<input id="rawVolume" aria-label="Сколько литров продать" type="range" min="1" max="'+cap+'" value="'+qty+'">',count('После сделки останется',(a.total-qty)+' л'),count('Вы получите',rub(a.value)),count('После вычета затрат',priceText(a.value-a.cost))))+
   small('Сыроварня сегодня берет до '+a.daily+' л. Уже продали '+a.sold+' л. Завтра цена и объем могут измениться.'),
-  btn('factory','В цех')+mainBtn(a.why?'warehouse':'sellMilk:'+qty,a.why?'На склад':'Продать '+qty+' л · '+rub(a.value)))
+  btn('factory','В цех')+mainBtn(a.why?'warehouse':'sellMilk:'+qty,a.why?'На склад':kidAction('bottle','Продать '+qty+' л · '+rub(a.value))))
 }
 function visitSummary(v){
  const person=D.locals[v.who],c=D.cow(s,v.id)
@@ -205,7 +205,7 @@ function coachCard(id){
   orders:s.day<4?'Свободный заказ можно пропустить. Если пообещали поставку, проверьте срок. За опоздание есть штраф.':'Сначала выполните обещания. Несколько близких заказов можно объединить в один рейс.',
   warehouse:'Сначала отгружаем партии с коротким сроком. Сегодня последний день? Ищите покупателя до закрытия дня.',
   factory:id==='factory'?productionCoach(view):'',
-  tour:'Добавьте магазины. Если изменить порядок остановок, могут измениться расходы и время в дороге.',
+  tour:view.confirm?'Посмотрите, что останется после оплаты рейса. Если все подходит, отправляйте машину.':view.ids?.length>1?'Магазины уже в маршруте. Можно поменять очередность или сразу проверить рейс.':'Добавьте магазины. Порядок остановок влияет на расходы и время в дороге.',
   market:'Когда у магазина полная полка, он не заказывает товар. Проверьте оптовую цену или дождитесь утра.',
   spot:'Попробуйте снизить цену на пару делений. Сравните, сколько ящиков купят и сколько денег останется.',
   buy:'Недорогой товар может приехать только завтра. Сравните дату поставки со сроком заказа.',
@@ -218,5 +218,5 @@ function coachCard(id){
  }
  const message=hints[id]
  if(!message)return ''
- return '<aside class="coach">'+img('guide','')+'<span>'+message+'</span>'+btn('gotIt:'+id,icon('check'),'coach-dismiss',false,'Понятно, больше не показывать этот совет')+'</aside>'
+ return '<aside class="coach">'+friendPortrait()+'<span>'+message+'</span>'+btn('gotIt:'+id,icon('check'),'coach-dismiss',false,'Понятно, больше не показывать этот совет')+'</aside>'
 }
