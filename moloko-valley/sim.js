@@ -3,8 +3,8 @@ const Dairy=(()=>{
 'use strict'
 const server=typeof module!=='undefined'&&module.exports
 const data=server?require('./content.js'):MilkBook
-const mixins=server?['calendar','herd','works','market','dispatch','fleet','village','awards','neighbors','strategy','homestead','modes','power','kitchen'].map(name=>require('./'+name+'.js')):
- [DairyCalendar,DairyHerd,DairyWorks,DairyMarket,DairyDispatch,DairyFleet,DairyVillage,DairyAwards,DairyNeighbors,DairyStrategy,DairyHome,DairyModes,DairyPower,DairyKitchen]
+const mixins=server?['calendar','herd','works','market','dispatch','fleet','village','awards','neighbors','strategy','homestead','modes','trails','power','kitchen'].map(name=>require('./'+name+'.js')):
+ [DairyCalendar,DairyHerd,DairyWorks,DairyMarket,DairyDispatch,DairyFleet,DairyVillage,DairyAwards,DairyNeighbors,DairyStrategy,DairyHome,DairyModes,DairyTrails,DairyPower,DairyKitchen]
 const {products,buildings,staff,levels}=data
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x))
 const sum=(a,f)=>a.reduce((r,x)=>r+f(x),0)
@@ -158,6 +158,7 @@ function closeDay(s){
   sent:t.sent,litres:t.litres,made:t.made,cash:s.cash}
  if(D.expert(s))record.power={grid:t.grid||'flat',delta:t.energyDelta||0}
  s.history.unshift(record);s.history.length=Math.min(30,s.history.length)
+ if(s.pathsBook)delete s.pathsBook.run
  s.day++;s.today=today()
  if(s.nextGrid){s.today.grid=s.nextGrid;delete s.nextGrid}
  D.moveMorning(s);D.morningStory(s);D.nextMarket(s,t);D.nextVisit(s)

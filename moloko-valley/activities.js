@@ -11,7 +11,7 @@ function beginRound(kind,id,easy=false){
  const rates=o?Object.fromEntries(Object.keys(D.paths).map(r=>[r,D.shipInfo(s,o,mode,r)])):{}
  const product=article(p),unitCost=D.stock(s,p)?D.take(s,p,1).cost:D.unitCost(s,p)+pr(p).raw*24
  const machine=s.buildings.barn>=2
- const context={machine,untimed:D.junior(s),helper:D.junior(s)&&s.guide,picture:showPicture,washing:cleanHands,point:D.pointsOut(s),guideVoice:roundVoice,teachMilk:s.guide&&!s.lessons.includes(machine?'milkMachine':'milkHand'),seed:s.seed,day:s.day,weather:D.sky(s),sky:t=>D.sky(s,t),yard:asset('yard-seasons'),journey:asset('journey'),cow,reduced:reduced(),sound,
+ const context={machine,untimed:D.junior(s),helper:D.junior(s)&&s.guide,picture:showPicture,washing:cleanHands,point:D.pointsOut(s),guideVoice:roundVoice,teachMilk:s.guide&&!s.lessons.includes(machine?'milkMachine':'milkHand'),seed:s.seed,day:s.day,weather:D.sky(s),sky:t=>D.sky(s,t),yard:asset('yard-seasons'),journey:asset(TripArt.routeFile(D.sky(s),!!window.navigator?.connection?.saveData)),cow,reduced:reduced(),sound,
    price:bid.price,minUnit:bid.minUnit,quantity:o?.q??bid.q,cost:unitCost,product,buyer:buyer.name,
    roadIcon:r=>roadPic(r,D.roadImpact(s)>1.005),motor:motion=>GameAudio.motor(motion),route,routeLocked:false,rates,mode,bridge:D.district(s,0),intro:s.day===1,quickFeed:!!cow?.breakfast}
  activity={kind,id,p,mode,route,tech,context,sample:v.id==='workshop'?v.sample:undefined}

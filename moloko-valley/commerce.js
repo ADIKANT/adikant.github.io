@@ -110,6 +110,8 @@ function tripCard(o,a,expanded){
   options+'<div class="trip-roads">'+roads+'</div>'+small(D.paths[a.route][1])+
   (canAdvise?(isBest?small('Это самый дешевый вариант, который успевает к сроку.'):btn('bestTrip','В срок за '+rub(best.freight)+' · '+routeName(best))):'')+
   '</details>'+
+  (D.junior(s)&&s.day>=2&&load===undefined&&!a.why?
+   pathSideDoor(12,'order','Особый рейс · тренировка','Развези учебные ящики. На этом заказе сэкономим '+rub(a.loadPerk.saving)+' и '+a.loadPerk.faster+' мин. Отправку подтверди отдельно.'):'')+
   (load===undefined||!drive?'<div class="trip-extras"><b>Помочь водителю?</b>'+small('Можно отправить сразу. Хорошая погрузка и плавная езда снижают цену.')+
    '<div class="trip-games">'+(load===undefined?option('load','Погрузка','cargo','До '+rub(a.loadPerk.saving)+' и '+a.loadPerk.faster+' мин'):flag('Погрузка · '+load+'%'))+
    (!drive?option('drive','За руль','truck','До '+rub(a.drivePerk.saving)+' за рейс'):flag('Вождение · '+drive.score+'%'))+'</div></div>':'')+

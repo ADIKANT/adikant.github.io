@@ -56,7 +56,7 @@ function about(){
  return sheet('Молочная долина','cow',
   strip('pasture')+'<h2>От первой коровы до своего завода</h2><p>Ухаживайте за стадом, создавайте новые вкусы и везите свежие продукты в магазины. У каждого покупателя свои привычки, а у каждой коровы свой характер.</p>'+
   tip('Я Аня, ваша соседка. Помогу обустроить ферму и выполнить первый заказ.')+
-  btn('replayIntro',icon('play')+' Путь молока · вступление')+small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.5.0.'),
+  btn('replayIntro',icon('play')+' Путь молока · вступление')+small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.6.0.'),
   btn('river','Испытание «Ливень»')+mainBtn('close','Понятно'))
 }
 function slots({replaceMode}){
@@ -138,9 +138,10 @@ function enterFarm(i,initial=null,replace=false){
   mapScreen.hidden=true
   document.body.classList.toggle('reduce',reduced());persist(replace)
   sound('new')
-  return show('book')
+  return s.pathsBook?.run?resumePath():show('book')
  }
  hud();Valley.reset();persist(replace);sound('new');GameAudio.environment()
+ if(s.pathsBook?.run)return resumePath()
  if(initial?.day===1&&!initial.total.ship)toast('Ваша ферма «'+s.name+'»!','shed')
  else if(s.migrated&&!s.tips.includes('legacy')){s.tips.push('legacy');show('legacy');persist()}
  else if(s.story?.chosen===null)show('event')

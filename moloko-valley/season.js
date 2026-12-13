@@ -15,6 +15,7 @@ function lineParams(j,p){
 }
 let dismissMorning=null
 function stopScenes(){
+ stopPathScenes()
  forgetPreview()
  dismissMorning?.();dismissMorning=null
  MiniScenes.destroy()
@@ -25,6 +26,8 @@ function stopScenes(){
 }
 function startScenes(){
  if(!canDrawScenes())return
+ if(view.id==='excursion'||view.id==='fieldBook'&&view.band)return startPathScenes()
+ if(view.id==='fieldBook')return
  if(view.id==='book')return bookScene()
  if(view.id==='riddle')return
  if(view.id==='result'&&currentResult?.ending){
@@ -148,6 +151,7 @@ function outing({cowId,place=0}){
  return sheet(taken?'Удачная прогулка':'Куда пойдем?','sun',
   travelHost()+
   row('<h2>'+cowName(c)+'</h2>',heartBar(c.trust))+
+  (D.junior(s)?pathSideDoor(0,'walk','Пройдем тропинку','Помоги найти траву, воду и укрытие. Время на ферме подождет.'):'')+
   (taken?flag(D.walkNames[place]+' · прогулок '+c.outings):selection+tabs(D.walkNames.map((v,i)=>['place:'+i,v]),'place:'+place))+
   (taken?note('До завтра! Прогулка уже учтена. Следующую буренку можно взять с собой после утренней дойки.'):
    small((a.ideal?'Сегодня здесь особенно хорошо. ':'')+(a.likes?'Любимое место этой коровы. ':'')+[D.climate(s).season===3?'Подкормим сеном из клевера. Завтра будет больше молока.':'Клевер прибавит молока.','Прогулка по саду добавит бонус к жирности.','Под крышей тепло и сухо.'][place]))+

@@ -46,6 +46,14 @@ const DairyHerd=E=>{
  }
  const feedNeed=(s,animals=s.cows)=>sum(animals,c=>c.lastFeed===s.day?0:breeds[c.breed].feed)
  const unmilked=s=>s.cows.filter(c=>c.lastMilk!==s.day&&!(s.movingCow?.day<s.day&&c.id===s.movingCow.id))
+ // Finish care already in progress, then give quieter cows a turn. Never
+ // reorder the herd on screen, the breeding roster or the stored array.
+ function careNext(s){
+  const list=unmilked(s)
+  if(!E.junior(s))return list[0]
+  const started=c=>Number(c.lastFeed===s.day)*2+Number(c.lastCare===s.day)
+  return list.sort((a,b)=>started(b)-started(a)||a.trust-b.trust||(a.lastCare||0)-(b.lastCare||0)||a.xp-b.xp||a.id-b.id)[0]
+ }
  function feedCow(s,id,score=0){
   const c=cow(s,id)
   if(!c||c.lastFeed===s.day||!validScore(score)||c.lastMilk===s.day||!s.buildings.barn)return false
@@ -146,6 +154,17 @@ const DairyHerd=E=>{
   E.job(s,'milk',a.qty+' л на розлив',14,{kind:'raw',qty:a.qty,cost:a.cost,quality:a.quality,fat:a.fat,origin:a.rows.map(r=>r.id),lots:a.rows})
   return true
  }
+ // The junior's group button uses the exact same feed, tank and tanker
+ // checks as ordinary milking. Individual care still gives the best yield.
+ function herdHelp(s){
+  const a=milkInfo(s)
+  if(!a.why&&E.junior(s)&&s.day>=3&&a.rows.length>=2&&s.cows.some(c=>c.lastMilk===s.day)){
+   const guided=milkInfo(s,null,74)
+   if(!guided.why)return {...guided,helper:74,extraL:guided.qty-a.qty}
+  }
+  return {...a,helper:0,extraL:0}
+ }
+ const helpMilk=s=>milk(s,null,herdHelp(s).helper)
  function herdNight(s){
   for(const c of s.cows){
    const fed=c.lastFeed===s.day
@@ -221,6 +240,6 @@ const DairyHerd=E=>{
   E.job(s,'feed',a.qty+(dry?' кг · сушка':' кг с поля'),sun?.time??22,{kind:'feed',qty:a.qty,cost:a.cost,quality:sun?.quality??94,origin:'field'})
   return true
  }
- return {walkInfo,stroll,showCandidate,walkNames,herd,beds,cow,cowLevel,points,makeCow,purchaseInfo,purchase,skill,pet,rest,feedNeed,unmilked,feedCow,milkFactors,milkInfo,milk,herdNight,buildInfo,build,finishBuild,harvestInfo,forageBudget,harvest,validScore}
+ return {careNext,herdHelp,helpMilk,walkInfo,stroll,showCandidate,walkNames,herd,beds,cow,cowLevel,points,makeCow,purchaseInfo,purchase,skill,pet,rest,feedNeed,unmilked,feedCow,milkFactors,milkInfo,milk,herdNight,buildInfo,build,finishBuild,harvestInfo,forageBudget,harvest,validScore}
 }
 if(typeof module!=='undefined')module.exports=DairyHerd

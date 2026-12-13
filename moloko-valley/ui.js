@@ -268,6 +268,7 @@ function back(){
  view=historyStack.pop();if(s&&!newVisit())audioOn=s.sound;render()
 }
 function closePanel(force=false){
+ if(!force&&['excursion','fieldBook'].includes(view.id))return leavePath()
  stopCompanion()
  if(!force&&s&&newVisit())audioOn=s.sound
  if(!force&&s?.booklet)return returnToBook()

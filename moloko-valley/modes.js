@@ -29,12 +29,16 @@ function DairyModes(D){
   if(s.day===3)return 10
   if(s.day===4)return 11
   const direction=D.roll(s.seed,628)<.5?1:-1
-  return tracks[(Math.floor(D.roll(s.seed,629)*3)+direction*((s.day-5)%4)+4)%4]
+  const first=d=>tracks[(Math.floor(D.roll(s.seed,629)*3)+direction*((d-5)%4)+4)%4]
+  return s.day<17||!s.pathsBook?first(s.day):D.friendCycle(s,tracks,739,17,first(16))
  }
  function littleChoice(s){
   const a=s.booklet
   switch(a.page){
-   case 'treat':return (D.roll(s.seed,570)<.5)===!!(s.day%2)?'apple':'carrot'
+   case 'treat':{
+    if(s.day>14&&s.pathsBook)return D.friendCycle(s,['apple','carrot'],743,15)
+    return (D.roll(s.seed,570)<.5)===!!(s.day%2)?'apple':'carrot'
+   }
    case 'berry':return ({1:'strawberry',10:'peach',11:'cherry'})[a.p]
    case 'milk':case 'fill':return (a.page==='milk'?'drop':'cup')+[0,1,2].find(i=>!(a.touched&1<<i))
    default:return a.page
@@ -44,7 +48,9 @@ function DairyModes(D){
   // Rotate the correct answer to a different position from yesterday.
   const key=littleChoice(s),rest=values.filter(v=>v!==key)
   if(D.roll(s.seed,s.day,salt,497)>.5)rest.reverse()
-  rest.splice((Math.floor(D.roll(s.seed,salt)*values.length)+s.day)%values.length,0,key)
+  const pos=d=>(Math.floor(D.roll(s.seed,salt)*values.length)+d)%values.length
+  const slot=s.day>14&&s.pathsBook?D.friendCycle(s,values.map((_,i)=>i),salt+490,15,pos(14)):pos(s.day)
+  rest.splice(slot,0,key)
   return rest
  }
  // One optional riddle at a time. No simulation clock, money, rewards or
@@ -95,6 +101,8 @@ function DairyModes(D){
     return to('star')
    case 'star':
     if(s.day>=9999999)return false
+    delete a.road
+    if(s.pathsBook)delete s.pathsBook.run
     s.day++;s.nextStory.day=s.day+4
     return to('recipe')
    default:return false

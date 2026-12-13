@@ -14,6 +14,7 @@ function afterStory(f,delay=530){
 }
 function readForKids(k,target='speak:'+k,force=false){
  const current=view
+ if(current.id==='excursion'||current.id==='fieldBook'&&view.band)return spokenTrail(k,target,force)
  if(current.id==='book')panel.querySelector('.puzzle-door')?.classList.remove('invite')
  if(current.id==='styles'&&k==='choosePlay'){
   const cards=panel.querySelectorAll('.mode-pick')
@@ -31,8 +32,20 @@ function readForKids(k,target='speak:'+k,force=false){
    if(s.story?.chosen===null)GameAudio.speak('juniorEvent','',target)
   }),force)
  }
+ if(current.id==='book'&&s?.booklet?.page==='recipe'&&s.day>=3&&s.day%4===0&&D.narrates(s)){
+  return GameAudio.speak(k,'',target,()=>afterStory(()=>{
+   if(s.booklet?.page==='recipe')GameAudio.speak('pathShareFood','',target)
+  }),force)
+ }
  if(current.id==='book'&&s?.booklet?.page==='star'&&s.day>1&&D.narrates(s)){
   return GameAudio.speak(k,'',target,()=>afterStory(()=>{
+   if(s.day%3===0){
+    const friend=panel.querySelector('.path-to-book')
+    if(friend){
+     friend.classList.add('invite')
+     return GameAudio.speak(s.day%6===0?'pathExtraPlay':'pathOfDay','',target,()=>friend.classList.remove('invite'))
+    }
+   }
    const door=panel.querySelector('.puzzle-door')
    if(!door||s.booklet.page!=='star')return
    door.classList.add('invite')
@@ -422,6 +435,7 @@ function wishVoice(state,arrived=false){
 function littleRequest(p){
  const pic=p===0?'bottle':fruitFor(p)
  return '<div class="tale-frame shop-wish" style="'+MiniScenes.backdrop('shop')+'">'+
+  btn('touch:recipe:'+p,pathPortrait(D.pathToday(s)),'friend-asks',false,'Выбрать вкус для друга')+
   btn('touch:recipe:'+p,sticker(pic),'ask-bubble',false,'Приготовить для магазина · '+safe(pr(p).name))+
   '<i></i><i></i><i></i></div>'
 }

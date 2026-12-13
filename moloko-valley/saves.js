@@ -71,6 +71,7 @@ function validate(s){
  ensure(num(s.cash,-1e12)&&num(s.feed,0,2400)&&num(s.feedValue)&&num(s.loan)&&num(s.invested)&&num(s.xp)&&num(s.rep,0,100))
  ensure(num(s.today.minutes,0,839)&&[0,1,3].includes(s.speed)&&range(s.feedIdx,.3,2)&&range(s.rawIdx,.3,2))
  ensure(num(s.budget,0,20000)&&num(s.seasonGoal,1)&&num(s.base,-1e12)&&num(s.streak)&&num(s.bestStreak))
+ ensure(D.pathValid(s))
  if(s.play!==undefined)ensure(D.styles.includes(s.play))
  if(s.discovery!==undefined)ensure(D.junior(s)&&exact(s.discovery,7)&&s.discovery.every(x=>num(x,0,s.day)))
  for(const key of ['narrate','spotlight'])if(s[key]!==undefined)ensure(typeof s[key]==='boolean')
@@ -81,6 +82,7 @@ function validate(s){
   const a=s.booklet
   ensure(a&&typeof a==='object'&&!Array.isArray(a)&&D.tinyPages.includes(a.page)&&D.tinyRecipes(s).includes(a.p))
   ensure(num(a.n,0,['milk','fill'].includes(a.page)?2:0)&&s.today.minutes===D.tinyTimes[D.tinyPages.indexOf(a.page)])
+  if(a.road!==undefined)ensure(num(a.road,0,2))
   ensure(a.n===0?a.touched===undefined:num(a.touched,1,6)&&[1,2,4].filter(v=>v&a.touched).length===a.n)
   ensure(a.page!=='berry'||a.p!==0)
   ensure(a.page!=='recipe'||s.day>=2)

@@ -23,12 +23,12 @@ function sticker(id,label=''){
 function bookCard(s){
  const a=s.booklet,page=a.page,key=D.littleChoice(s)
  const info={
-  recipe:['Что приготовим?',wishVoice(s),0],stroke:[cowName(s.cows[0]),'littleGuide',0],
+  recipe:['Что готовим?',wishVoice(s),0],stroke:[cowName(s.cows[0]),s.day>2&&s.day%2===0?'pathNewDay':'littleGuide',0],
   hay:['Завтрак','tinyHay',0],treat:['Угощение',key==='apple'?'tinyApple':'tinyCarrot',0],
-  wash:['Чистые руки','tinyWash',1],milk:['Кап-кап!','tinyMilk',1],
+  wash:['Чистые руки','tinyWash',1],milk:['Кап-кап!',s.day>=5&&s.day%2&&!a.n?'pathSlideMilk':'tinyMilk',1],
   berry:['Новый вкус',({1:'tinyStrawberry',10:'tinyPeach',11:'tinyCherry'})[a.p],2],
-  fill:[a.p?'По стаканчикам':'По бутылочкам',a.p?'tinyCup':'tinyBottle',2],
-  pack:['Загрузим ящик','tinyTruck',3],ride:['Поехали!','tinyGo',3],shop:['К магазину!','tinyShop',3],
+  fill:[a.p?'По стаканчикам':'По бутылочкам',s.day>=5&&!(s.day%2)&&!a.n?a.p?'pathSlideYog':'pathSlideBig':a.p?'tinyCup':'tinyBottle',2],
+  pack:['Загрузим ящик','tinyTruck',3],ride:['Поехали!',s.day>=3?'pathVanTwo':s.day===2?'pathGoGate':'tinyGo',3],shop:['К магазину!','tinyShop',3],
   star:[s.day===littleCards.length?'Альбом собран!':'Спасибо!',wishVoice(s,true),4]
  }[page]
  return {page,key,title:info[0],voice:info[1],phase:info[2]}
@@ -74,6 +74,8 @@ function book(){
   play=choose(page)
  }else if(page==='pack'){
   play=choose('pack','Положить ящик в грузовик',tinyFreight(a.p))
+ }else if(page==='ride'&&s.day>=3){
+  play=choose('ride','Развезти ящики вместе')+btn('touch:ride:direct',sticker('shop'),'play-object',false,'Сразу в магазин')
  }else play=choose(page)
  // The large drawing and the object below it refer to the same step.
  // A food choice is deliberate. The scene can only repeat its instruction.
@@ -86,7 +88,7 @@ function book(){
    '<div aria-hidden="true" class="book-road">'+path+'</div>'+
    '<div class="book-scene">'+stage+(page==='stroke'&&D.pointsOut(s)?'<span class="stroke-demo" aria-hidden="true">'+icon('heart')+'</span>':'')+'</div>'+
    '<div class="tale-text">'+btn('helpBook',img('guide',''),'book-friend',false,'Аня, подскажи!')+'<p role="status">'+hint+'</p></div>'+
-   '<div class="toy-box">'+(page==='star'?puzzleDoor():'')+play+'</div></div>'
+   '<div class="toy-box">'+(page==='star'?puzzleDoor()+(s.day>1?btn('pathsAlbum',pathPortrait(D.pathToday(s))+img('journal','invite-stamp'),'path-to-book',false,'Приключения'):''):'')+play+'</div></div>'
 }
 function bookScene(){
  const {page}=bookCard(s),host=$('#bookCloseup'),a=s.booklet
@@ -111,13 +113,20 @@ function bookScene(){
  }else{
   host.className='book-journey'
   const trip=page==='shop'
-  TripArt.mount(host,{asset:asset('journey'),weather,kind:'order',route:weather.rain?'safe':'short',
+  TripArt.mount(host,{asset:asset('journey'),weather,kind:'order',route:D.pathWays[s.booklet.road]||(weather.rain?'safe':'short'),
    origin:'Цех',destination:'Магазин',destinationArt:asset(window.navigator?.connection?.saveData&&!window.embedded?'stickers-quick':'stickers'),variant:(s.day-1)%4,progress:trip?1:0,preview:trip,hold:!trip,reduce,seconds:4})
  }
 }
-function bookTouch(page,name){
+function bookTouch(page,name,prior=[]){
  if(view.id!=='book'||!s?.booklet||s.booklet.page!==page)return
- const id=page==='recipe'?+name:name
+ const quick=page==='ride'&&s.day>=3&&name==='direct'
+ const id=page==='recipe'?+name:quick?'ride':name
+ if(!quick&&page==='ride'&&id==='ride'&&s.day>=2)return showPath(12,'dock')
+ // A horizontal stroke may collect two or three different items. The
+ // simulation still validates the original single-item actions in order.
+ if(page==='milk'||page==='fill'){
+  for(const key of prior)if(s.booklet.page===page)D.littleAction(s,key)
+ }
  if(!D.littleAction(s,id)){
   if(page==='milk'||page==='fill')return
   return bookRetry(id)
@@ -126,6 +135,7 @@ function bookTouch(page,name){
  sound(effect,s.cows[0].id)
  if(page==='milk'||page==='fill')sound('count',s.booklet.n||3)
  persist()
+ if(page==='stroke'&&s.day>=2&&s.pathsBook?.lastDay!==s.day)return showPath(D.pathToday(s),'book')
  const same=page===s.booklet.page
  render(same)
  if(same)countToThree(page,id)
@@ -149,13 +159,14 @@ function stickers(){
   return btn('stickers:'+i,locked?icon('lock'):sticker(id),'play-object'+(i===index?' pick-this':''),locked,locked?'Еще не открыто':pantryCards[id][1])
  }).join('')
  return bookHead('Мои наклейки',line,Math.min(earned,12)+' из 12','returnBook')+
-  '<div class="content"><div class="album-grid">'+cards+'</div><div class="tale-text">'+img('guide','')+'<p aria-live="polite">'+AnyaLines[line]+'</p></div></div>'+
+  '<div class="content">'+pathAlbumDoor()+'<div class="album-grid">'+cards+'</div><div class="tale-text">'+img('guide','')+'<p aria-live="polite">'+AnyaLines[line]+'</p></div></div>'+
   '<div class="bar">'+mainBtn('returnBook',icon('play')+' К игре')+'</div>'
 }
 function parents(){
  return sheet('Для взрослых','guide',
   line('cow',safe(s.name),'День '+s.day+' · '+plural(D.sum(s.booklet.delivered,n=>n),'доставка','доставки','доставок'))+
   small('Игра не спешит. Гладьте коровку пальцем или нажимайте на картинки. Если ребенок устал, выйдите в меню. Сохраняется даже последняя капля.')+
+  pathAlbumDoor()+
   (storeWarning?note(safe(storeWarning),'warn'):'')+
   card(toggleRow('sound','Звук',s.sound),toggleRow('narrate','Читать вслух',D.narrates(s)),toggleRow('ambient','Звуки природы',s.ambient),
    toggleRow('spotlight','Подсвечивать ответ',D.pointsOut(s)),toggleRow('motion','Анимация',!reduced()))+
@@ -184,12 +195,14 @@ function openAlbum(index){
 // Capture belongs to the button so a drag outside the play area cannot activate a sibling.
 function bookGestures(page){
  const shelf=panel.querySelector('.toy-box'),target=panel.querySelector('.book-scene')
+ const row=s.day>=5&&(page==='milk'||page==='fill')?playableRow(shelf,page):null
  let drag=null
  shelf.addEventListener('pointerdown',e=>{
   const btn=e.target.closest('button[data-act]')
   if(!btn||drag||e.button!==0||!e.isPrimary)return
   btn.setPointerCapture?.(e.pointerId)
   drag={id:e.pointerId,btn,x:e.clientX,y:e.clientY}
+  row?.begin(btn)
  })
  function above(e){
   const r=target.getBoundingClientRect()
@@ -199,6 +212,11 @@ function bookGestures(page){
   if(drag?.id!==e.pointerId)return
   const dx=e.clientX-drag.x,dy=e.clientY-drag.y
   if(!drag.moved&&Math.hypot(dx,dy)<12)return
+  if(row&&((!drag.moved&&Math.abs(dx)>Math.abs(dy))||drag.slide)){
+   drag.slide=drag.moved=true
+   row.move(e.clientX)
+   return
+  }
   drag.moved=true
   drag.btn.style.transform='translate('+dx+'px,'+dy+'px) scale(.83)'
   drag.btn.classList.add('playing')
@@ -206,14 +224,18 @@ function bookGestures(page){
  })
  function end(e){
   if(drag?.id!==e.pointerId)return
-  const {btn,moved}=drag;drag=null
+  const {btn,moved,slide}=drag;drag=null
+  const collected=slide?row.end():[]
   if(!moved)return
   btn.style.transform='';btn.classList.remove('playing');target.classList.remove('receiving')
   if(e.type!=='pointerup')return
   const block=event=>event.stopPropagation()
   btn.addEventListener('click',block,{capture:true,once:true})
   setTimeout(()=>btn.removeEventListener('click',block,true),200)
-  if(above(e))bookTouch(page,btn.dataset.act.split(':')[2])
+  if(slide&&collected.length>1){
+   const last=collected.pop()
+   bookTouch(page,last,collected)
+  }else if(above(e))bookTouch(page,btn.dataset.act.split(':')[2])
  }
  for(const k of ['pointerup','pointercancel','lostpointercapture'])shelf.addEventListener(k,end)
 }

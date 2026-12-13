@@ -11,6 +11,7 @@ const tales=[
  ['firstTrip','Первый заказ','truck','Аня передает ящик с молоком хозяину магазина']
 ]
 const newVisit=()=>['styles','intro','tinyPick','setup','firstCow'].includes(view.id)
+const dailyEnvelope=s=>s.day>=2&&s.pathsBook?.lastDay!==s.day&&s.pathsBook?.opened!==s.day
 function openingVoice(){
  if(view.id==='riddle')return puzzleVoice(view)
  if(view.id==='parents')return 'tinyMenu'
@@ -19,7 +20,7 @@ function openingVoice(){
   if(view.index===null)return D.discoveries(s).every(Boolean)?'weekDone':'weekPath'
   return discoveryTopics[view.index]?.[2]
  }
- if(view.id==='morning'&&D.junior(s)&&s.guide)return s.story?.chosen===null?'juniorStory':guideStep().action==='shop'?'juniorWelcome':'juniorNight'
+ if(view.id==='morning'&&D.junior(s)&&s.guide)return s.story?.chosen===null?'juniorStory':dailyEnvelope(s)?(s.day%2?'pathGreet':'pathInvitation'):guideStep().action==='shop'?'juniorWelcome':'juniorNight'
  if(view.id==='styles')return 'choosePlay'
  if(view.id==='intro')return tales[view.slide][0]
  if(view.id==='tinyPick')return 'tinyPick'
@@ -42,10 +43,12 @@ function previewArt(id){
  const reveal=url=>{
   use(url)
   if(id==='stickers')document.body.classList.remove('missing-toys')
+  if(id==='path-friends')document.body.classList.remove('missing-pals')
  }
  const failed=()=>{
   if(++failures!==2)return
   if(id==='stickers')document.body.classList.add('missing-toys')
+  if(id==='path-friends')document.body.classList.add('missing-pals')
   window.addEventListener?.('online',()=>{previews.delete(id);previewArt(id)},{once:true})
  }
  const upgrade=()=>{if(!requested){requested=true;painted.src=asset(id)}}
@@ -191,10 +194,11 @@ function markMap(step){
  })
 }
 function pageCue(){
+ if(view.id==='excursion'||view.id==='fieldBook')return
  if(!s||s.booklet||!s.guide||!D.narrates(s)&&!D.pointsOut(s))return
  const bar='.bar .primary:not(:disabled)'
  const cue=(voice,where=bar)=>({voice,where})
- if(view.id==='morning')return cue('')
+ if(view.id==='morning')return D.junior(s)&&dailyEnvelope(s)&&s.story?.chosen!==null?cue('','.today-letter'):cue('')
  if(D.junior(s)){
   if(optionalTrip()){
    const help={showcase:'chooseShelf',village:'chooseVillage',cup:'chooseCup',cupPlan:'chooseCup',tasting:'tryRecipes'}
@@ -212,7 +216,11 @@ function pageCue(){
    return cue('juniorMarket')
   }
   if(view.id==='farm'){
-   const cow=D.unmilked(s)[0]
+   if(s.day>=3&&s.cows.some(c=>c.lastMilk===s.day)&&D.unmilked(s).length>=2&&!D.milkInfo(s).why)
+    return cue('pathSpeed','[data-act="herdMilk"]:not(:disabled)')
+   const cow=D.careNext(s)
+   if(cow&&s.cows.length>1&&s.day>3&&cow.lastCare>0&&s.day-cow.lastCare>3&&cow.lastFeed!==s.day)return cue('pathFair','[data-act="cow:'+cow.id+'"]')
+   if(cow&&s.cows.length>1&&s.day>3&&s.day%2&&cow.lastFeed!==s.day)return cue('pathSecond','[data-act="cow:'+cow.id+'"]')
    if(cow)return cue(s.cows.length>1&&!D.milkInfo(s).why?'juniorHerd':'juniorSelect','[data-act="cow:'+cow.id+'"]')
    return cue(milkReady()?'juniorToVan':D.raw(s)?'juniorPlantVisit':'newFast')
   }
@@ -242,7 +250,7 @@ function pageCue(){
   }
   if(view.id==='order'&&!simpleVisit()){
    const o=orderFor(view.orderId)
-   if(o&&!D.delivery(s,o,view.mode,view.route).why)return cue('juniorNext','[data-act^="ship:"]:not(:disabled)')
+   if(o&&!D.delivery(s,o,view.mode,view.route).why)return cue(s.day>1&&!o.trial&&s.today.load[o.id]===undefined?'pathStartTrip':'juniorNext','[data-act^="ship:"]:not(:disabled)')
   }
   if(view.id==='build'&&view.key&&!D.buildInfo(s,view.key).why)return cue('juniorBuild','[data-act^="buildNow:"]:not(:disabled)')
   if(view.id==='surplus'&&!D.rawQuote(s).why)return cue('juniorExtra','[data-act^="sellMilk:"]')

@@ -187,6 +187,21 @@ const GameAudio=(()=>{
   if(!audioOn||document.hidden)return
   if(!ac)unlock()
   if(!ac||!volume('fx'))return unavailable?.()
+  if(/^note[0-3]$/.test(id)){
+   const hz=[392,493.88,587.33,783.99][+id[4]]
+   clink(hz,.072,.012,.54)
+   key(hz*.5,hz*.5,.38,.018,.018)
+   return
+  }
+  if(id==='pollen'||id==='postcard'){
+   const bloom=id==='pollen'
+   ;(bloom?[659.25,880]:[523.25,659.25,783.99,1046.5]).forEach((hz,i)=>{
+    const t=bloom?i*.086:.14+i*.105
+    clink(hz,.037,t,bloom?.29:.54)
+    if(!bloom)key(hz/2,hz/2,.47,.024,t)
+   })
+   return
+  }
   if(id==='count'){
    const hz=[0,523.25,659.25,783.99][cow]
    if(hz)clink(hz,.058,.066,.46)
@@ -339,14 +354,21 @@ const GameAudio=(()=>{
   // Prioritise small effects and speech until the first landscape arrives.
   const loading=!s.booklet&&ac.currentTime<terrainUntil&&typeof Terrain!=='undefined'&&!Terrain.ready(s)
   const t=performance.now()*.001
-  const w=D.sky(s,t),dark=w.night>.29,storm=!!(w.rain||w.snow)
+  const w=D.sky(s,t)
+  const wardrobe=view.id==='excursion'&&s.pathsBook?.run
+  if(wardrobe?.id===6&&wardrobe.stage==='play'){
+   const item=D.pathPlan(s,wardrobe).steps[wardrobe.i]?.key
+   Object.assign(w,{rain:item==='boots'||item==='umbrella'?.64:0,snow:item==='mittens'?.66:0,night:0})
+  }
+  const dark=w.night>.29,storm=!!(w.rain||w.snow)
   const page=view.id==='book'?s.booklet?.page:''
   const inside=['wash','milk','fill','berry','pack'].includes(page)||['cow','farm','factory','lineView','lab','kitchen','workshop','warehouse'].includes(view.id)||view.id==='mini'&&['milk','lab','load','trade'].includes(activity?.kind)
   const p=view.job,openJob=p&&!view.hold&&D.now(s)>=p.start&&D.now(s)<p.end&&s.today.minutes<839
   const live=!root.open&&s.today.minutes<839&&s.speed!==0
   const truck=live&&s.jobs.find(j=>j.start<=D.now(s)&&j.end>D.now(s)&&j.type!=='make')
-  if(roll&&(t>=roll.at+roll.duration||view.id!=='mini'&&view.id!=='result'))roll=null
-  const rolling=roll&&(view.id==='mini'&&activity?.kind==='drive'||view.id==='result'&&currentResult?.kind==='drive')
+  const traveling=view.id==='excursion'&&s.pathsBook?.run?.stage==='drive'
+  if(roll&&(t>=roll.at+roll.duration||!traveling&&view.id!=='mini'&&view.id!=='result'))roll=null
+  const rolling=roll&&(traveling||view.id==='mini'&&activity?.kind==='drive'||view.id==='result'&&currentResult?.kind==='drive')
   const inWindow=!root.open&&!!smallJob
   const story=(page==='shop'||inWindow&&!smallJob.line)&&!reduced()
   const tripView=inWindow?smallJob:view

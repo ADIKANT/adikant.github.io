@@ -28,8 +28,8 @@ document.addEventListener('error',event=>{
  else resume()
 },true)
 </script>
-<link rel="stylesheet" href="valley-game.css?v=3.5.0.f924ac3cd75c">
-<script defer src="valley-game.js?v=3.5.0.c0b3b358679e"></script>
+<link rel="stylesheet" href="valley-game.css?v=3.6.0.422be433bccf">
+<script defer src="valley-game.js?v=3.6.0.4ea2a20db9c8"></script>
 </head>
 <body>
 <section id="welcome" aria-label="Главное меню">
@@ -95,6 +95,13 @@ document.addEventListener('error',event=>{
  </div>
  <button id="viewBack" class="tile" data-act="view">Вернуться к игре</button>
 </main>
+<svg aria-hidden="true" width="0" height="0" style="position:absolute;pointer-events:none">
+ <defs>
+  <filter id="pal-ink" color-interpolation-filters="sRGB" x="-10%" y="-10%" width="120%" height="120%">
+   <feComponentTransfer><feFuncA type="linear" slope="1.72" intercept="-.61"/></feComponentTransfer>
+  </filter>
+ </defs>
+</svg>
 <dialog id="modal" aria-labelledby="title">
  <div id="panel"></div>
  <div id="flash" role="status" aria-live="polite"></div>

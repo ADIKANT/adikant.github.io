@@ -200,7 +200,7 @@ function endPage(){
 function morning(){
  const y=s.history[0],hint=lessons.find(a=>a[0]===s.day),c=D.climate(s),suggest=s.guide&&districtSuggestion()
  return sheet('День '+s.day+' · '+D.seasons[c.season],'sun',
-  morningArt(c)+discoveryDoor()+visitDoor()+row('<b>'+c.name+' · '+c.temp+'°C</b>',link('weather','Погода по часам'))+small(weatherAdvice())+
+  pathLetter(s)+morningArt(c)+discoveryDoor()+visitDoor()+row('<b>'+c.name+' · '+c.temp+'°C</b>',link('weather','Погода по часам'))+small(weatherAdvice())+
   (s.story?.chosen===null?line('journal',D.events[s.story.id].name,'Нужно ваше решение','event',flag('Новость','yellow')):'')+
   (s.research?.ready<=s.day?line('lab','Образец готов','Запустим новую технологию','lab'):'')+
   (hint&&s.guide?tip(s.day===2&&!s.total.ship?'Первая поставка еще впереди. Покормите корову и соберите молоко, затем загляните в кооператив.':hint[2]+link(hint[3],hint[1])):'')+
@@ -243,7 +243,7 @@ function profile(){
   metrics(['Коровы',s.cows.length],['Поставки',s.total.ship],['Репутация',s.rep])+
   card(row('<b>'+D.seasons[c.season]+' · день '+(1+(s.day-1)%14)+' из 14</b>',flag(countSeason+' / '+s.seasonGoal)),track(countSeason*100/s.seasonGoal),
    small('Поставьте '+plural(s.seasonGoal)+' за сезон. Кооператив выплатит 1 200 ₽ и еще 20 ₽ за каждый проданный ящик.'))+
-  discoveryDoor(true)+revengeDoor()+awardLine()+cupLink()+tastingDoor()+villageDoor()+row('<h3>Достижения</h3>',flag(Object.keys(s.honors||{}).length+' / '+achievements.length))+achievements.map(([pic,title,hint,limit,fn],i)=>{
+  discoveryDoor(true)+pathAlbumDoor()+revengeDoor()+awardLine()+cupLink()+tastingDoor()+villageDoor()+row('<h3>Достижения</h3>',flag(Object.keys(s.honors||{}).length+' / '+achievements.length))+achievements.map(([pic,title,hint,limit,fn],i)=>{
    const current=Math.min(limit,fn(s)),day=s.honors?.[i]
    return line(pic,title,day?hint+' · День '+day:hint,'',day||current===limit?flag(icon('check')):small(num(current)+' / '+num(limit)))
   }).join(''),
@@ -251,7 +251,7 @@ function profile(){
 }
 function journal(){
  const items=s.journal.map(j=>line(j.pic,safe(j.text),'День '+j.day+' · '+formatTime(j.time||0))).join('')
- return sheet('Дневник фермы','journal',nextChapter()+
+ return sheet('Дневник фермы','journal',pathAlbumDoor()+nextChapter()+
   (s.story?line('sun',D.events[s.story.id].name,'Сейчас в долине','event'):'')+
   (s.storyLog.length?details('История событий',...s.storyLog.map(e=>count(D.events[e.id].name+' · '+e.day,e.chosen===null?'В процессе':e.chosen?D.events[e.id].choice:'Без участия'))):'')+
   (items||note('Здесь будем записывать, что случилось на ферме.')),
@@ -289,7 +289,7 @@ function settings(){
   btn('home','Главное меню')+mainBtn('close','К игре'))
 }
 function directory(){
- return sheet('Долина','map',strip('pasture')+nextChapter()+
+ return sheet('Долина','map',pathAlbumDoor()+strip('pasture')+nextChapter()+
   line('cow','Коровник','Уход и покупка коров','farm')+line('hay','Поля и мельница','Ежедневная заготовка','field')+
   line('plant',s.buildings.works?'Молокозавод':'Соседний цех','Выбрать продукт и запустить розлив','factory')+
   line('case','Склад','Запасы и сроки хранения','warehouse')+line('lab','Лаборатория','Исследования и новые вкусы','lab')+

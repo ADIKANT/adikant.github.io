@@ -259,6 +259,14 @@ const DairyHerd=E=>{
  }
  const feedNeed=(s,animals=s.cows)=>sum(animals,c=>c.lastFeed===s.day?0:breeds[c.breed].feed)
  const unmilked=s=>s.cows.filter(c=>c.lastMilk!==s.day&&!(s.movingCow?.day<s.day&&c.id===s.movingCow.id))
+ // Finish care already in progress, then give quieter cows a turn. Never
+ // reorder the herd on screen, the breeding roster or the stored array.
+ function careNext(s){
+  const list=unmilked(s)
+  if(!E.junior(s))return list[0]
+  const started=c=>Number(c.lastFeed===s.day)*2+Number(c.lastCare===s.day)
+  return list.sort((a,b)=>started(b)-started(a)||a.trust-b.trust||(a.lastCare||0)-(b.lastCare||0)||a.xp-b.xp||a.id-b.id)[0]
+ }
  function feedCow(s,id,score=0){
   const c=cow(s,id)
   if(!c||c.lastFeed===s.day||!validScore(score)||c.lastMilk===s.day||!s.buildings.barn)return false
@@ -359,6 +367,17 @@ const DairyHerd=E=>{
   E.job(s,'milk',a.qty+' л на розлив',14,{kind:'raw',qty:a.qty,cost:a.cost,quality:a.quality,fat:a.fat,origin:a.rows.map(r=>r.id),lots:a.rows})
   return true
  }
+ // The junior's group button uses the exact same feed, tank and tanker
+ // checks as ordinary milking. Individual care still gives the best yield.
+ function herdHelp(s){
+  const a=milkInfo(s)
+  if(!a.why&&E.junior(s)&&s.day>=3&&a.rows.length>=2&&s.cows.some(c=>c.lastMilk===s.day)){
+   const guided=milkInfo(s,null,74)
+   if(!guided.why)return {...guided,helper:74,extraL:guided.qty-a.qty}
+  }
+  return {...a,helper:0,extraL:0}
+ }
+ const helpMilk=s=>milk(s,null,herdHelp(s).helper)
  function herdNight(s){
   for(const c of s.cows){
    const fed=c.lastFeed===s.day
@@ -434,7 +453,7 @@ const DairyHerd=E=>{
   E.job(s,'feed',a.qty+(dry?' кг · сушка':' кг с поля'),sun?.time??22,{kind:'feed',qty:a.qty,cost:a.cost,quality:sun?.quality??94,origin:'field'})
   return true
  }
- return {walkInfo,stroll,showCandidate,walkNames,herd,beds,cow,cowLevel,points,makeCow,purchaseInfo,purchase,skill,pet,rest,feedNeed,unmilked,feedCow,milkFactors,milkInfo,milk,herdNight,buildInfo,build,finishBuild,harvestInfo,forageBudget,harvest,validScore}
+ return {careNext,herdHelp,helpMilk,walkInfo,stroll,showCandidate,walkNames,herd,beds,cow,cowLevel,points,makeCow,purchaseInfo,purchase,skill,pet,rest,feedNeed,unmilked,feedCow,milkFactors,milkInfo,milk,herdNight,buildInfo,build,finishBuild,harvestInfo,forageBudget,harvest,validScore}
 }
 if(typeof module!=='undefined')module.exports=DairyHerd
 ;
@@ -2085,12 +2104,16 @@ function DairyModes(D){
   if(s.day===3)return 10
   if(s.day===4)return 11
   const direction=D.roll(s.seed,628)<.5?1:-1
-  return tracks[(Math.floor(D.roll(s.seed,629)*3)+direction*((s.day-5)%4)+4)%4]
+  const first=d=>tracks[(Math.floor(D.roll(s.seed,629)*3)+direction*((d-5)%4)+4)%4]
+  return s.day<17||!s.pathsBook?first(s.day):D.friendCycle(s,tracks,739,17,first(16))
  }
  function littleChoice(s){
   const a=s.booklet
   switch(a.page){
-   case 'treat':return (D.roll(s.seed,570)<.5)===!!(s.day%2)?'apple':'carrot'
+   case 'treat':{
+    if(s.day>14&&s.pathsBook)return D.friendCycle(s,['apple','carrot'],743,15)
+    return (D.roll(s.seed,570)<.5)===!!(s.day%2)?'apple':'carrot'
+   }
    case 'berry':return ({1:'strawberry',10:'peach',11:'cherry'})[a.p]
    case 'milk':case 'fill':return (a.page==='milk'?'drop':'cup')+[0,1,2].find(i=>!(a.touched&1<<i))
    default:return a.page
@@ -2100,7 +2123,9 @@ function DairyModes(D){
   // Rotate the correct answer to a different position from yesterday.
   const key=littleChoice(s),rest=values.filter(v=>v!==key)
   if(D.roll(s.seed,s.day,salt,497)>.5)rest.reverse()
-  rest.splice((Math.floor(D.roll(s.seed,salt)*values.length)+s.day)%values.length,0,key)
+  const pos=d=>(Math.floor(D.roll(s.seed,salt)*values.length)+d)%values.length
+  const slot=s.day>14&&s.pathsBook?D.friendCycle(s,values.map((_,i)=>i),salt+490,15,pos(14)):pos(s.day)
+  rest.splice(slot,0,key)
   return rest
  }
  // One optional riddle at a time. No simulation clock, money, rewards or
@@ -2151,6 +2176,8 @@ function DairyModes(D){
     return to('star')
    case 'star':
     if(s.day>=9999999)return false
+    delete a.road
+    if(s.pathsBook)delete s.pathsBook.run
     s.day++;s.nextStory.day=s.day+4
     return to('recipe')
    default:return false
@@ -2170,6 +2197,415 @@ function DairyModes(D){
  return {discoveries,collectDiscoveries,styles,style,young,junior,narrates,pointsOut,preparePlay,tinyTracks:tracks,tinyPages:pages,tinyTimes:times,tinyRecipes,littleWish,littleChoice,littleDeck,littleAction,littlePuzzle}
 }
 if(typeof module!=='undefined')module.exports=DairyModes
+;
+/* trails.js */
+// Short, self-paced excursions. They have their own deterministic deck. A
+// shuffled choice is never a transaction and never consumes a market roll.
+function DairyTrails(D){
+ 'use strict'
+ const pathNames=['На лугу','Цветочная почта','Луговой оркестр','Яблоки для стада','Ярмарка','Гирлянда','На прогулку','Что пропало?','Молочная кухня','Театр теней','Корзинки ягод','Сенокос','Особый рейс']
+ const pathWays=['short','safe','fast']
+ const numbers=n=>Array.from({length:n},(_,i)=>i)
+ const range=(n,max)=>Number.isInteger(n)&&n>=0&&n<=max
+ function shuffle(arr,seed,...salt){
+  const deck=arr.slice()
+  for(let i=deck.length-1;i>0;i--){
+   const j=Math.floor(D.roll(seed,...salt,i)* (i+1))
+   const a=deck[i];deck[i]=deck[j];deck[j]=a
+  }
+  return deck
+ }
+ // First outing together, then an equal turn for every friend. At a
+ // boundary, moving only the first two cards leaves the last card stable.
+ function pathToday(s,day=s.day){
+  const n=D.junior(s)?13:12
+  const order=k=>k===0?[0,...shuffle(numbers(n-1).map(x=>x+1),s.seed,711,0)]:
+   shuffle(numbers(n),s.seed,711,k)
+  const idx=Math.max(0,day-2),block=Math.floor(idx/n),deck=order(block)
+  if(block&&order(block-1)[n-1]===deck[0])[deck[0],deck[1]]=[deck[1],deck[0]]
+  return deck[idx%n]
+ }
+ const emptyBook=()=>({visits:numbers(13).fill(0),seasons:numbers(13).fill(0),
+  skill:numbers(13).fill(0),roads:[0,0,0],lastDay:0})
+ const pathAlbum=s=>s.pathsBook||emptyBook()
+ const nextLevel=(a,i)=>a.skill[i]>1?1:0
+ const cards=['apple','cherry','peach','carrot','strawberry','pear','cucumber','pumpkin','bottle','bucket','mill','tractor','ride','shop','shed','hay']
+ const destinations=['apple','cherry','star','heart','wash','tree','bottle','strawberry']
+ const colors=['ruby','gold','blue'],flowers=['sun','heart','leaf'],notes=['do','mi','sol','la']
+ const produce=['apple','pear','peach','cherry'],veg=['carrot','cucumber','pumpkin'],dairy=['bottle','cheese','yogurt']
+ // The first picture for each friend and season keeps local details
+ // of that day. Replaying a challenge never replaces a child's keepsake.
+ const stamps=['grass','wash','tree','shed','apple','cherry','peach','bottle','star','heart','strawberry','shop',
+  ...colors.flatMap(c=>flowers.map(f=>c+'-'+f)),...notes,'pear','carrot','cucumber','pumpkin','cheese','yogurt','umbrella','mittens','boots','hat','mail','leaf','hay']
+ function pathStamp(p,r){
+  const i=p.id,first=p.steps[0].key,weather=p.weather
+  const sign=[p.path?.at(-1),first,p.seq?.[0],'apple',first,'star',first,'mail',
+   p.chain?.includes('clock')?'yogurt':'bottle','leaf','strawberry','hay',p.stops?.[0]][i]
+  return {day:r.day,sky:weather.snow?2:weather.rain?1:weather.night>.35?3:0,road:r.route,sign}
+ }
+ const pastCard=(s,i,season)=>s.pathsBook?.prints?.[i*4+season]
+ // Route events are puzzles, never a delay or a surcharge on an order.
+ const roadside={
+  ducks:['pauseHand','pathFlock','pathWaitGreen','pathDucks'],
+  bridge:['pauseHand','pathBridge','pathBridgeHint','pathClear'],
+  drops:['wiper','pathWiper','pathWipeHint','pathDry'],
+  night:['lights','pathLight','pathLightHint','pathLightOn'],
+  snow:['shovel','pathPlow','pathPlowHint','pathPlowed'],
+  gate:['doorKey','pathLock','pathLockHint','pathKeyTurn'],
+  hay:['rake','pathTruckHay','pathTruckRake','pathClear'],
+  bell:['bell','pathTownShop','pathTownHelp','pathBellEnd']
+ }
+ const tools=[...new Set(Object.values(roadside).map(info=>info[0]))]
+ // Change requests and treat positions after the first season, keeping
+ // each option equally common over its deck. The day is a farm day.
+ function friendCycle(s,choices,tag,start,prior){
+  const n=choices.length,index=s.day-start,k=Math.floor(index/n)
+  const deal=i=>shuffle(choices,s.seed,tag,i)
+  const deck=deal(k)
+  if(n>2&&(k?deal(k-1).at(-1):prior)===deck[0])[deck[0],deck[1]]=[deck[1],deck[0]]
+  return deck[index%n]
+ }
+ const requests=[
+  ['pathWalk','pathMeadow','pathOutWalk'],['pathBee','pathNectar','pathOutSort'],
+  ['pathSound','pathTune','pathOutSound'],['pathCount','pathMatch','pathOutMath'],
+  ['pathSort','pathSorted','pathOutFood'],['pathPattern','pathFlags','pathOutPattern'],
+  ['pathRain','pathWarm','pathOutWeather'],['pathMemo','pathFound','pathOutMemo'],
+  ['pathLine','pathCoolDone','pathOutFood'],['pathShadow','pathSilhouette','pathOutShadow'],
+  ['pathBaskets','pathCompare','pathOutMath'],['pathFields','pathSaveHay','pathOutWalk'],
+  ['pathDoors','pathArrived','pathOutMap']
+ ]
+ function makePath(s,id,origin='free'){
+  const a=pathAlbum(s)
+  return {id,origin,day:s.day,minute:s.today.minutes,rank:nextLevel(a,id),visit:a.visits[id],i:0,stage:'intro',
+   route:-1,miss:0,help:false,guided:false}
+ }
+ // The little seed, deal number and salts define every picture, including
+ // distractors. Mistakes, hints, and resuming the farm do not reshuffle.
+ function pathPlan(s,r=s.pathsBook?.run){
+  if(!r||!range(r.id,12))return
+  const {id,visit,rank}=r,older=D.junior(s),level=+older+rank
+  const z=[s.seed,731+id,r.day,visit,+older,rank]
+  const pick=(a,k)=>shuffle(a,...z,k)
+  const one=(a,k)=>pick(a,k)[0]
+  const rnd=(n,k)=>Math.floor(D.roll(...z,k)*n)
+  const steps=[]
+  const weather=D.climate(s,r.minute,r.day)
+  const width=level?3:2
+  const plan={id,steps,weather,title:pathNames[id],intro:requests[id][0],reward:requests[id][1],outside:requests[id][2]}
+  const ask=(type,voice,key,others,attrs={})=>{
+   const index=steps.length
+   const opts=pick([...new Set(others.filter(x=>x!==key))],index+61).slice(0,(attrs.size||width)-1)
+   const last=steps[index-1]
+   let pos=rnd(opts.length+1,index+110)
+   if(last&&opts.length>1&&last.opts.indexOf(last.key)===pos)pos=(pos+1+rnd(opts.length,index+149))%(opts.length+1)
+   opts.splice(pos,0,key)
+   steps.push({type,voice,key,opts,...attrs})
+  }
+  if(id===0){
+   const wet=weather.rain||weather.snow||weather.season===3||weather.night>.4
+   const warm=weather.temp>=25&&!wet
+   const stop=wet?'shed':warm?'tree':'grass'
+   const all=['wash','grass','tree','shed']
+   const path=pick(['wash',stop],32)
+   if(level)path.splice(1,0,one(all.filter(k=>!path.includes(k)&&(k!=='grass'||weather.season!==3)),31))
+   if(wet||warm){plan.intro='pathShade';path.splice(path.indexOf(stop),1);path.push(stop)}
+   else if(!level)plan.reward='pathClover'
+   if(wet)plan.reward='pathRoof'
+   if(warm)plan.reward='pathDrink'
+   if(!wet&&!warm&&level)plan.reward='pathGrazing'
+   plan.path=path
+   const voices={wash:'pathWater',grass:'pathGrass',tree:'pathTree',shed:'pathBarn'}
+   if(warm)plan.intro='pathWalkStory'
+   for(const key of path)ask('walk',voices[key],key,all,{hint:'pathWalkHelp'})
+  }
+  if(id===1){
+   const wanted=pick(colors,31),marks=pick(flowers,32)
+   if(visit&&!older)plan.intro='pathFlowerPrint'
+   const voices={ruby:'pathRed',gold:'pathGold',blue:'pathBlue'}
+   for(let i=0;i<2+level;i++){
+    const byShape=older&&i%2===1
+    const a=i%3,b=(i+1)%3
+    // When the rule switches, the old rule leads to a different flower.
+    const value=j=>wanted[j]+'-'+marks[j]
+    const sample=level===0?value(a):wanted[a]+'-'+marks[b]
+    ask('flowers',byShape?(visit&&rank?'pathBloomMark':'pathShape'):older?(i?'pathBloomEdge':'pathColor'):voices[wanted[a]],value(byShape?b:a),
+     [value(a),value(b),value((b+1)%3)],{sample,byShape,hint:byShape?'pathBeeShape':'pathBeeColor'})
+   }
+   if(older)plan.reward='pathChange'
+   else if(rank)plan.reward='pathFriendsTree'
+  }
+  if(id===2){
+   const set=pick(notes,30).slice(0,older?3+rank:2+rank)
+   const seq=[one(set,31)]
+   for(let i=1;i<2+level;i++)seq.push(one(set.filter(n=>n!==seq[i-1]),32+i))
+   plan.seq=seq
+   for(const key of seq)ask('echo','pathRing',key,[],{opts:set,hint:'pathHearAgain'})
+  }
+  if(id===3){
+   const totals=pick(older?[3,4,5,6,7]:[1,2,3],37)
+   if(older){plan.intro=visit?'pathSimpleDish':'pathSum';plan.reward='pathTotal';plan.outside='pathPlatesOut'}else if(visit)plan.intro='pathOneCow'
+   for(const n of totals.slice(0,older?3:2)){
+    const a=1+rnd(n-1,76+n)
+    ask('count',older?(visit?'pathRealApple':'pathSumTry'):visit?steps.length?'pathSame':'pathPairs':'pathPair','n'+n,
+     (older?[n-1,n+1,n-2,n+2]:[1,2,3]).filter(k=>k>0&&k<=8).map(k=>'n'+k),
+     {n,a,addition:older,hint:older?'pathMoreDrops':['','pathOne','pathTwo','pathThree'][n]})
+   }
+  }
+  if(id===4){
+   const milk=older?visit%2===0:visit%2===1&&(rank||visit>=3)
+   const groups=milk?[produce,dairy]:[produce,veg]
+   if(milk){plan.intro='pathSortFarm';plan.reward='pathShelf'}
+   else if(visit%2)plan.reward='pathThanksSort'
+   const first=rnd(2,32)
+   for(let i=0;i<2+level;i++){
+    const group=(i+first)%2,items=groups[group]
+    const voice=milk?(group?'pathDairy':'pathOrchard'):(group?'pathVeg':'pathFruit')
+    const sample=milk?(group?'milkFarm':'tree'):(group?'carrot':'apple')
+    const choices=milk?items:items.slice(1)
+    ask('sort',voice,pick(choices,45+group)[i>>1],groups[1-group],{sample})
+   }
+  }
+  if(id===5){
+   const list=pick(['apple','strawberry','wash','star','pear','peach','bottle','hay'],30)
+   const base=level===0?[0,1]:level===1?one([[0,1,2],[0,0,1],[0,1,1]],34):one([[0,1,2],[0,1,0,2],[0,0,1,2],[0,1,2,1]],35)
+   const rep=base.map(i=>list[i])
+   const from=1+rnd(base.length-1,38)
+   for(let i=0;i<2+rank;i++){
+    const head=[...rep,...rep,...rep].slice(0,rep.length+from+i)
+    ask('pattern','pathRepeat',rep[(from+i)%rep.length],list.slice(0,3),{head,size:base.length===2?2:3,unit:rep.length,hint:'pathChunk'})
+   }
+  }
+  if(id===6){
+   if(visit)plan.intro=visit%2?'pathRainFirst':'pathWardrobe'
+   const things={umbrella:'pathUmbrella',boots:'pathBoots',mittens:'pathMittens',hat:'pathHat'}
+   const actual=weather.snow||weather.temp<1?'mittens':weather.rain?one(['boots','umbrella'],41):'hat'
+   const stages=pick(Object.keys(things).filter(k=>k!==actual),39)
+   stages.unshift(actual)
+   for(const k of stages.slice(0,2+level))ask('weather',things[k],k,Object.keys(things))
+  }
+  if(id===7){
+   const n=2+level
+   for(let i=0;i<(older?2:1);i++){
+    const set=pick(cards,30+i).slice(0,n),missing=one(set,40+i)
+    ask('memory','pathGone',missing,set,{set,hint:'pathRemember'})
+   }
+  }
+  if(id===8||id===11){
+   const yogurt=id===8&&(older?visit%2===0:visit%2===1)
+   const chain=id===11?['tractor','star','shed']:yogurt?
+    ['bottle','cultures','clock','strawberry','fridge']:['bucket','chill','warm','bottle','fridge']
+   const cues=id===11?['pathMow','pathSun','pathHay']:yogurt?
+    ['pathChainYog','pathStarter','pathTimeCulture','pathYog','pathKeepYog']:
+    [older?'pathChainMilk':'pathBucket','pathThenCold','pathWarmMilk','pathThenBottle','pathTable']
+   if(yogurt){plan.intro='pathYogurt';plan.reward='pathRecipe';plan.outside='pathWorkMilk'}
+   if(!yogurt&&id===8){
+    plan.intro='pathColdStory'
+    if(!older)cues[1]='pathChill'
+    if(visit&&!older){plan.reward='pathFresh';cues[3]='pathPour'}
+   }
+   if(id===11)plan.outside='pathWorkField'
+   plan.chain=chain
+   for(let i=0;i<chain.length;i++){
+    ask('steps',older&&rank?(i?'pathFindNext':'pathFirst'):cues[i],chain[i],chain,
+     {hint:cues[i],past:chain.slice(0,i),size:width})
+   }
+  }
+  if(id===9){
+   const set=pick(['bucket','apple','bottle','pear','truck','cherry','umbrella','hat','carrot','star','cheese','bell','leaf'],30)
+   for(const k of set.slice(0,2+level))ask('shadow','pathOutline',k,set,{hint:'pathLineUp',size:level===2?4:width})
+  }
+  if(id===10){
+   const more=!!rnd(2,30)
+   for(let i=0;i<2+level;i++){
+    const a=1+rnd(older?5:2,41+i),b=a+1+rnd(older?3:2,51+i)
+    const large=more!==!!(i%2),c=a===1?b+1:a-1
+    ask('compare',large?'pathMany':'pathFew','b'+(large?b:level===2&&c<a?c:a),['b'+a,'b'+b,...(level===2&&c<a?['b'+c]:[])],
+     {large,size:level===2&&c<a?3:2,hint:i?'pathRows':large?'pathGreater':'pathLess'})
+   }
+  }
+  if(id===12){
+   const load=older?3:!visit?1:rank||visit%3!==0?2:1
+   const pool=pick(destinations,32)
+   const product=r.origin==='dock'?s.booklet?.p:r.origin==='order'?s.orders.find(o=>o.id===r.ref)?.p:null
+   const sign=({0:'bottle',1:'strawberry',10:'peach',11:'cherry'})[product]
+   if(sign){
+    const at=pool.indexOf(sign)
+    if(at>=0)pool.splice(at,1)
+    pool.unshift(sign)
+   }
+   plan.stops=pool.slice(0,load)
+   plan.choose=weather.snow?'pathSnowDrive':weather.rain?'pathRainDrive':'pathDrive'
+   plan.route=pathWays[r.route]
+   plan.reverse=older&&!!(rank||visit%3===1)
+   if(older)plan.intro=plan.reverse?'pathAtDoor':'pathStack'
+   else if(visit&&load>1)plan.intro='pathThirdWay'
+   if(older)plan.reward=plan.reverse?'pathOrderOk':'pathTripDone'
+   for(let i=0;i<load;i++){
+    const key=plan.stops[load-1-i],rest=plan.stops.slice(0,load-1-i)
+    const tell=['pathLast','pathMiddle','pathNearest'],show=['pathTipLast','pathTipMiddle','pathTipNear']
+    // Keep every other remaining parcel visible before adding decoys.
+    ask('cargo',plan.reverse?tell[i]:'pathTag',key,[...rest,...pool.slice(load,load+width-1-rest.length)],
+     {slot:i,hint:plan.reverse?show[i]:'pathLabel'})
+   }
+   const lane=Math.max(0,r.route),stops=pick(numbers(load),58)
+   const local=[['gate','hay','ducks'],['bridge','ducks','bell'],['bell','gate','ducks']][lane]
+   const climate=weather.snow?'snow':weather.rain?'drops':weather.night>.33||weather.fog?'night':null
+   const events=pick(local,56+lane*3)
+   if(climate)events.unshift(climate)
+   const count=older&&(rank||climate)?2:1
+   for(const [stop,key] of plan.stops.entries()){
+    const encounter=stops.indexOf(stop)
+    const event=encounter<count?events[encounter]:null
+    if(event){
+     const [answer,voice,hint,after]=roadside[event]
+     ask('roadside',voice,answer,tools,{event,stop,hint,after})
+    }
+    ask('deliver','pathShop',key,pool,{stop,hint:'pathStreet',arrived:!!event})
+   }
+  }
+  return plan
+ }
+
+ function pathStart(s,id,origin='free',ref){
+  if(!D.young(s)||!range(id,12)||!['morning','free','book','dock','walk','order'].includes(origin))return false
+  if(origin==='book'&&s.booklet?.page!=='hay'||origin==='dock'&&(s.booklet?.page!=='ride'||id!==12)||
+     (origin==='morning'||origin==='walk'||origin==='order')&&!D.junior(s))return false
+  if(origin==='order'&&id!==12||origin==='walk'&&id!==0)return false
+  if(origin==='order'){
+   const o=s.orders.find(o=>o.id===ref&&!o.trial)
+   if(!o||s.today.load[ref]!==undefined||D.delivery(s,o).best.why)return false
+  }
+  if(origin==='walk'&&!D.cow(s,ref))return false
+  const a=s.pathsBook??=emptyBook()
+  if(a.run)return false
+  a.run=makePath(s,id,origin)
+  if(origin==='morning')a.opened=s.day
+  if(origin==='order'||origin==='walk')a.run.ref=ref
+  return true
+ }
+ function nextPhase(plan,r){
+  const q=plan.steps[r.i]
+  return q.type==='memory'||q.type==='echo'&&r.i===0?'look':
+   q.type==='roadside'||q.type==='deliver'&&!q.arrived?'drive':'play'
+ }
+ // Exit is always available. Only the little delivery that started from the
+ // book can turn the corresponding page, exactly once, including on skip.
+ function pathExit(s){
+  const run=s?.pathsBook?.run
+  if(!run)return false
+  delete s.pathsBook.run
+  if(run.origin==='dock'&&s.booklet?.page==='ride'){
+   if(run.route>=0)s.booklet.road=run.route
+   D.littleAction(s,'ride')
+   if(run.stage==='done')D.littleAction(s,'shop')
+  }
+  return true
+ }
+ function pathStep(s,action,arg){
+  const a=s?.pathsBook,r=a?.run
+  if(!r||!D.young(s)||r.day!==s.day||r.stage==='done')return false
+  const p=pathPlan(s,r),q=p.steps[r.i]
+  if(action==='begin'&&r.stage==='intro'){
+   r.stage=r.id===12?'roads':nextPhase(p,r)
+   return true
+  }
+  if(action==='route'&&r.stage==='roads'&&range(arg,2)){
+   r.route=arg;r.stage='play'
+   return true
+  }
+  if(action==='ready'&&r.stage==='look'){
+   r.stage='play';return true
+  }
+  if(action==='arrive'&&r.stage==='drive'){
+   r.stage='play';return true
+  }
+  if(r.stage!=='play')return false
+  if(action==='hint'){
+   r.guided=r.help=true
+   if(q.type==='memory'||q.type==='echo')r.stage='look'
+   return true
+  }
+  if(action!=='answer'||!q.opts.includes(arg))return false
+  if(arg!==q.key){
+   r.miss=Math.min(2,r.miss+1)
+   r.guided=true
+   if(D.pointsOut(s)&&(r.miss>=2||!D.junior(s)))r.help=true
+   return 'retry'
+  }
+  r.i++;r.miss=0;r.help=false
+  if(r.i<p.steps.length){
+   r.stage=nextPhase(p,r);return true
+  }
+  // No resource, timer, animal or money is tied to a practice response.
+  // A skill can change the next problem, never the postcard or its value.
+  r.stage='done'
+  const id=r.id
+  a.visits[id]=Math.min(99999999,a.visits[id]+1)
+  a.seasons[id]|=1<<p.weather.season
+  a.prints??=numbers(52).fill(null)
+  a.prints[id*4+p.weather.season]??=pathStamp(p,r)
+  a.skill[id]=Math.max(0,Math.min(3,a.skill[id]+(r.guided?-1:1)))
+  // Only a live order opened from its order sheet can use the loading
+  // practice. D.prepare owns the once-only discount. Never ship on a quiz.
+  if(r.origin==='order')D.prepare(s,r.ref,'load',100,p.route)
+  if(r.route>=0)a.roads[r.route]=Math.min(99999999,a.roads[r.route]+1)
+  if(id===pathToday(s))a.lastDay=s.day
+  return 'won'
+ }
+ // A tune stores at most eight note numbers, never microphone audio.
+ function tune(s,key){
+  if(!D.young(s)||!(key==='undo'||key==='clear'||notes.includes(key)))return false
+  const a=s.pathsBook??=emptyBook(),seq=a.song??=[]
+  if(key==='undo')seq.pop()
+  else if(key==='clear')seq.length=0
+  else{
+   seq.push(notes.indexOf(key))
+   if(seq.length>8)seq.shift()
+  }
+  return true
+ }
+ function pathValid(s){
+  const a=s.pathsBook
+  if(a===undefined)return true
+  const arr=(xs,n,limit)=>Array.isArray(xs)&&xs.length===n&&numbers(n).every(i=>range(xs[i],limit))
+  if(!D.young(s)||!a||Array.isArray(a)||!arr(a.visits,13,99999999)||!arr(a.seasons,13,15)||!arr(a.skill,13,3)||!arr(a.roads,3,99999999)||!range(a.lastDay,s.day))return false
+  if(a.prints!==undefined){
+   if(!Array.isArray(a.prints)||a.prints.length!==52)return false
+   for(const [j,v] of a.prints.entries()){
+    if(v===null)continue
+    const i=Math.floor(j/4),season=j%4
+    if(!(a.seasons[i]&(1<<season))||!v||Array.isArray(v)||!range(v.day,s.day)||v.day<1||
+       D.seasonFor(v.day)!==season||!range(v.sky,3)||!stamps.includes(v.sign)||
+       (i===12?!range(v.road,2)||!a.roads[v.road]:v.road!==-1))return false
+   }
+  }
+  if(a.song!==undefined&&(!Array.isArray(a.song)||a.song.length>8||!arr(a.song,a.song.length,3)))return false
+  if(a.opened!==undefined&&(!D.junior(s)||!range(a.opened,s.day)))return false
+  if(a.seasons.some((v,i)=>!!v!==!!a.visits[i]||a.skill[i]>a.visits[i]))return false
+  const r=a.run
+  if(r===undefined)return true
+  if(!r||Array.isArray(r)||!range(r.id,12)||!range(r.i,9)||!range(r.miss,2)||!range(r.minute,839)||!range(r.visit,99999999)||
+    !range(r.rank,1)||!(r.route===-1||range(r.route,2))||r.day!==s.day||typeof r.help!=='boolean'||
+    typeof r.guided!=='boolean'||!['intro','roads','look','drive','play','done'].includes(r.stage))return false
+  if(s.booklet?!['book','dock','free'].includes(r.origin):!['morning','free','walk','order'].includes(r.origin))return false
+  if(r.origin==='dock'&&(r.id!==12||s.booklet.page!=='ride')||r.origin==='book'&&s.booklet.page!=='hay'||
+    r.origin==='order'&&r.id!==12||r.origin==='walk'&&r.id!==0)return false
+  if(r.origin==='order'&&(!s.orders.some(o=>o.id===r.ref&&!o.trial)||!range(r.ref,s.seq))||
+    r.origin==='walk'&&!D.cow(s,r.ref))return false
+  if(r.stage==='roads'&&r.id!==12||(r.route>=0)!==(r.id===12&&!['intro','roads'].includes(r.stage)))return false
+  const p=pathPlan(s,r),q=p.steps[r.i]
+  if(!range(r.i,p.steps.length)||(!q)!==(r.stage==='done'))return false
+  if(r.stage==='look'&&!['echo','memory'].includes(q.type)||r.stage==='drive'&&
+    (q.type!=='roadside'&&q.type!=='deliver'||q.arrived))return false
+  if(r.stage!=='done'&&r.rank!==nextLevel(a,r.id)||r.minute!==s.today.minutes)return false
+  if(!r.guided&&(r.miss||r.help)||r.stage==='done'&&(r.miss||r.help))return false
+  if(r.origin==='order'&&r.stage!=='done'&&s.today.load[r.ref]!==undefined)return false
+  if(['intro','roads'].includes(r.stage)&&r.i)return false
+  return a.visits[r.id]===Math.min(99999999,r.visit+Number(r.stage==='done'))
+ }
+ return {tune,friendCycle,pathStamp,pastCard,pathNames,pathWays,pathToday,pathAlbum,pathPlan,pathStart,pathStep,pathExit,pathValid,makePath}
+}
+if(typeof module!=='undefined')module.exports=DairyTrails
 ;
 /* power.js */
 // Optional day-ahead energy planning. The agreed processing charge belongs
@@ -2383,8 +2819,8 @@ const Dairy=(()=>{
 'use strict'
 const server=typeof module!=='undefined'&&module.exports
 const data=server?require('./content.js'):MilkBook
-const mixins=server?['calendar','herd','works','market','dispatch','fleet','village','awards','neighbors','strategy','homestead','modes','power','kitchen'].map(name=>require('./'+name+'.js')):
- [DairyCalendar,DairyHerd,DairyWorks,DairyMarket,DairyDispatch,DairyFleet,DairyVillage,DairyAwards,DairyNeighbors,DairyStrategy,DairyHome,DairyModes,DairyPower,DairyKitchen]
+const mixins=server?['calendar','herd','works','market','dispatch','fleet','village','awards','neighbors','strategy','homestead','modes','trails','power','kitchen'].map(name=>require('./'+name+'.js')):
+ [DairyCalendar,DairyHerd,DairyWorks,DairyMarket,DairyDispatch,DairyFleet,DairyVillage,DairyAwards,DairyNeighbors,DairyStrategy,DairyHome,DairyModes,DairyTrails,DairyPower,DairyKitchen]
 const {products,buildings,staff,levels}=data
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x))
 const sum=(a,f)=>a.reduce((r,x)=>r+f(x),0)
@@ -2538,6 +2974,7 @@ function closeDay(s){
   sent:t.sent,litres:t.litres,made:t.made,cash:s.cash}
  if(D.expert(s))record.power={grid:t.grid||'flat',delta:t.energyDelta||0}
  s.history.unshift(record);s.history.length=Math.min(30,s.history.length)
+ if(s.pathsBook)delete s.pathsBook.run
  s.day++;s.today=today()
  if(s.nextGrid){s.today.grid=s.nextGrid;delete s.nextGrid}
  D.moveMorning(s);D.morningStory(s);D.nextMarket(s,t);D.nextVisit(s)
@@ -2911,6 +3348,7 @@ function validate(s){
  ensure(num(s.cash,-1e12)&&num(s.feed,0,2400)&&num(s.feedValue)&&num(s.loan)&&num(s.invested)&&num(s.xp)&&num(s.rep,0,100))
  ensure(num(s.today.minutes,0,839)&&[0,1,3].includes(s.speed)&&range(s.feedIdx,.3,2)&&range(s.rawIdx,.3,2))
  ensure(num(s.budget,0,20000)&&num(s.seasonGoal,1)&&num(s.base,-1e12)&&num(s.streak)&&num(s.bestStreak))
+ ensure(D.pathValid(s))
  if(s.play!==undefined)ensure(D.styles.includes(s.play))
  if(s.discovery!==undefined)ensure(D.junior(s)&&exact(s.discovery,7)&&s.discovery.every(x=>num(x,0,s.day)))
  for(const key of ['narrate','spotlight'])if(s[key]!==undefined)ensure(typeof s[key]==='boolean')
@@ -2921,6 +3359,7 @@ function validate(s){
   const a=s.booklet
   ensure(a&&typeof a==='object'&&!Array.isArray(a)&&D.tinyPages.includes(a.page)&&D.tinyRecipes(s).includes(a.p))
   ensure(num(a.n,0,['milk','fill'].includes(a.page)?2:0)&&s.today.minutes===D.tinyTimes[D.tinyPages.indexOf(a.page)])
+  if(a.road!==undefined)ensure(num(a.road,0,2))
   ensure(a.n===0?a.touched===undefined:num(a.touched,1,6)&&[1,2,4].filter(v=>v&a.touched).length===a.n)
   ensure(a.page!=='berry'||a.p!==0)
   ensure(a.page!=='recipe'||s.day>=2)
@@ -8511,9 +8950,10 @@ function motion(o){
  const k=o.kind==='tractor'?2.35:2.21
  const lane=o.kind==='tractor'?1:o.route==='safe'?2:o.route==='fast'?3:0
  const length=[2460,1620,2810,3280][lane]+o.variant*73
- const distance=length*u,truckX=218+432*u
+ const distance=length*u
+ const truckX=o.stopAhead?235+92*sat((f-o.from)/(o.until-o.from)):218+432*u
  const camera=distance-truckX+218
- const moving=o.hold||o.reduce?0:sat(12*f)*sat(12*(1-f))
+ const moving=o.hold||o.reduce||o.halt?0:sat(12*f)*sat(12*(1-f))
  const bounce=lane<2?1.23:.29
  return {k,lane,snow,f,u,distance,camera,truckX,moving,
   y:301+moving*bounce*(.51*sin(.079*distance)+.81*cos(.034*distance)),
@@ -8585,7 +9025,63 @@ function tree(g,x,y,h,z,w,t,p,apples=false){
  }
  g.restore()
 }
+// The map keeps one season in view at a time. Load just its three road
+// backgrounds, first a tiny sheet then the full painting for retina glass.
+function routeFile(weather,quick=false){
+ return 'path-'+(['spring','summer','autumn','winter'][weather.season]||'spring')+(quick?'-quick':'')
+}
+function panorama(g,o,m,t,image){
+ const row=m.lane===3?2:m.lane===2?1:0
+ const h=image.height/3,pad=image.height>600?3:2
+ const w=image.width*248/(h-pad*2)
+ const x=-max(0,w-W)*sat(.055+.9*m.u)
+ g.drawImage(image,0,h*row+pad,image.width,h-pad*2,x,0,w,248)
+ const weather=o.weather
+ if(row!==0){
+  // Glints follow the waterline. The ferry, windows and leaf drift belong
+  // to the landscape plane rather than moving with the lorry.
+  const base=row===1?216:209
+  for(let i=0;i<48;i++){
+   const f=wave(.81*t+seed(i+16)),y=base+seed(i+9)*15
+   const a=wave(seed(i)+sin(t*.9+i)*.006)*w+x
+   line(g,a,y,a+sin(f*PI)*(6+12*seed(i*2)),y,'#ffffff7a',.7+seed(i))
+  }
+  if(row===1){
+   const a=x+w*.35+sin(t*.19)*36,y=221+sin(t*1.9)
+   patch(g,'#b74435',a-20,y-5,a+17,y-5,a+10,y+1,a-14,y+1)
+   line(g,a-2,y-5,a-2,y-37,'#61432c',1.8)
+   patch(g,'#fff5d2',a-5,y-34,a-17,y-9,a-5,y-9)
+   patch(g,'#ffdb62',a+1,y-32,a+13,y-10,a+1,y-10)
+  }else if(weather.night>.16){
+   for(let i=0;i<10;i++){
+    const a=x+(.03+.092*i)*w
+    glow(g,a,182,11,'#ffcf5eab')
+    line(g,a-4,base+6,a+3,base+6,'#ffeec58f',1.7)
+   }
+  }
+ }
+ if(weather.season===2||!row&&weather.season===0){
+  for(let i=0;i<19;i++){
+   const y=wave(seed(i)+t*.116)
+   const a=wave(seed(i+75)+t*.019-m.camera/1350)*990-35
+   dot(g,a+19*sin(y*10+i),93+y*154,2.2+seed(i)*3,1.9,weather.season===2?['#d15b28','#f9a624','#ffcb32'][i%3]:'#ffdde1',i+t*2.4)
+  }
+ }
+ const haze=sat(weather.fog*.67+weather.rain*.62+weather.snow*.36+weather.clouds*.09)
+ if(haze){
+  g.save();g.globalAlpha=haze
+  rect(g,0,0,W,248,ramp(g,0,248,'#728bad','#bbceddcb','#dbe0d575'))
+  g.restore()
+ }
+ for(let i=0;i<3;i++){
+  const a=wave(.28+i*.021+t*.02-m.camera*.00005)*1030-65,y=45-i*7+sin(t+i)*7
+  const dy=sin(t*4+i)*4
+  g.lineWidth=1.6;g.lineCap='round';g.strokeStyle='#233e52b0'
+  g.beginPath();g.moveTo(a-9,y-dy);g.quadraticCurveTo(a-4,y-dy,a,y+3);g.quadraticCurveTo(a+4,y-dy,a+9,y-dy);g.stroke()
+ }
+}
 function landscape(g,o,m,t,image){
+ if(image?.width&&o.routeArt)return panorama(g,o,m,t,image)
  const w=o.weather,i=imageBand[w.season],p=palettes[w.season]
  if(image?.width){
   // Omit the two-pixel painted seam between seasons.
@@ -8768,7 +9264,7 @@ function lighting(g,o,t,car=null){
    for(let i=0;i<54;i++)dot(g,seed(i)*W,seed(45+i)*63,.5+seed(89+i),1,'#fffee3cc')
    dot(g,758,43,22,22,'#fff6d8');glow(g,758,43,81,'#fffac446')
   }
-  if(car){
+  if(car&&!o.lightsOut){
    const x=car.truckX+car.k*53,y=car.y-48
    const cone=g.createLinearGradient(x,y,x+240,y+40)
    cone.addColorStop(0,'#fff7afda');cone.addColorStop(1,'#fff3ca00')
@@ -8783,13 +9279,102 @@ function lighting(g,o,t,car=null){
    const f=seed(i+62),k=.42+.67*f
    const x=wave(seed(i)-t*(car?.13:.035)*k)*(W+18)-9
    const y=wave(seed(i*7)+t*(w.rain?1.49:.29)*k)*H
+   if(o.goal==='shed'&&y>61&&y<321&&Math.abs(x-pastureX(o.walkTo)-17)<211)continue
    if(w.snow)dot(g,x+sin(t*1.45+i)*7,y,2.9*k,2.9*k,'#fffef4cf')
    else line(g,x,y,x-7*k,y+13*k,'#e2f6ff9e',1.3*k)
   }
  }
 }
+// The starting and stopping X coordinates are shared by the gait, the
+// trough and its ripples. Only the last action determines what appears.
+const pastureX=u=>151+419*u
+function restPlace(g,o,x,t,p){
+ const w=o.weather,goal=o.goal
+ if(goal==='tree'){
+  dot(g,x,306,222,35,'#20462c44')
+  tree(g,x+151,275,261,427,w,t,p,true)
+  tree(g,x-146,264,235,302,w,t,p)
+  return
+ }
+ if(goal!=='shed')return
+ g.save()
+ g.translate(x-216,0)
+ dot(g,225,292,236,37,'#42271453')
+ rect(g,40,71,392,218,ramp(g,73,216,'#54362c','#9e5d3b','#442716'))
+ for(let i=0;i<19;i++){
+  const a=43+i*20
+  rect(g,a,77,2,212,'#40241d6e')
+  rect(g,a+2,77,1,212,'#ffc37457')
+ }
+ for(let i=0;i<6;i++){
+  const x=69+i%3*39,y=119+floor(i/3)*37
+  rect(g,x,y,39,37,'#ffd18c');rect(g,x+2,y+2,35,33,'#f9a941')
+  rect(g,x+3,y+3,33,30,ramp(g,y,33,'#94c7e7','#fff8cf'))
+ }
+ glow(g,121,155,97,'#ffe4914f')
+ for(let i=0;i<4;i++)for(let j=0;j<(i%2?1:2);j++){
+  const x=272+41*i,y=260-31*j
+  rect(g,x,y,40,30,ramp(g,y,30,'#fdc64c','#dfa437','#c87d20'))
+  for(let n=0;n<13;n++)line(g,x+3,y+n*2,x+37,y+n*2+1,n%2?'#b57718aa':'#ffdb5344',1.5)
+  rect(g,x+7,y,3,30,'#90734d');rect(g,x+28,y,3,30,'#90734d')
+ }
+ for(const a of [23,413]){
+  rect(g,a,72,31,239,'#8a4b2c')
+  rect(g,a+3,77,22,231,'#fff2cb')
+  line(g,a+12,165,a+12+(a===23?69:-69),73,'#e6cca2',19)
+ }
+ patch(g,'#8e271b',2,91,46,19,425,19,466,91)
+ patch(g,ramp(g,16,63,'#f37343','#c03b27','#a8291c'),4,81,46,16,425,16,465,81)
+ for(let i=0;i<20;i++)line(g,49+i*19.6,18,11+i*23.4,80,'#831f1d88',5)
+ rect(g,2,82,463,11,'#fff5d4');rect(g,2,93,463,6,'#795039')
+ if(w.season===3)patch(g,'#f3faff',7,74,41,12,426,12,461,73)
+ g.restore()
+}
+function refreshment(g,o,x,t,front){
+ const drink=o.goal==='wash',grass=o.goal==='grass'
+ if(!drink&&!grass)return
+ x+=119
+ if(!front)dot(g,x,318,101,12,'#46311257')
+ if(grass){
+  for(let i=0;i<82;i++){
+   const a=x+seed(i+47)*157-79,y=(front?334:319)-seed(i*39)*24
+   const h=14+seed(67+i)*(front?21:46),bend=(seed(i*91)-.5)*50+sin(.85*t+i)*4
+   patch(g,['#4b9429','#75bb32','#ccde52','#a1db48'][i%4],a-6,y,a+bend,y-h,a+1,y-8,a+4,y)
+   if(i%9===0){
+    line(g,a,y,a+7,y-h*.75,'#538c29',3)
+    const c=i%3?'#ffd769':'#fff2c3'
+    for(let n=0;n<5;n++)dot(g,a+7+cos(n*1.26)*4,y-h*.75+sin(n*1.26)*4,4,3,c)
+    dot(g,a+7,y-h*.75,3,3,'#efaa2b')
+   }
+  }
+  return
+ }
+ if(!front){
+  dot(g,x,281,85,16,'#81502e')
+  dot(g,x,281,79,12,ramp(g,272,19,'#368eaf','#74dbf4','#ddfcff'))
+  for(let i=0;i<5;i++){
+   const r=wave(t*.84+i*.21)
+   line(g,x-58+i*25+r*9,280+sin(t+i)*6,x-42+i*25+r*9,280+sin(t+i)*6,'#d6f9ff',2)
+  }
+  return
+ }
+ patch(g,ramp(g,289,40,'#c79351','#a86632','#82461d'),x-85,284,x+85,284,x+76,326,x-76,326)
+ for(let i=0;i<11;i++)line(g,x-76+i*15.2,288,x-70+i*14,325,'#5e311e9e',2)
+ for(const y of [292,315]){
+  line(g,x-79,y,x+79,y,'#505b59',6)
+  line(g,x-79,y-2,x+79,y-2,'#afbfae',2)
+ }
+ line(g,x-82,285,x+82,285,'#e4b47c',6)
+ if(t>1.33)for(let i=0;i<4;i++){
+  const f=wave(t*.94+i*.27)
+  dot(g,x+8+f*(40+i*11),279-sin(f*PI)*(22+4*i),2.9,4.7,'#b6f4ff',.36)
+ }
+}
 function walk(g,o,t,image){
- const p=palettes[o.weather.season],d=o.reduce?1:blend(sat(t/7)),go=o.finished&&d<1,now=o.finished?d:.5
+ const trail=Number.isFinite(o.walkTo)
+ const p=palettes[o.weather.season],d=o.reduce?1:blend(sat(t/(trail?1.15:7)))
+ const go=trail?o.walkTo!==o.walkFrom&&d<1:o.finished&&d<1
+ const now=trail?o.walkFrom+(o.walkTo-o.walkFrom)*d:o.finished?d:.5
  const m={u:.44+.2*now,camera:now*210,snow:o.weather.season===3}
  landscape(g,o,m,t,image)
  rect(g,0,211,W,155,ramp(g,211,155,p[4]+'00',p[5],p[3],p[1]))
@@ -8798,7 +9383,9 @@ function walk(g,o,t,image){
   dot(g,u,236+130*v,1.5+3*v,.6+v,p[i%3+2],-.3)
  }
  const apple=o.place===1
- if(o.place===2){
+ if(trail){
+  if(o.goal!=='tree')tree(g,835,262,154,8,o.weather,t,p)
+ }else if(o.place===2){
   rect(g,0,72,152,207,ramp(g,72,203,'#8d3728','#cb5736','#ab4731'))
   patch(g,'#504950',0,12,137,64,182,92,0,92)
   for(let i=1;i<8;i++)rect(g,19*i,92,2,182,'#692e2096')
@@ -8813,8 +9400,18 @@ function walk(g,o,t,image){
  }
  fence(g,m.camera,267,m.snow,1.2)
  flowers(g,m.camera,o.weather.season,284,t)
- const x=259+379*now
- PastureArt.cow(g,o.cow.id,x,319,2.69,t,1,go?.78:0,!go&&o.finished?.56+.25*sin(t*.75):0,now*17.3,!!o.finished,o.cow,go?'walk':o.finished?'happy':'idle')
+ const x=trail?pastureX(now):259+379*now
+ const target=trail?pastureX(o.walkTo):0
+ if(trail){
+  restPlace(g,o,target,t,p)
+  refreshment(g,o,target,t,false)
+ }
+ const drinking=o.goal==='wash',eating=o.goal==='grass'
+ const pose=go?'walk':drinking?'drink':eating?'graze':o.finished?'happy':'idle'
+ const stop=o.reduce?1:blend(sat((t-1.02)*2.4))
+ const graze=trail?(drinking?.64:eating?.94:0)*stop:!go&&o.finished?.56+.25*sin(t*.75):0
+ PastureArt.cow(g,o.cow.id,x,319,2.69,t,1,go?.78:0,graze,now*17.3,!!o.finished&&!trail||trail&&o.goal&&!go&&!graze,o.cow,pose)
+ if(trail)refreshment(g,o,target,t,true)
  flowers(g,m.camera*1.3,o.weather.season,357,t)
  lighting(g,o,t)
 }
@@ -8822,7 +9419,7 @@ function walk(g,o,t,image){
 // rehearsal owns its signs, its truck and a distance driven by four choices.
 function practice(g,{weather,route,t,frame,variant,image},draw){
  const w={season:0,wind:1,hour:12,night:0,rain:0,snow:0,fog:0,...weather}
- const o={weather:w,variant},kx=540/W,ky=210/H
+ const o={weather:w,variant,routeArt:true},kx=540/W,ky=210/H
  const m={u:frame.leg/4,camera:frame.camera/kx,snow:w.season===3,
   lane:route==='safe'?2:route==='fast'?3:0,truckX:frame.x/kx,k:1.25/kx,y:174/ky}
  g.save();g.scale(kx,ky)
@@ -8842,14 +9439,14 @@ function paint(g,o,t,image,shop){
  landscape(g,o,m,t,image)
  verge(g,o,m,t)
  road(g,o,m,t)
- sign(g,126-m.camera,246,o.origin)
+ if(o.origin)sign(g,126-m.camera,246,o.origin)
  const arrival=W-103+(motion({...o,progress:1}).camera-m.camera)
  if(shop&&arrival<W+123){
   const w=shop.naturalWidth/4,h=shop.naturalHeight/4
   // The same red awning as the child's destination tile, behind the truck.
   dot(g,arrival,228,101,10,'#51332b52')
   g.drawImage(shop,0,h*2,w,h,arrival-108,26,216,216)
- }else sign(g,arrival,246,o.destination)
+ }else if(o.destination)sign(g,arrival,246,o.destination)
  driving(g,o,m,t)
  flowers(g,m.camera*1.29,o.weather.season,355,t)
  lighting(g,o,t,m)
@@ -8860,7 +9457,8 @@ function destroy(){
  if(!session)return
  const v=session;session=null
  if(v.frame)v.win.cancelAnimationFrame(v.frame)
- v.image.onload=null
+ v.image.onload=v.image.onerror=null
+ if(v.small)v.small.onload=v.small.onerror=null
  if(v.shop)v.shop.onload=null
  v.win.removeEventListener('resize',v.resize)
  v.doc.removeEventListener('visibilitychange',v.visible)
@@ -8873,14 +9471,16 @@ function mount(host,o){
  const doc=host.ownerDocument,win=doc.defaultView
  const canvas=doc.createElement('canvas'),g=canvas.getContext('2d')
  canvas.setAttribute('role','img')
- canvas.setAttribute('aria-label',o.cow?'Прогулка · '+o.cow.name:o.origin+' → '+o.destination)
+ canvas.setAttribute('aria-label',o.label||(o.cow?'Прогулка · '+o.cow.name:o.origin+' → '+o.destination))
  host.append(canvas)
  const v=session={doc,win,canvas,image:new win.Image(),ready:false,frame:0,time:0,stamp:0,
-  start:o.progress,from:o.progress,display:o.preview&&!o.reduce&&!o.hold?0:o.progress,lerp:1,opts:o,onscreen:true}
+  wheel:null,driven:0,start:o.progress,from:o.progress,display:o.preview&&!o.reduce&&!o.hold?o.from??0:o.progress,lerp:1,opts:o,onscreen:true}
  function draw(){
   if(v!==session||doc.hidden||!v.onscreen)return
   g.setTransform(canvas.width/W,0,0,canvas.height/H,0,0)
-  paint(g,{...v.opts,progress:v.display},v.time,v.ready?v.image:null,v.shop?.naturalWidth?v.shop:null)
+  const routeArt=v.route&&!v.fallback
+  if(v.opts.onDrive)v.opts.onDrive(sat((v.display-v.opts.from)/(v.opts.until-v.opts.from)))
+  paint(g,{...v.opts,routeArt,progress:v.display},v.time,v.ready?v.image:v.small?.naturalWidth?v.small:null,v.shop?.naturalWidth?v.shop:null)
  }
  function queue(){
   if(v!==session||v.frame||!v.onscreen||doc.hidden||v.opts.reduce||v.opts.hold)return
@@ -8892,7 +9492,8 @@ function mount(host,o){
   if(!v.stamp||stamp-v.stamp>=32){
    const dt=v.stamp?max(0,min(.14,(stamp-v.stamp)/1000)):0
    v.stamp=stamp;v.time+=dt;v.lerp=sat(v.lerp+dt/.4)
-   v.display=v.opts.preview?sat(v.time/(v.opts.seconds||9.5)):v.from+v.lerp*(v.opts.progress-v.from)
+   if(v.wheel===null)v.driven+=dt
+   v.display=v.opts.preview?(v.opts.from??0)+((v.opts.until??1)-(v.opts.from??0))*sat(v.driven/(v.opts.seconds||9.5)):v.from+v.lerp*(v.opts.progress-v.from)
    draw()
   }
   queue()
@@ -8917,7 +9518,23 @@ function mount(host,o){
   v.shop.src=o.destinationArt
  }
  v.image.onload=()=>{v.ready=true;draw()}
- v.image.src=o.asset
+ v.route=typeof asset==='function'&&(!o.cow||o.walkTo!==undefined)&&o.kind!=='tractor'
+ let failed=0
+ const fallback=()=>{
+  if(v!==session||++failed<2||v.fallback)return
+  v.fallback=true;v.image.onerror=null;v.image.src=o.asset
+ }
+ if(v.route){
+  const high=()=>{if(!v.image.getAttribute?.('src'))v.image.src=asset(routeFile(o.weather))}
+  if(!win.embedded){
+   v.small=new win.Image()
+   v.small.onload=draw
+   v.small.onerror=()=>{fallback();high()}
+   v.small.src=asset(routeFile(o.weather,true))
+   v.image.onerror=fallback
+  }else{failed=1;v.image.onerror=fallback}
+  if(win.embedded||!win.navigator?.connection?.saveData)high()
+ }else v.image.src=o.asset
  if(v.image.complete&&v.image.naturalWidth)v.ready=true
  win.addEventListener('resize',v.resize)
  doc.addEventListener('visibilitychange',v.visible)
@@ -8927,9 +9544,20 @@ function mount(host,o){
   v.observer.observe(host)
  }
  v.resize();queue()
+ // Scrubbing changes only the illustrated drive. Clock, orders and the
+ // child's position in the story are all owned by the simulation.
+ if(o.preview&&o.onDrive)return value=>{
+  if(session!==v)return
+  v.wheel=value
+  if(value===null){v.stamp=0;queue();return}
+  const f=sat(value)
+  v.driven=f*o.seconds
+  v.display=o.from+(o.until-o.from)*f
+  draw()
+ }
 }
 function update(o){session?.change(o)}
-return {mount,destroy,update,paint,motion,practice}
+return {mount,destroy,update,paint,motion,practice,routeFile}
 })()
 ;
 /* line-art.js */
@@ -16873,7 +17501,260 @@ const AnyaLines={
  "tryRecipes": "Здесь можно получить золотую звезду за вкусный продукт. Нажми на домик, чтобы вернуться!",
  "chooseVillage": "Будем строить мост или посадим сад? Реши вместе со взрослыми! А чтобы вернуться, нажми на домик.",
  "offerShop": "Чтобы выбрать заказ, нажми на картинку с продуктом!",
- "prizePeach": "Мы очень ждали йогурт с персиком! Нажми на солнышко!"
+ "prizePeach": "Мы очень ждали йогурт с персиком! Нажми на солнышко!",
+ "pathNext": "Еще раз или дальше? Солнышко вернет нас на ферму.",
+ "pathWalk": "Пойдем гулять! На поляне есть трава и чистая вода для коровы.",
+ "pathShade": "От солнца спасает тень. От дождя укроет крыша.",
+ "pathWater": "Коровка хочет пить. Найди воду!",
+ "pathGrass": "Пойдем за свежей травой. Где трава?",
+ "pathTree": "Пора отдохнуть в тени. Найди дерево!",
+ "pathBarn": "В домике сухо. Найди красную крышу!",
+ "pathFields": "Свежая трава зеленая. Высушим ее на солнце и получим сено.",
+ "pathHay": "Отвезем сухое сено под крышу!",
+ "pathSun": "Солнышко сушит траву. Найди солнышко!",
+ "pathClover": "Для коровы нашлись и вода, и свежая трава!",
+ "pathRoof": "Под крышей сухо и тепло. Здесь корова отдохнет.",
+ "pathMeadow": "У коровки есть и еда, и вода. Можно отдохнуть!",
+ "pathSaveHay": "Мы срезали траву и высушили на солнце. Получилось сено!",
+ "pathBee": "Когда пчела летит с цветка на цветок, она переносит пыльцу.",
+ "pathRed": "Найди красный цветок!",
+ "pathGold": "Найди желтый цветок!",
+ "pathBlue": "Найди синий цветок!",
+ "pathColor": "Сейчас важен цвет лепестков. Найди такой же цветок.",
+ "pathShape": "Теперь смотри в серединку. Найди такой же значок.",
+ "pathBeeColor": "Посмотри на цветок в облачке. Сравни цвет лепестков.",
+ "pathBeeShape": "Теперь сравни значки в серединке.",
+ "pathNectar": "Цвет совпал! Теперь можно собрать нектар.",
+ "pathChange": "Сначала мы смотрели на цвет, потом на значок. Правило изменилось!",
+ "pathSound": "У каждого колокольчика свой голос. Послушай и повтори!",
+ "pathListen": "Послушай, запомни и повтори по порядку.",
+ "pathRing": "Коснись колокольчиков в том же порядке.",
+ "pathTone": "Послушаем еще раз. Какой звук будет следующим?",
+ "pathTune": "Слышишь? Получилась целая мелодия!",
+ "pathCount": "Перед тобой коровки. Для каждой приготовим по яблоку!",
+ "pathSum": "К одной корзинке добавили другую. Сколько яблок теперь вместе?",
+ "pathOne": "Одно яблоко. Найди столько же!",
+ "pathTwo": "Два яблока. Найди столько же!",
+ "pathThree": "Три яблока. Найди столько же!",
+ "pathPair": "Сколько коров, столько и яблок. Сосчитаем вместе?",
+ "pathMatch": "Яблок хватило всем! По одному для каждой коровы.",
+ "pathTotal": "Все яблоки на месте. Две маленькие кучки сложились в одну большую!",
+ "pathSort": "Поможем на ярмарке. В одну корзинку соберем фрукты, в другую овощи.",
+ "pathFruit": "В корзинке яблоко. Найди еще один фрукт!",
+ "pathVeg": "В корзинке морковка. Найди еще один овощ!",
+ "pathSortFarm": "Из молока делают сыр и йогурт. А яблоки растут на деревьях.",
+ "pathDairy": "Найди то, что делают из молока.",
+ "pathOrchard": "Что из этого растет на дереве?",
+ "pathSorted": "Фрукты к фруктам, овощи к овощам. Каждому свое место!",
+ "pathShelf": "Сыр и йогурт попали на молочную полку. Их делают из молока!",
+ "pathPattern": "Украсим ярмарку! В гирлянде картинки повторяются по порядку.",
+ "pathRepeat": "Посмотри, что повторяется. Что будет дальше?",
+ "pathChunk": "Посмотри на первую группу. Теперь собери такую же.",
+ "pathFlags": "Рисунок повторился. Получилась праздничная гирлянда!",
+ "pathRain": "Погода меняется. В дождь выручит зонтик. В жару нужна панамка.",
+ "pathHat": "Солнце припекает! Что наденем на голову?",
+ "pathUmbrella": "Пошел дождь. Что раскроем над головой?",
+ "pathMittens": "Выпал снег. Что согреет руки?",
+ "pathBoots": "На дорожке лужи. Во что обуемся?",
+ "pathWarm": "Мы посмотрели на погоду и оделись для прогулки!",
+ "pathMemo": "К нам пришла посылка! Посмотри, что в ней. Потом одна вещь спрячется.",
+ "pathGone": "Что исчезло? Найди пропажу!",
+ "pathLook": "Запомни картинки. Потом нажми на коробку.",
+ "pathPeek": "Я снова открою коробку. Посмотри внимательно!",
+ "pathFound": "Вот и пропажа! Теперь в коробке все как было.",
+ "pathLine": "Как молоко попадет на стол? Сначала его соберем, охладим и разольем.",
+ "pathChill": "Молоко важно быстро охладить. Найди снежинку!",
+ "pathPour": "Пора разлить молоко. Нажми на бутылку.",
+ "pathBucket": "Сначала соберем молоко в ведерко. Где ведерко?",
+ "pathTable": "Поставим бутылку в холодильник! Найди дверцу со снежинкой.",
+ "pathFresh": "Молоко охладили, разлили и поставили в холодильник.",
+ "pathMow": "Пора срезать траву. Найди трактор!",
+ "pathYogurt": "Чтобы сделать йогурт, в теплое молоко добавляют закваску.",
+ "pathStarter": "Закваска помогает молоку стать гуще. Найди баночку с пузырьками.",
+ "pathYog": "Из молока получился йогурт. Добавим ягоды!",
+ "pathRecipe": "Закваска превратила молоко в йогурт. Мы добавили ягоды!",
+ "pathShadow": "Свет не проходит сквозь предмет, и за ним появляется тень. Чья это тень?",
+ "pathOutline": "Посмотри на контур. Что сюда подходит?",
+ "pathLineUp": "Сравни края картинки с краями тени.",
+ "pathSilhouette": "Края совпали! Предмет можно узнать даже без цвета.",
+ "pathBaskets": "Сравним корзинки. У каждой ягоды найдем пару в другой корзинке.",
+ "pathMany": "Где больше ягод?",
+ "pathFew": "В какой корзинке ягод меньше?",
+ "pathRows": "Посчитай ягоды в каждой корзинке.",
+ "pathCompare": "Пары закончились. Там, где осталась лишняя ягода, ягод больше!",
+ "pathDoors": "Пора грузить машину! У каждого ящика свой значок.",
+ "pathTag": "Найди ящик с таким же значком.",
+ "pathLabel": "Сравни наклейку на ящике с наклейкой на двери.",
+ "pathStack": "Сначала грузим последний заказ. Тогда первый будет прямо у двери!",
+ "pathDrive": "Выбери дорогу. Поедем через сад, через мост или через город?",
+ "pathRainDrive": "Идет дождь. По мокрой земле ехать трудно. Можно выбрать мост или город.",
+ "pathSnowDrive": "Идет снег. Выбери дорогу и поедем не спеша!",
+ "pathStreet": "У каждого магазина своя вывеска. Сравни ее с картинкой на ящике!",
+ "pathShop": "Где лавка с таким же значком?",
+ "pathArrived": "Ящики нашли свои магазины! Помогли одинаковые картинки.",
+ "pathFerry": "Мы у моста. По мосту можно переехать через реку!",
+ "pathTown": "Мы в городе! Здесь много разных магазинов.",
+ "pathLane": "Мы в саду. После дождя на земляной дорожке бывают лужи.",
+ "pathRoll": "Нажми на грузовик. Отвезем следующий ящик!",
+ "pathAlbum": "Это наши приключения. Выбери картинку и поиграем снова!",
+ "pathFindNext": "А что будет потом? Выбери картинку.",
+ "pathFirst": "Посмотри на картинки и найди первую.",
+ "pathOutSound": "Найди вокруг два предмета, которые звучат по-разному.",
+ "pathOutWalk": "Посмотри в окно. Где можно укрыться от дождя?",
+ "pathOutSort": "Оглянись вокруг. Найди два предмета одного цвета!",
+ "pathOutMath": "Попробуй разложить по одной ложке для каждого за столом.",
+ "pathOutFood": "Вместе со взрослым найди дома то, что делают из молока.",
+ "pathOutMemo": "Поиграйте вместе. Закрой глаза. Что исчезло со стола?",
+ "pathOutWeather": "Посмотри в окно. Что наденем на прогулку сегодня?",
+ "pathOutPattern": "Попробуй повторить ритм. Хлопок, хлопок, шаг!",
+ "pathOutShadow": "Какую тень дает твоя рука?",
+ "pathOutMap": "Вспомни дорогу к дому. Что встречается по пути?",
+ "pathStartTrip": "Заказы ждут. Поможем с ящиками или отправим машину?",
+ "pathWalkHelp": "Посмотри на картинку рядом с коровой. Найди такую же!",
+ "pathInvitation": "Почта долины! Нажми на конверт, чтобы узнать, кому нужна помощь.",
+ "pathSpeed": "Можем помочь всему стаду сразу. Нажми на ведро!",
+ "pathGreet": "Нам письмо! Один из друзей просит о помощи. Нажми на конверт!",
+ "pathHint": "Хочешь подсказку? Нажми на глаз!",
+ "pathGear": "Нажми на зеленую кнопку. Поиграем вместе!",
+ "pathToFarm": "Дальше? Нажми на солнышко!",
+ "pathMoreDrops": "Сложи две группы. Сколько яблок вместе?",
+ "pathTripDone": "Все приехало по адресу! Вывеска совпала со значком на ящике.",
+ "pathChainMilk": "Сначала соберем молоко. Что для этого нужно?",
+ "pathChainYog": "Из чего сделаем йогурт? Найди молоко!",
+ "pathHayCloud": "Скоро дождь. Поможем убрать сухое сено под крышу!",
+ "pathMoon": "Стемнело. Проводим корову домой!",
+ "pathLeaf": "Яблоки созрели! Давай соберем их для коров.",
+ "pathBlossom": "Сад зацвел. Какие цветы сегодня найдет наша гостья?",
+ "pathParty": "В долине праздник! Украсим площадь разноцветными флажками.",
+ "pathRadio": "Лесной концерт! Синица просит сыграть с ней дуэтом.",
+ "pathMarket": "На ярмарку привезли овощи и фрукты. Поможем разобрать урожай!",
+ "pathParcel": "У нас новая посылка. Что там внутри?",
+ "pathNight": "Сегодня у нас театр теней! Узнаем предметы по форме?",
+ "pathPractice": "Давай потренируемся! Заказы подождут.",
+ "pathFree": "Любое приключение можно повторить. Выбери картинку!",
+ "pathMerry": "Новая открытка! Нажми на нее, чтобы узнать, во что поиграть дома.",
+ "pathNextHop": "Нажми на грузовик, чтобы подъехать к лавкам!",
+ "pathSunRay": "Солнце светит ярко. Проводим корову в тень!",
+ "pathGoGate": "Пора развозить заказы. Нажми на грузовик!",
+ "pathWaitGreen": "Остановимся и подождем. Нажми на ладошку!",
+ "pathFlock": "Семья с малышами переходит дорогу. Что сделаем?",
+ "pathWiper": "Капли мешают смотреть вперед. Чем протереть стекло?",
+ "pathWipeHint": "Найди щетку. Она уберет капли со стекла!",
+ "pathPlow": "За ночь намело снег. Чем расчистим дорогу?",
+ "pathPlowHint": "Чтобы убрать снег, нужна лопата.",
+ "pathLight": "Стало темно. Как осветить дорогу?",
+ "pathLightHint": "Включи фары. Найди лучи света!",
+ "pathLock": "Ворота закрыты. Чем откроем замок?",
+ "pathLockHint": "Замок открывается ключом. Где ключ?",
+ "pathTruckHay": "На дороге сухая трава. Чем ее собрать?",
+ "pathTruckRake": "Нужны грабли. Посмотри, у них есть зубчики!",
+ "pathBridge": "Мост подняли для лодки. Подождем, пока опустят мост!",
+ "pathBridgeHint": "Пока едет лодка, стоим на месте. Нажми на ладошку.",
+ "pathTownShop": "У лавки уже ждут заказ. Как позвать продавца?",
+ "pathTownHelp": "Чтобы позвать продавца, позвони в колокольчик!",
+ "pathDry": "Стекло снова чистое, теперь все видно!",
+ "pathDucks": "Вся семья уже на другой стороне. Можно ехать!",
+ "pathKeyTurn": "Ключ подошел! Ворота открыты.",
+ "pathLightOn": "Стало светлее. Теперь хорошо видно дорогу!",
+ "pathPlowed": "На дороге больше нет снега. Путь свободен!",
+ "pathClear": "Дорога свободна! Можно продолжать путь.",
+ "pathVanTwo": "На грузовике поедем вместе. А домик сразу приведет нас в магазин.",
+ "pathStopGame": "Нажми на грузовик! Интересно, что ждет нас в пути?",
+ "pathAtDoor": "В кузове три места. У двери будет ящик для первой лавки.",
+ "pathLast": "Посмотри на лавки по порядку. Сначала поставь ящик для последней.",
+ "pathMiddle": "Теперь нужен ящик для второй лавки.",
+ "pathNearest": "Какой ящик заберут первым? Поставь его рядом с дверью.",
+ "pathTipLast": "Посмотри на третью картинку. Этот ящик положим в самую глубину.",
+ "pathTipMiddle": "Вторая лавка посередине. Какой у нее значок?",
+ "pathTipNear": "Первая лавка слева. Найди такую же наклейку на ящике.",
+ "pathOrderOk": "Мы загрузили ящики в обратном порядке. Каждый раз нужный ящик был у двери!",
+ "pathSame": "Сколько коровок на полянке? Найди столько же яблок.",
+ "pathLess": "Посмотри на пары. Где ягод меньше?",
+ "pathGreater": "Посмотри на пары. Где остались лишние ягоды?",
+ "pathDrink": "В жаркий день особенно нужны вода и тень! Вот где хорошо отдохнуть.",
+ "pathGoOut": "Найди укрытие для коровы. Здесь ей будет сухо.",
+ "pathHearNow": "Послушай звон. Когда запомнишь, нажми на зеленую кнопку.",
+ "pathHearAgain": "Нажми на глаз, чтобы послушать мелодию снова.",
+ "pathRemember": "Посмотри на пустое место и вспомни, чего не хватает.",
+ "pathRealApple": "Сколько всего красных яблок? Сложи обе группы.",
+ "pathDriverReady": "Подарок от водителя! Погрузка для твоего заказа уже готова.",
+ "pathEchoBack": "Слушай по очереди. Потом нажимай на такие же колокольчики.",
+ "pathBloomMark": "Посмотри, что нарисовано в центре. Нужен такой же значок.",
+ "pathBloomEdge": "Теперь важен цвет лепестков. Значок в середине может быть другим!",
+ "pathGrazing": "Коровка отдохнула. Вода и еда помогают ей набираться сил.",
+ "pathNewDay": "Сегодня нас ждет новая история. Давай погладим корову!",
+ "pathTea": "На улице холодно. После прогулки отдохнем под крышей!",
+ "pathRainFirst": "Посмотри на погоду. Поможем другу собраться на улицу!",
+ "pathSumTry": "На одной тарелке яблоки, на другой тоже. Сколько их вместе?",
+ "pathOneCow": "Посмотри, сколько нас. Каждому теленку по яблоку.",
+ "pathCardFarm": "Нажми на солнышко, чтобы вернуться. А можно сыграть еще!",
+ "pathShopsStory": "Вот наш заказ. Для каждой витрины готов свой ящик!",
+ "pathMoveMe": "Можешь нажать на ящик или перетащить его в машину.",
+ "pathBellEnd": "Продавец услышал звонок! Теперь отыщем нужную лавку.",
+ "pathPond": "На пруду праздник. Помоги сравнить корзинки с угощением!",
+ "pathNoLight": "Ночью в лесу темно. Сова поможет узнать предметы по форме.",
+ "pathFair": "Эта корова давно ждет твоего внимания. Заглянем к ней?",
+ "pathSecond": "Коровам нужен уход каждый день. Кого погладим сегодня?",
+ "pathRibbons": "Завтра праздник урожая. Украсим сарай?",
+ "pathYardShop": "Скоро праздник. Разложим продукты по полкам!",
+ "pathCountSpeak": "Коснись каждого малыша. Я помогу посчитать!",
+ "pathOfDay": "Пойдем в гости. Выбери друга на картинке!",
+ "pathWaitFlock": "Малыши идут за мамой. Подождем, пока все перейдут дорогу.",
+ "pathBand": "Сыграй свою мелодию! Нажимай на разные колокольчики.",
+ "pathRecord": "Я запомню последние восемь звуков. Нажми на треугольник и послушай!",
+ "pathListenHands": "Хочешь сыграть свою песню? Нажми на колокольчик!",
+ "pathWardrobe": "Одни вещи помогают в дождь, другие в мороз. Подберем одежду?",
+ "pathThirdWay": "Два ящика уже ждут. Найди одинаковые картинки в машине и на ящике.",
+ "pathFollowCow": "Где у нас вода? Покажи, где можно попить!",
+ "pathCowPolite": "Когда жарко, корове нужен отдых в тени. Найди дерево.",
+ "pathWorkMilk": "Расскажи, как из молока получается йогурт. Что мы добавляли?",
+ "pathWorkField": "Давай вспомним, как мы сушили траву. Что нам помогло?",
+ "pathAppleOne": "Один!",
+ "pathAppleTwo": "Два!",
+ "pathAppleThree": "Три!",
+ "pathWhereGate": "Ворота закрыты. Как нам их открыть?",
+ "pathFindMarket": "Слушай, нас ждут в магазине. Какой значок на коробке?",
+ "pathSnowTap": "Снег на дороге! Как убрать его с пути?",
+ "pathMilkFat": "Что будет, если оставить молоко в тепле? Оно быстрее испортится. Найди холодильник!",
+ "pathThenCold": "После дойки молоко быстро охлаждают. Нажми на снежинку!",
+ "pathWarmMilk": "Теперь на заводе нагреем молоко. Найди красный градусник!",
+ "pathThenBottle": "Снова охладим и разольем молоко. Где бутылка?",
+ "pathCoolDone": "Молоко нагрели и быстро охладили. Так его пастеризуют!",
+ "pathTimeCulture": "Полезным бактериям нужно время. Найди часы!",
+ "pathKeepYog": "Йогурт готов! Поставим его в холодильник.",
+ "pathCreamStory": "Как закваска меняет молоко? Оставим его на время в тепле и посмотрим.",
+ "pathColdStory": "Зачем молоко нагревают на заводе? Чтобы убрать опасные микробы.",
+ "pathWalkStory": "Корове нужна вода, а в жару еще и тень. Поможем ей на прогулке!",
+ "pathFlowerPrint": "Посмотри на лепестки. Кроме цвета на них есть точки или полоски.",
+ "pathBuddyShelf": "Здесь открытки наших друзей. Нажми на любую, и я предложу игру для дома!",
+ "pathTurnCard": "У каждой открытки есть оборотная сторона. Нажми на картинку!",
+ "pathShareFood": "Другая начинка тоже подойдет. Сегодня решаешь ты!",
+ "pathFriendsTree": "На дереве весной появляются цветы. Если пчела перенесет пыльцу, сможет вырасти яблоко!",
+ "pathThanksSort": "Овощи и фрукты теперь в разных корзинах. Видишь, как удобно искать!",
+ "pathCountTrick": "Сравни картинки в рядах. У самой длинной дорожки больше ягод!",
+ "pathFewTrick": "Где ряд короче, там меньше ягод. Покажи эту корзинку!",
+ "pathSlideMilk": "Проведи пальцем по каплям. Или нажми на каждую!",
+ "pathSlideYog": "Проведи пальцем по стаканчикам. Или нажми на каждый!",
+ "pathSlideBig": "Проведи пальцем по бутылкам. Или нажми на каждую!",
+ "pathDriveMe": "Проведи пальцем вправо по дороге! Можно просто нажать на машину.",
+ "pathRainSwipe": "Проведи пальцем по стеклу или выбери щетку!",
+ "pathSnowSwipe": "Смахни снег в сторону. Или нажми на лопату!",
+ "pathHaySwipe": "Проведи пальцем по траве. Или выбери грабли!",
+ "pathPairs": "Покажи пальцем каждую коровку. Сколько нужно яблок?",
+ "pathAnswerCount": "У каждой коровки есть яблоко. Где столько же яблок?",
+ "pathSortVeg": "Это фрукт. А нам нужен овощ! Что выросло на грядке?",
+ "pathSortFruit": "Это овощ. А нам нужен фрукт! Что выросло на дереве?",
+ "pathSortCheese": "Это фрукт. А что делают из молока?",
+ "pathGoTree": "Это делают из молока. А что растет на дереве?",
+ "pathShapeError": "Цвет совпал. Теперь посмотри на значок в середине!",
+ "pathColorError": "Значок совпал. А нам нужен такой же цвет лепестков!",
+ "pathCompareHigh": "Найди самый длинный ряд. Где больше ягод?",
+ "pathCompareLow": "Найди самый короткий ряд. Где меньше ягод?",
+ "pathExtraPlay": "Нажми на друга, чтобы выбрать еще одну игру.",
+ "pathPlayOne": "Начнем? Нажми на треугольник!",
+ "pathSimpleDish": "Яблоки лежат на двух тарелках. Сложим их вместе!",
+ "pathFingerSong": "Проведи пальцем по колокольчикам. Придумай свою мелодию!",
+ "pathPlatesOut": "Положите по ложке на две тарелки. Сколько ложек вместе?"
 }
 ;
 /* sound.js */
@@ -17066,6 +17947,21 @@ const GameAudio=(()=>{
   if(!audioOn||document.hidden)return
   if(!ac)unlock()
   if(!ac||!volume('fx'))return unavailable?.()
+  if(/^note[0-3]$/.test(id)){
+   const hz=[392,493.88,587.33,783.99][+id[4]]
+   clink(hz,.072,.012,.54)
+   key(hz*.5,hz*.5,.38,.018,.018)
+   return
+  }
+  if(id==='pollen'||id==='postcard'){
+   const bloom=id==='pollen'
+   ;(bloom?[659.25,880]:[523.25,659.25,783.99,1046.5]).forEach((hz,i)=>{
+    const t=bloom?i*.086:.14+i*.105
+    clink(hz,.037,t,bloom?.29:.54)
+    if(!bloom)key(hz/2,hz/2,.47,.024,t)
+   })
+   return
+  }
   if(id==='count'){
    const hz=[0,523.25,659.25,783.99][cow]
    if(hz)clink(hz,.058,.066,.46)
@@ -17218,14 +18114,21 @@ const GameAudio=(()=>{
   // Prioritise small effects and speech until the first landscape arrives.
   const loading=!s.booklet&&ac.currentTime<terrainUntil&&typeof Terrain!=='undefined'&&!Terrain.ready(s)
   const t=performance.now()*.001
-  const w=D.sky(s,t),dark=w.night>.29,storm=!!(w.rain||w.snow)
+  const w=D.sky(s,t)
+  const wardrobe=view.id==='excursion'&&s.pathsBook?.run
+  if(wardrobe?.id===6&&wardrobe.stage==='play'){
+   const item=D.pathPlan(s,wardrobe).steps[wardrobe.i]?.key
+   Object.assign(w,{rain:item==='boots'||item==='umbrella'?.64:0,snow:item==='mittens'?.66:0,night:0})
+  }
+  const dark=w.night>.29,storm=!!(w.rain||w.snow)
   const page=view.id==='book'?s.booklet?.page:''
   const inside=['wash','milk','fill','berry','pack'].includes(page)||['cow','farm','factory','lineView','lab','kitchen','workshop','warehouse'].includes(view.id)||view.id==='mini'&&['milk','lab','load','trade'].includes(activity?.kind)
   const p=view.job,openJob=p&&!view.hold&&D.now(s)>=p.start&&D.now(s)<p.end&&s.today.minutes<839
   const live=!root.open&&s.today.minutes<839&&s.speed!==0
   const truck=live&&s.jobs.find(j=>j.start<=D.now(s)&&j.end>D.now(s)&&j.type!=='make')
-  if(roll&&(t>=roll.at+roll.duration||view.id!=='mini'&&view.id!=='result'))roll=null
-  const rolling=roll&&(view.id==='mini'&&activity?.kind==='drive'||view.id==='result'&&currentResult?.kind==='drive')
+  const traveling=view.id==='excursion'&&s.pathsBook?.run?.stage==='drive'
+  if(roll&&(t>=roll.at+roll.duration||!traveling&&view.id!=='mini'&&view.id!=='result'))roll=null
+  const rolling=roll&&(traveling||view.id==='mini'&&activity?.kind==='drive'||view.id==='result'&&currentResult?.kind==='drive')
   const inWindow=!root.open&&!!smallJob
   const story=(page==='shop'||inWindow&&!smallJob.line)&&!reduced()
   const tripView=inWindow?smallJob:view
@@ -17610,6 +18513,7 @@ function back(){
  view=historyStack.pop();if(s&&!newVisit())audioOn=s.sound;render()
 }
 function closePanel(force=false){
+ if(!force&&['excursion','fieldBook'].includes(view.id))return leavePath()
  stopCompanion()
  if(!force&&s&&newVisit())audioOn=s.sound
  if(!force&&s?.booklet)return returnToBook()
@@ -17713,7 +18617,7 @@ function about(){
  return sheet('Молочная долина','cow',
   strip('pasture')+'<h2>От первой коровы до своего завода</h2><p>Ухаживайте за стадом, создавайте новые вкусы и везите свежие продукты в магазины. У каждого покупателя свои привычки, а у каждой коровы свой характер.</p>'+
   tip('Я Аня, ваша соседка. Помогу обустроить ферму и выполнить первый заказ.')+
-  btn('replayIntro',icon('play')+' Путь молока · вступление')+small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.5.0.'),
+  btn('replayIntro',icon('play')+' Путь молока · вступление')+small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.6.0.'),
   btn('river','Испытание «Ливень»')+mainBtn('close','Понятно'))
 }
 function slots({replaceMode}){
@@ -17795,9 +18699,10 @@ function enterFarm(i,initial=null,replace=false){
   mapScreen.hidden=true
   document.body.classList.toggle('reduce',reduced());persist(replace)
   sound('new')
-  return show('book')
+  return s.pathsBook?.run?resumePath():show('book')
  }
  hud();Valley.reset();persist(replace);sound('new');GameAudio.environment()
+ if(s.pathsBook?.run)return resumePath()
  if(initial?.day===1&&!initial.total.ship)toast('Ваша ферма «'+s.name+'»!','shed')
  else if(s.migrated&&!s.tips.includes('legacy')){s.tips.push('legacy');show('legacy');persist()}
  else if(s.story?.chosen===null)show('event')
@@ -17848,7 +18753,7 @@ const boxReady=p=>s.jobs.some(j=>j.lot&&(p===undefined||p===j.lot.p))
 const cowName=c=>safe(c.name)
 function farm(){
  if(!s.buildings.barn)return buildPage({key:'barn'})
- const a=D.milkInfo(s)
+ const a=D.herdHelp(s)
  const list=s.cows.map(c=>{
   const fed=c.lastFeed===s.day,done=c.lastMilk===s.day,r=D.breeds[c.breed]
   return btn('cow:'+c.id,pictureCow(c,fed&&!done?'eat':'idle')+'<span class="flex"><b>'+cowName(c)+'</b>'+small(r.name+' · Ур. '+D.cowLevel(c))+heartBar(c.trust)+'</span>'+
@@ -17858,14 +18763,15 @@ function farm(){
  return sheet('Коровник','cow',
   metrics(['Стадо',s.cows.length+' из '+D.beds(s)],['Корм',num(s.feed)+' кг'],['Надоили',s.today.litres+' л'])+
   (isFirst()&&s.guide?tip('Загляните к буренке. Погладьте ее и угостите любимым лакомством.'):s.calf?note('Телочка подрастает. С '+s.calf.due+' дня ей понадобится свободное место.'):'')+
+  (a.helper?note('Аня покормит и подоит остальных. Нужно '+a.feed+' кг корма.'+(a.extraL?' Вместе соберем на '+a.extraL+' л больше, чем при обычном общем доении.':'')+' Можно поиграть и с каждой коровой отдельно.'):'')+
   (s.cows.length>2?yardDoor():'')+outingDoor()+list+(s.cows.length<D.beds(s)&&!isFirst()?line('cow','Купить корову','Шесть пород, у каждой свой характер','shop',icon('plus')):'')+
   (a.feed>s.feed?line('hay','Нужен корм','Не хватает '+(a.feed-s.feed)+' кг','field',flag('За кормом')):'')+
   (a.free<a.qty?line('milk','Освободите танк','Вмещается еще '+a.free+' л','factory',flag('На розлив')):'')+
-  (s.cows.length>1&&!a.why?small('Общее доение включает кормление. За личный уход коровы дадут больше молока. Израсходуем '+a.feed+' кг корма.'):'')+
+  (!a.helper&&s.cows.length>1&&!a.why?small('Общее доение включает кормление. За личный уход коровы дадут больше молока. Израсходуем '+a.feed+' кг корма.'):'')+
   (!isFirst()?(s.cows.length>2?'':yardDoor())+visitDoor():'')+
   group(link('field','Поле'),link('buy:feed','Поставщики'),link('build:barn','Расширить')),
   s.cows.length===1&&!a.why?mainBtn('cow:'+next.id,kidAction('stroke','К корове · '+cowName(next))):
-   !a.why?mainBtn('herdMilk',kidAction('bucket','Подоить стадо · '+a.qty+' л')):milkReady()?mainBtn('watch',kidAction('ride','К молоковозу')):a.qty?mainBtn(a.feed>s.feed?'field':'factory',a.feed>s.feed?kidAction('tractor','Заготовить корм'):kidAction('plant','На завод')):mainBtn(D.raw(s)?'factory':'guide',D.raw(s)?kidAction('plant','На завод'):kidAction('guide','Дальше')),
+   !a.why?mainBtn('herdMilk',kidAction('bucket',(a.helper?'Вместе с Аней':'Подоить стадо')+' · '+a.qty+' л')):milkReady()?mainBtn('watch',kidAction('ride','К молоковозу')):a.qty?mainBtn(a.feed>s.feed?'field':'factory',a.feed>s.feed?kidAction('tractor','Заготовить корм'):kidAction('plant','На завод')):mainBtn(D.raw(s)?'factory':'guide',D.raw(s)?kidAction('plant','На завод'):kidAction('guide','Дальше')),
    'Ферма «'+safe(s.name)+'»')
 }
 const plusPct=x=>(x>0?'+':'')+num(Math.round(x*1000)/10)+'%'
@@ -18226,6 +19132,8 @@ function tripCard(o,a,expanded){
   options+'<div class="trip-roads">'+roads+'</div>'+small(D.paths[a.route][1])+
   (canAdvise?(isBest?small('Это самый дешевый вариант, который успевает к сроку.'):btn('bestTrip','В срок за '+rub(best.freight)+' · '+routeName(best))):'')+
   '</details>'+
+  (D.junior(s)&&s.day>=2&&load===undefined&&!a.why?
+   pathSideDoor(12,'order','Особый рейс · тренировка','Развези учебные ящики. На этом заказе сэкономим '+rub(a.loadPerk.saving)+' и '+a.loadPerk.faster+' мин. Отправку подтверди отдельно.'):'')+
   (load===undefined||!drive?'<div class="trip-extras"><b>Помочь водителю?</b>'+small('Можно отправить сразу. Хорошая погрузка и плавная езда снижают цену.')+
    '<div class="trip-games">'+(load===undefined?option('load','Погрузка','cargo','До '+rub(a.loadPerk.saving)+' и '+a.loadPerk.faster+' мин'):flag('Погрузка · '+load+'%'))+
    (!drive?option('drive','За руль','truck','До '+rub(a.drivePerk.saving)+' за рейс'):flag('Вождение · '+drive.score+'%'))+'</div></div>':'')+
@@ -18629,7 +19537,7 @@ function endPage(){
 function morning(){
  const y=s.history[0],hint=lessons.find(a=>a[0]===s.day),c=D.climate(s),suggest=s.guide&&districtSuggestion()
  return sheet('День '+s.day+' · '+D.seasons[c.season],'sun',
-  morningArt(c)+discoveryDoor()+visitDoor()+row('<b>'+c.name+' · '+c.temp+'°C</b>',link('weather','Погода по часам'))+small(weatherAdvice())+
+  pathLetter(s)+morningArt(c)+discoveryDoor()+visitDoor()+row('<b>'+c.name+' · '+c.temp+'°C</b>',link('weather','Погода по часам'))+small(weatherAdvice())+
   (s.story?.chosen===null?line('journal',D.events[s.story.id].name,'Нужно ваше решение','event',flag('Новость','yellow')):'')+
   (s.research?.ready<=s.day?line('lab','Образец готов','Запустим новую технологию','lab'):'')+
   (hint&&s.guide?tip(s.day===2&&!s.total.ship?'Первая поставка еще впереди. Покормите корову и соберите молоко, затем загляните в кооператив.':hint[2]+link(hint[3],hint[1])):'')+
@@ -18672,7 +19580,7 @@ function profile(){
   metrics(['Коровы',s.cows.length],['Поставки',s.total.ship],['Репутация',s.rep])+
   card(row('<b>'+D.seasons[c.season]+' · день '+(1+(s.day-1)%14)+' из 14</b>',flag(countSeason+' / '+s.seasonGoal)),track(countSeason*100/s.seasonGoal),
    small('Поставьте '+plural(s.seasonGoal)+' за сезон. Кооператив выплатит 1 200 ₽ и еще 20 ₽ за каждый проданный ящик.'))+
-  discoveryDoor(true)+revengeDoor()+awardLine()+cupLink()+tastingDoor()+villageDoor()+row('<h3>Достижения</h3>',flag(Object.keys(s.honors||{}).length+' / '+achievements.length))+achievements.map(([pic,title,hint,limit,fn],i)=>{
+  discoveryDoor(true)+pathAlbumDoor()+revengeDoor()+awardLine()+cupLink()+tastingDoor()+villageDoor()+row('<h3>Достижения</h3>',flag(Object.keys(s.honors||{}).length+' / '+achievements.length))+achievements.map(([pic,title,hint,limit,fn],i)=>{
    const current=Math.min(limit,fn(s)),day=s.honors?.[i]
    return line(pic,title,day?hint+' · День '+day:hint,'',day||current===limit?flag(icon('check')):small(num(current)+' / '+num(limit)))
   }).join(''),
@@ -18680,7 +19588,7 @@ function profile(){
 }
 function journal(){
  const items=s.journal.map(j=>line(j.pic,safe(j.text),'День '+j.day+' · '+formatTime(j.time||0))).join('')
- return sheet('Дневник фермы','journal',nextChapter()+
+ return sheet('Дневник фермы','journal',pathAlbumDoor()+nextChapter()+
   (s.story?line('sun',D.events[s.story.id].name,'Сейчас в долине','event'):'')+
   (s.storyLog.length?details('История событий',...s.storyLog.map(e=>count(D.events[e.id].name+' · '+e.day,e.chosen===null?'В процессе':e.chosen?D.events[e.id].choice:'Без участия'))):'')+
   (items||note('Здесь будем записывать, что случилось на ферме.')),
@@ -18718,7 +19626,7 @@ function settings(){
   btn('home','Главное меню')+mainBtn('close','К игре'))
 }
 function directory(){
- return sheet('Долина','map',strip('pasture')+nextChapter()+
+ return sheet('Долина','map',pathAlbumDoor()+strip('pasture')+nextChapter()+
   line('cow','Коровник','Уход и покупка коров','farm')+line('hay','Поля и мельница','Ежедневная заготовка','field')+
   line('plant',s.buildings.works?'Молокозавод':'Соседний цех','Выбрать продукт и запустить розлив','factory')+
   line('case','Склад','Запасы и сроки хранения','warehouse')+line('lab','Лаборатория','Исследования и новые вкусы','lab')+
@@ -18850,7 +19758,7 @@ function beginRound(kind,id,easy=false){
  const rates=o?Object.fromEntries(Object.keys(D.paths).map(r=>[r,D.shipInfo(s,o,mode,r)])):{}
  const product=article(p),unitCost=D.stock(s,p)?D.take(s,p,1).cost:D.unitCost(s,p)+pr(p).raw*24
  const machine=s.buildings.barn>=2
- const context={machine,untimed:D.junior(s),helper:D.junior(s)&&s.guide,picture:showPicture,washing:cleanHands,point:D.pointsOut(s),guideVoice:roundVoice,teachMilk:s.guide&&!s.lessons.includes(machine?'milkMachine':'milkHand'),seed:s.seed,day:s.day,weather:D.sky(s),sky:t=>D.sky(s,t),yard:asset('yard-seasons'),journey:asset('journey'),cow,reduced:reduced(),sound,
+ const context={machine,untimed:D.junior(s),helper:D.junior(s)&&s.guide,picture:showPicture,washing:cleanHands,point:D.pointsOut(s),guideVoice:roundVoice,teachMilk:s.guide&&!s.lessons.includes(machine?'milkMachine':'milkHand'),seed:s.seed,day:s.day,weather:D.sky(s),sky:t=>D.sky(s,t),yard:asset('yard-seasons'),journey:asset(TripArt.routeFile(D.sky(s),!!window.navigator?.connection?.saveData)),cow,reduced:reduced(),sound,
    price:bid.price,minUnit:bid.minUnit,quantity:o?.q??bid.q,cost:unitCost,product,buyer:buyer.name,
    roadIcon:r=>roadPic(r,D.roadImpact(s)>1.005),motor:motion=>GameAudio.motor(motion),route,routeLocked:false,rates,mode,bridge:D.district(s,0),intro:s.day===1,quickFeed:!!cow?.breakfast}
  activity={kind,id,p,mode,route,tech,context,sample:v.id==='workshop'?v.sample:undefined}
@@ -19030,6 +19938,7 @@ function lineParams(j,p){
 }
 let dismissMorning=null
 function stopScenes(){
+ stopPathScenes()
  forgetPreview()
  dismissMorning?.();dismissMorning=null
  MiniScenes.destroy()
@@ -19040,6 +19949,8 @@ function stopScenes(){
 }
 function startScenes(){
  if(!canDrawScenes())return
+ if(view.id==='excursion'||view.id==='fieldBook'&&view.band)return startPathScenes()
+ if(view.id==='fieldBook')return
  if(view.id==='book')return bookScene()
  if(view.id==='riddle')return
  if(view.id==='result'&&currentResult?.ending){
@@ -19163,6 +20074,7 @@ function outing({cowId,place=0}){
  return sheet(taken?'Удачная прогулка':'Куда пойдем?','sun',
   travelHost()+
   row('<h2>'+cowName(c)+'</h2>',heartBar(c.trust))+
+  (D.junior(s)?pathSideDoor(0,'walk','Пройдем тропинку','Помоги найти траву, воду и укрытие. Время на ферме подождет.'):'')+
   (taken?flag(D.walkNames[place]+' · прогулок '+c.outings):selection+tabs(D.walkNames.map((v,i)=>['place:'+i,v]),'place:'+place))+
   (taken?note('До завтра! Прогулка уже учтена. Следующую буренку можно взять с собой после утренней дойки.'):
    small((a.ideal?'Сегодня здесь особенно хорошо. ':'')+(a.likes?'Любимое место этой коровы. ':'')+[D.climate(s).season===3?'Подкормим сеном из клевера. Завтра будет больше молока.':'Клевер прибавит молока.','Прогулка по саду добавит бонус к жирности.','Под крышей тепло и сухо.'][place]))+
@@ -20641,6 +21553,7 @@ const tales=[
  ['firstTrip','Первый заказ','truck','Аня передает ящик с молоком хозяину магазина']
 ]
 const newVisit=()=>['styles','intro','tinyPick','setup','firstCow'].includes(view.id)
+const dailyEnvelope=s=>s.day>=2&&s.pathsBook?.lastDay!==s.day&&s.pathsBook?.opened!==s.day
 function openingVoice(){
  if(view.id==='riddle')return puzzleVoice(view)
  if(view.id==='parents')return 'tinyMenu'
@@ -20649,7 +21562,7 @@ function openingVoice(){
   if(view.index===null)return D.discoveries(s).every(Boolean)?'weekDone':'weekPath'
   return discoveryTopics[view.index]?.[2]
  }
- if(view.id==='morning'&&D.junior(s)&&s.guide)return s.story?.chosen===null?'juniorStory':guideStep().action==='shop'?'juniorWelcome':'juniorNight'
+ if(view.id==='morning'&&D.junior(s)&&s.guide)return s.story?.chosen===null?'juniorStory':dailyEnvelope(s)?(s.day%2?'pathGreet':'pathInvitation'):guideStep().action==='shop'?'juniorWelcome':'juniorNight'
  if(view.id==='styles')return 'choosePlay'
  if(view.id==='intro')return tales[view.slide][0]
  if(view.id==='tinyPick')return 'tinyPick'
@@ -20672,10 +21585,12 @@ function previewArt(id){
  const reveal=url=>{
   use(url)
   if(id==='stickers')document.body.classList.remove('missing-toys')
+  if(id==='path-friends')document.body.classList.remove('missing-pals')
  }
  const failed=()=>{
   if(++failures!==2)return
   if(id==='stickers')document.body.classList.add('missing-toys')
+  if(id==='path-friends')document.body.classList.add('missing-pals')
   window.addEventListener?.('online',()=>{previews.delete(id);previewArt(id)},{once:true})
  }
  const upgrade=()=>{if(!requested){requested=true;painted.src=asset(id)}}
@@ -20821,10 +21736,11 @@ function markMap(step){
  })
 }
 function pageCue(){
+ if(view.id==='excursion'||view.id==='fieldBook')return
  if(!s||s.booklet||!s.guide||!D.narrates(s)&&!D.pointsOut(s))return
  const bar='.bar .primary:not(:disabled)'
  const cue=(voice,where=bar)=>({voice,where})
- if(view.id==='morning')return cue('')
+ if(view.id==='morning')return D.junior(s)&&dailyEnvelope(s)&&s.story?.chosen!==null?cue('','.today-letter'):cue('')
  if(D.junior(s)){
   if(optionalTrip()){
    const help={showcase:'chooseShelf',village:'chooseVillage',cup:'chooseCup',cupPlan:'chooseCup',tasting:'tryRecipes'}
@@ -20842,7 +21758,11 @@ function pageCue(){
    return cue('juniorMarket')
   }
   if(view.id==='farm'){
-   const cow=D.unmilked(s)[0]
+   if(s.day>=3&&s.cows.some(c=>c.lastMilk===s.day)&&D.unmilked(s).length>=2&&!D.milkInfo(s).why)
+    return cue('pathSpeed','[data-act="herdMilk"]:not(:disabled)')
+   const cow=D.careNext(s)
+   if(cow&&s.cows.length>1&&s.day>3&&cow.lastCare>0&&s.day-cow.lastCare>3&&cow.lastFeed!==s.day)return cue('pathFair','[data-act="cow:'+cow.id+'"]')
+   if(cow&&s.cows.length>1&&s.day>3&&s.day%2&&cow.lastFeed!==s.day)return cue('pathSecond','[data-act="cow:'+cow.id+'"]')
    if(cow)return cue(s.cows.length>1&&!D.milkInfo(s).why?'juniorHerd':'juniorSelect','[data-act="cow:'+cow.id+'"]')
    return cue(milkReady()?'juniorToVan':D.raw(s)?'juniorPlantVisit':'newFast')
   }
@@ -20872,7 +21792,7 @@ function pageCue(){
   }
   if(view.id==='order'&&!simpleVisit()){
    const o=orderFor(view.orderId)
-   if(o&&!D.delivery(s,o,view.mode,view.route).why)return cue('juniorNext','[data-act^="ship:"]:not(:disabled)')
+   if(o&&!D.delivery(s,o,view.mode,view.route).why)return cue(s.day>1&&!o.trial&&s.today.load[o.id]===undefined?'pathStartTrip':'juniorNext','[data-act^="ship:"]:not(:disabled)')
   }
   if(view.id==='build'&&view.key&&!D.buildInfo(s,view.key).why)return cue('juniorBuild','[data-act^="buildNow:"]:not(:disabled)')
   if(view.id==='surplus'&&!D.rawQuote(s).why)return cue('juniorExtra','[data-act^="sellMilk:"]')
@@ -21106,12 +22026,12 @@ function sticker(id,label=''){
 function bookCard(s){
  const a=s.booklet,page=a.page,key=D.littleChoice(s)
  const info={
-  recipe:['Что приготовим?',wishVoice(s),0],stroke:[cowName(s.cows[0]),'littleGuide',0],
+  recipe:['Что готовим?',wishVoice(s),0],stroke:[cowName(s.cows[0]),s.day>2&&s.day%2===0?'pathNewDay':'littleGuide',0],
   hay:['Завтрак','tinyHay',0],treat:['Угощение',key==='apple'?'tinyApple':'tinyCarrot',0],
-  wash:['Чистые руки','tinyWash',1],milk:['Кап-кап!','tinyMilk',1],
+  wash:['Чистые руки','tinyWash',1],milk:['Кап-кап!',s.day>=5&&s.day%2&&!a.n?'pathSlideMilk':'tinyMilk',1],
   berry:['Новый вкус',({1:'tinyStrawberry',10:'tinyPeach',11:'tinyCherry'})[a.p],2],
-  fill:[a.p?'По стаканчикам':'По бутылочкам',a.p?'tinyCup':'tinyBottle',2],
-  pack:['Загрузим ящик','tinyTruck',3],ride:['Поехали!','tinyGo',3],shop:['К магазину!','tinyShop',3],
+  fill:[a.p?'По стаканчикам':'По бутылочкам',s.day>=5&&!(s.day%2)&&!a.n?a.p?'pathSlideYog':'pathSlideBig':a.p?'tinyCup':'tinyBottle',2],
+  pack:['Загрузим ящик','tinyTruck',3],ride:['Поехали!',s.day>=3?'pathVanTwo':s.day===2?'pathGoGate':'tinyGo',3],shop:['К магазину!','tinyShop',3],
   star:[s.day===littleCards.length?'Альбом собран!':'Спасибо!',wishVoice(s,true),4]
  }[page]
  return {page,key,title:info[0],voice:info[1],phase:info[2]}
@@ -21157,6 +22077,8 @@ function book(){
   play=choose(page)
  }else if(page==='pack'){
   play=choose('pack','Положить ящик в грузовик',tinyFreight(a.p))
+ }else if(page==='ride'&&s.day>=3){
+  play=choose('ride','Развезти ящики вместе')+btn('touch:ride:direct',sticker('shop'),'play-object',false,'Сразу в магазин')
  }else play=choose(page)
  // The large drawing and the object below it refer to the same step.
  // A food choice is deliberate. The scene can only repeat its instruction.
@@ -21169,7 +22091,7 @@ function book(){
    '<div aria-hidden="true" class="book-road">'+path+'</div>'+
    '<div class="book-scene">'+stage+(page==='stroke'&&D.pointsOut(s)?'<span class="stroke-demo" aria-hidden="true">'+icon('heart')+'</span>':'')+'</div>'+
    '<div class="tale-text">'+btn('helpBook',img('guide',''),'book-friend',false,'Аня, подскажи!')+'<p role="status">'+hint+'</p></div>'+
-   '<div class="toy-box">'+(page==='star'?puzzleDoor():'')+play+'</div></div>'
+   '<div class="toy-box">'+(page==='star'?puzzleDoor()+(s.day>1?btn('pathsAlbum',pathPortrait(D.pathToday(s))+img('journal','invite-stamp'),'path-to-book',false,'Приключения'):''):'')+play+'</div></div>'
 }
 function bookScene(){
  const {page}=bookCard(s),host=$('#bookCloseup'),a=s.booklet
@@ -21194,13 +22116,20 @@ function bookScene(){
  }else{
   host.className='book-journey'
   const trip=page==='shop'
-  TripArt.mount(host,{asset:asset('journey'),weather,kind:'order',route:weather.rain?'safe':'short',
+  TripArt.mount(host,{asset:asset('journey'),weather,kind:'order',route:D.pathWays[s.booklet.road]||(weather.rain?'safe':'short'),
    origin:'Цех',destination:'Магазин',destinationArt:asset(window.navigator?.connection?.saveData&&!window.embedded?'stickers-quick':'stickers'),variant:(s.day-1)%4,progress:trip?1:0,preview:trip,hold:!trip,reduce,seconds:4})
  }
 }
-function bookTouch(page,name){
+function bookTouch(page,name,prior=[]){
  if(view.id!=='book'||!s?.booklet||s.booklet.page!==page)return
- const id=page==='recipe'?+name:name
+ const quick=page==='ride'&&s.day>=3&&name==='direct'
+ const id=page==='recipe'?+name:quick?'ride':name
+ if(!quick&&page==='ride'&&id==='ride'&&s.day>=2)return showPath(12,'dock')
+ // A horizontal stroke may collect two or three different items. The
+ // simulation still validates the original single-item actions in order.
+ if(page==='milk'||page==='fill'){
+  for(const key of prior)if(s.booklet.page===page)D.littleAction(s,key)
+ }
  if(!D.littleAction(s,id)){
   if(page==='milk'||page==='fill')return
   return bookRetry(id)
@@ -21209,6 +22138,7 @@ function bookTouch(page,name){
  sound(effect,s.cows[0].id)
  if(page==='milk'||page==='fill')sound('count',s.booklet.n||3)
  persist()
+ if(page==='stroke'&&s.day>=2&&s.pathsBook?.lastDay!==s.day)return showPath(D.pathToday(s),'book')
  const same=page===s.booklet.page
  render(same)
  if(same)countToThree(page,id)
@@ -21232,13 +22162,14 @@ function stickers(){
   return btn('stickers:'+i,locked?icon('lock'):sticker(id),'play-object'+(i===index?' pick-this':''),locked,locked?'Еще не открыто':pantryCards[id][1])
  }).join('')
  return bookHead('Мои наклейки',line,Math.min(earned,12)+' из 12','returnBook')+
-  '<div class="content"><div class="album-grid">'+cards+'</div><div class="tale-text">'+img('guide','')+'<p aria-live="polite">'+AnyaLines[line]+'</p></div></div>'+
+  '<div class="content">'+pathAlbumDoor()+'<div class="album-grid">'+cards+'</div><div class="tale-text">'+img('guide','')+'<p aria-live="polite">'+AnyaLines[line]+'</p></div></div>'+
   '<div class="bar">'+mainBtn('returnBook',icon('play')+' К игре')+'</div>'
 }
 function parents(){
  return sheet('Для взрослых','guide',
   line('cow',safe(s.name),'День '+s.day+' · '+plural(D.sum(s.booklet.delivered,n=>n),'доставка','доставки','доставок'))+
   small('Игра не спешит. Гладьте коровку пальцем или нажимайте на картинки. Если ребенок устал, выйдите в меню. Сохраняется даже последняя капля.')+
+  pathAlbumDoor()+
   (storeWarning?note(safe(storeWarning),'warn'):'')+
   card(toggleRow('sound','Звук',s.sound),toggleRow('narrate','Читать вслух',D.narrates(s)),toggleRow('ambient','Звуки природы',s.ambient),
    toggleRow('spotlight','Подсвечивать ответ',D.pointsOut(s)),toggleRow('motion','Анимация',!reduced()))+
@@ -21267,12 +22198,14 @@ function openAlbum(index){
 // Capture belongs to the button so a drag outside the play area cannot activate a sibling.
 function bookGestures(page){
  const shelf=panel.querySelector('.toy-box'),target=panel.querySelector('.book-scene')
+ const row=s.day>=5&&(page==='milk'||page==='fill')?playableRow(shelf,page):null
  let drag=null
  shelf.addEventListener('pointerdown',e=>{
   const btn=e.target.closest('button[data-act]')
   if(!btn||drag||e.button!==0||!e.isPrimary)return
   btn.setPointerCapture?.(e.pointerId)
   drag={id:e.pointerId,btn,x:e.clientX,y:e.clientY}
+  row?.begin(btn)
  })
  function above(e){
   const r=target.getBoundingClientRect()
@@ -21282,6 +22215,11 @@ function bookGestures(page){
   if(drag?.id!==e.pointerId)return
   const dx=e.clientX-drag.x,dy=e.clientY-drag.y
   if(!drag.moved&&Math.hypot(dx,dy)<12)return
+  if(row&&((!drag.moved&&Math.abs(dx)>Math.abs(dy))||drag.slide)){
+   drag.slide=drag.moved=true
+   row.move(e.clientX)
+   return
+  }
   drag.moved=true
   drag.btn.style.transform='translate('+dx+'px,'+dy+'px) scale(.83)'
   drag.btn.classList.add('playing')
@@ -21289,14 +22227,18 @@ function bookGestures(page){
  })
  function end(e){
   if(drag?.id!==e.pointerId)return
-  const {btn,moved}=drag;drag=null
+  const {btn,moved,slide}=drag;drag=null
+  const collected=slide?row.end():[]
   if(!moved)return
   btn.style.transform='';btn.classList.remove('playing');target.classList.remove('receiving')
   if(e.type!=='pointerup')return
   const block=event=>event.stopPropagation()
   btn.addEventListener('click',block,{capture:true,once:true})
   setTimeout(()=>btn.removeEventListener('click',block,true),200)
-  if(above(e))bookTouch(page,btn.dataset.act.split(':')[2])
+  if(slide&&collected.length>1){
+   const last=collected.pop()
+   bookTouch(page,last,collected)
+  }else if(above(e))bookTouch(page,btn.dataset.act.split(':')[2])
  }
  for(const k of ['pointerup','pointercancel','lostpointercapture'])shelf.addEventListener(k,end)
 }
@@ -21760,6 +22702,7 @@ function afterStory(f,delay=530){
 }
 function readForKids(k,target='speak:'+k,force=false){
  const current=view
+ if(current.id==='excursion'||current.id==='fieldBook'&&view.band)return spokenTrail(k,target,force)
  if(current.id==='book')panel.querySelector('.puzzle-door')?.classList.remove('invite')
  if(current.id==='styles'&&k==='choosePlay'){
   const cards=panel.querySelectorAll('.mode-pick')
@@ -21777,8 +22720,20 @@ function readForKids(k,target='speak:'+k,force=false){
    if(s.story?.chosen===null)GameAudio.speak('juniorEvent','',target)
   }),force)
  }
+ if(current.id==='book'&&s?.booklet?.page==='recipe'&&s.day>=3&&s.day%4===0&&D.narrates(s)){
+  return GameAudio.speak(k,'',target,()=>afterStory(()=>{
+   if(s.booklet?.page==='recipe')GameAudio.speak('pathShareFood','',target)
+  }),force)
+ }
  if(current.id==='book'&&s?.booklet?.page==='star'&&s.day>1&&D.narrates(s)){
   return GameAudio.speak(k,'',target,()=>afterStory(()=>{
+   if(s.day%3===0){
+    const friend=panel.querySelector('.path-to-book')
+    if(friend){
+     friend.classList.add('invite')
+     return GameAudio.speak(s.day%6===0?'pathExtraPlay':'pathOfDay','',target,()=>friend.classList.remove('invite'))
+    }
+   }
    const door=panel.querySelector('.puzzle-door')
    if(!door||s.booklet.page!=='star')return
    door.classList.add('invite')
@@ -22168,6 +23123,7 @@ function wishVoice(state,arrived=false){
 function littleRequest(p){
  const pic=p===0?'bottle':fruitFor(p)
  return '<div class="tale-frame shop-wish" style="'+MiniScenes.backdrop('shop')+'">'+
+  btn('touch:recipe:'+p,pathPortrait(D.pathToday(s)),'friend-asks',false,'Выбрать вкус для друга')+
   btn('touch:recipe:'+p,sticker(pic),'ask-bubble',false,'Приготовить для магазина · '+safe(pr(p).name))+
   '<i></i><i></i><i></i></div>'
 }
@@ -22182,10 +23138,1113 @@ function closeSign(){
  return optionalTrip()?btn('close',sticker('shed'),'plain guide-exit',false,'Вернуться на ферму'):btn('close',icon('close'),'plain',false,'Закрыть')
 }
 ;
+/* path-art.js */
+// Painted friends and scalable, unlabelled props. Shapes have their own
+// outlines at any scale. There is no web font or emoji in a puzzle answer.
+const pathFriends=['Теленок','Пчелка','Синица','Бельчонок','Зайчик','Щенок','Ежик','Лисенок','Козленок','Сова','Утенок','Ягненок','Водитель']
+const pathTones=['ruby','gold','blue','mint']
+const pathMarks={do:'Низкий',mi:'Средний',sol:'Высокий',la:'Самый высокий'}
+const pathLabels={grass:'Трава',tree:'Дерево',pear:'Груша',pumpkin:'Тыква',cucumber:'Огурец',milkFarm:'Молочная ферма',
+ cheese:'Сыр',yogurt:'Йогурт',bell:'Колокольчик',heart:'Сердце',leaf:'Листик',snow:'Снег',hat:'Панама',umbrella:'Зонтик',mittens:'Варежки',boots:'Сапоги',
+ truck:'Машина',fridge:'Холодильник',chill:'Охладить',cultures:'Закваска',coat:'Для прогулки',mail:'Письмо',opt:'Подсказка',buds:'Цветы',
+ clock:'Часы',warm:'Нагреть молоко',doorKey:'Ключ',rake:'Грабли',wiper:'Щетка для стекла',lights:'Фары',shovel:'Лопата',pauseHand:'Подождать',centerStar:'Звезда',
+ ruby:'Красный',gold:'Желтый',blue:'Синий',sun:'Звезда',...pathMarks}
+const pathColors={gold:['#fff376','#f3a114','#ad5b11'],ruby:['#ff9775','#ed394e','#aa2033'],blue:['#84efff','#208fea','#2259a3'],mint:['#bff56e','#57be62','#1b7944']}
+let pathSvgID=0
+function pathLabel(k){
+ if(/^[nb]\d/.test(k))return k.slice(1)+(k[0]==='b'?' · Ягоды':' · Яблоки')
+ if(k.includes('-'))return k.split('-').map(pathLabel).join(' · ')
+ return pathLabels[k]||pantryCards[k]?.[1]||k
+}
+// Source boxes in the 1280 by 960 atlas. The bird's outer feather,
+// kid's horn and duck's wake cross the nominal 320-pixel tile grid.
+// Percentages keep both the small and large atlas aligned at every DPI.
+const portraitFrames=[
+ [2,3,315],[330,2,300],[623,1,316],[960,2,320],
+ [0,312,320],[317,312,320],[636,316,320],[956,318,320],
+ [1,623,325],[283,628,317],[604,624,335],[943,617,337]
+].map(([x,y,n])=>'--crop-xy:'+100*x/(1280-n)+'% '+100*y/(960-n)+'%;--crop-size:'+128000/n+'% '+96000/n+'%')
+function pathPortrait(i,cl=''){
+ previewArt('path-friends')
+ if(i===12)return '<i class="pal-avatar driver '+cl+'">'+img('truck','')+'</i>'
+ return '<i data-animal="'+i+'" class="pal-avatar '+cl+'" aria-hidden="true" style="'+portraitFrames[i]+'"><span>'+pathFriends[i]+'</span></i>'
+}
+function pathShape(k){
+ const uid='ps'+(++pathSvgID)
+ const fill='url(#'+uid+')',white='#fff8df'
+ let inks=pathColors.gold,content='',extra=''
+ const path=(d,c=fill,b=inks[2],w=2)=>'<path d="'+d+'" fill="'+c+'" stroke="'+b+'" stroke-width="'+w+'"/>'
+ const circle=(x,y,r,c,b='none',w=2)=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+c+'" stroke="'+b+'" stroke-width="'+w+'"/>'
+ const box=(x,y,w,h,r,c,b='none')=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="'+r+'" fill="'+c+'" stroke="'+b+'" stroke-width="2"/>'
+ const gleam=d=>path(d,'none','#fff9',4)
+ const flake=(x=0,y=0,scale=1)=>'<g transform="translate('+x+' '+y+') scale('+scale+')">'+[0,60,120].map(a=>'<g transform="rotate('+a+' 40 40)">'+path('M40 11V69M32 16L40 24L48 16M32 64L40 56L48 64','none','#edfaff',4)+'</g>').join('')+'</g>'
+ const hand=(x,y,a)=>'<g transform="translate('+x+' '+y+') rotate('+a+')">'+path('M0 28V4Q2 -11 13 -11Q25 -11 25 4V11Q33 1 35 9Q37 18 24 27L23 35H1Z')+
+  path('M1 15L7 9 13 15 19 9 25 15','none',white,3)+box(-2,26,28,10,4,white,'#a57263')+gleam('M6 1Q7 -5 13 -6')+'</g>'
+ if(k.includes('-')){
+  const [tone,mark]=k.split('-')
+  inks=pathColors[tone]
+  // A small dot, two stripes or a ring repeat the colour cue.
+  for(let i=0;i<7;i++){
+   content+='<g transform="rotate('+i*360/7+' 40 40)">'+path('M40 32C12 -3 67 -4 40 32Z')+
+    (tone==='blue'?circle(40,14,3.5,'none',white,2):tone==='ruby'?circle(40,14,2.7,white):path('M37 12H43M37 16H43','none',white,2))+'</g>'
+  }
+  content+=circle(40,40,18.5,'#fffcde','#b47831',2.1)+circle(40,40,15,'#fffefa')
+  if(mark==='heart')content+=path('M40 51Q23 39 30 33Q35 28 40 34Q47 28 51 34Q56 41 40 51Z','#fa6073','#b63347')
+  else if(mark==='sun')content+=path('M40 27L44 35L53 37L46 43L48 52L40 48L32 52L34 43L27 37L36 35Z','#ffbd32','#a2590c')
+  else content+=path('M31 49Q25 31 50 30Q55 52 31 49Z','#6fbe59','#23743c')+path('M29 52L45 36','none','#23743c')
+ }else if(k in pathMarks||k==='bell'){
+  const i=Math.max(0,Object.keys(pathMarks).indexOf(k))
+  inks=pathColors[pathTones[i]]
+  content=circle(40,13,7,'#fff0b9',inks[2],4)+circle(40,62,9,'#ffa628','#9a4f11')+
+   path('M10 60C24 44 13 17 40 16C67 17 55 44 70 60Q42 70 10 60Z')+
+   path('M12 58Q38 53 68 58Q76 61 70 65Q44 70 10 65Q4 62 12 58','#ffcf50','#a7681b')+
+   gleam('M28 33Q29 25 37 23')+Array.from({length:i+1},(_,j)=>circle(40+(j-i/2)*8.7,44,3.25,white,'#693c2540')).join('')
+ }else switch(k){
+ case 'grass':
+  inks=pathColors.mint;content=path('M8 16Q29 30 31 51Q26 20 44 5Q47 42 41 59Q52 22 73 17Q56 51 57 69L24 72Q22 39 8 16')+
+   path('M5 40Q24 45 35 69L24 68ZM43 70Q60 39 75 39Q65 59 61 66Z','#a1d444','#46944d')+path('M11 68Q38 63 69 67L72 73H8Z','#6fb737','#359048');break
+ case 'tree':
+  inks=pathColors.mint;content=path('M34 72L36 36L24 24L41 35L56 20L45 44L49 72Z','#c57a39','#8b5226')+
+   path('M29 49C-1 60 -2 33 15 26C14 7 37 1 48 11C64 6 70 18 68 29C89 47 61 62 48 48Q40 57 29 49')+
+   circle(26,22,8,'#bff67c')+circle(50,34,5,'#ffbf52')+circle(26,39,4,'#ff6c43');break
+ case 'pear':
+  inks=['#ffff84','#b7d532','#83972d'];content=path('M41 27Q47 17 40 6','none','#7f5225',4)+path('M43 16Q50 1 67 9Q55 23 43 16','#3ba659','#237c37')+
+   path('M31 27Q34 18 42 18Q52 17 54 30C57 42 72 47 64 64C57 79 25 79 16 65C7 49 23 44 31 27')+gleam('M23 53Q24 48 30 43');break
+ case 'cucumber':
+  inks=pathColors.mint;content=path('M8 58C8 38 31 12 57 8C75 5 80 25 65 34Q47 45 36 62Q14 83 8 58Z')+gleam('M18 49Q30 24 53 19')+
+   [0,1,2,3,4].map(i=>circle(21+i*10,58-i*9+(i%2?0:-4),2,'#31884a')).join('');break
+ case 'pumpkin':
+  inks=['#ffe351','#ff8b23','#ad5419'];content=path('M36 22Q37 10 51 7L53 13Q45 13 46 25','#72af47','#407436')+
+  path('M7 38Q11 16 32 22Q42 17 51 22Q74 19 74 48Q72 71 48 68Q39 73 29 68Q1 71 7 38')+
+  path('M30 25Q14 50 30 68M48 24Q63 49 50 66M39 25Q43 40 39 66','none','#e6731f',3)+gleam('M18 36L24 29');break
+ case 'cheese':
+  content=path('M8 32L48 12Q66 16 73 36L69 62L8 68Z')+path('M9 33L48 11Q66 15 73 36Z','#ffeda0','#bd7714')+
+  [[36,48,5],[22,60,3],[59,52,7],[47,24,4]].map(([x,y,r])=>circle(x,y,r,'#d18829','#e49825')).join('');break
+ case 'yogurt':case 'cultures':
+  inks=pathColors.blue;content=path('M12 24L21 68Q40 75 59 68L68 24Z','#f8ffff','#4993ab')+
+   box(12,30,56,26,5,fill,inks[2])+path('M6 20Q40 9 74 20L71 25H9Z',white,'#549ca3')+
+   (k==='cultures'?circle(35,42,7,white)+circle(48,35,4,'#e6fbff')+circle(48,49,3,'#d3f7ff'):path('M40 52Q21 39 31 36Q36 34 40 38Q47 32 52 37Q54 44 40 52','#ff8489',white));break
+ case 'fridge':
+  inks=pathColors.blue;content=box(17,6,46,69,6,fill,'#245883')+box(20,9,40,22,5,'#b8ecff')+box(20,33,40,38,4,'#d8f6ff')+
+   path('M26 43V53','none','#528ea2',4)+circle(42,51,14,'#198dd6')+flake(27,36,.375);break
+ case 'chill':case 'snow':
+  inks=pathColors.blue;content=circle(40,40,34,fill,'#357cb1')+flake();break
+ case 'heart':
+  inks=pathColors.ruby;content=path('M40 69Q-4 39 11 18Q24 3 40 21Q55 4 69 18Q86 39 40 69Z')+gleam('M17 31Q17 20 28 20');break
+ case 'leaf':
+  inks=pathColors.mint;content=path('M19 60Q6 14 67 8Q76 64 19 60Z')+path('M10 71L56 23M29 51L26 36M42 38L55 35','none',inks[2],4);break
+ case 'umbrella':
+  inks=pathColors.ruby;content=path('M40 10V64Q37 78 26 68','none','#77442b',5)+path('M5 43Q9 14 40 13Q70 13 75 43Q65 36 58 43Q40 36 22 43Q14 36 5 43')+
+   path('M22 41Q24 19 40 13Q54 19 58 41Q40 36 22 41','#ffcc3d',inks[2]);break
+ case 'hat':
+  content=path('M17 45Q20 12 41 13Q64 12 63 49Z')+box(17,38,46,11,2,'#ee6e46','#ba492e')+path('M16 46Q40 53 64 46Q87 58 66 62Q37 71 10 61Q-5 54 16 46')+gleam('M27 30Q28 22 35 20');break
+ case 'mittens':
+  inks=pathColors.ruby;content=hand(7,32,-10)+hand(47,23,14);break
+ case 'boots':
+  inks=pathColors.blue;content=[[-4,-1],[26,7]].map(([x,y])=>'<g transform="translate('+x+' '+y+')">'+path('M12 10H34L35 46Q58 49 50 61H9Z')+box(9,8,28,9,4,'#ffd64b','#b4772a')+box(7,58,46,7,3,'#204b68')+circle(23,31,6,white)+'</g>').join('');break
+ case 'mail':
+  content=box(6,18,68,48,6,'#fff8e6','#c58421')+path('M8 62L37 35L72 62','#ffe7a2','#eba442')+path('M7 20L40 49L73 20','#ffdf84','#cc862d')+circle(40,48,9,'#ed7353','#b44e34');break
+ case 'clock':
+  inks=pathColors.mint;content=circle(40,41,33,fill,inks[2],3)+circle(40,41,26,white,'#337a4c',2)+
+   Array.from({length:12},(_,i)=>circle(40+21*Math.cos(i*Math.PI/6),41+21*Math.sin(i*Math.PI/6),i%3===0?2:1,'#385f40')).join('')+
+   path('M40 24V41L52 48','none','#3f5347',4)+circle(40,41,3.5,'#e17b29');break
+ case 'warm':
+  inks=pathColors.ruby;content=box(21,5,22,52,11,'#fff1d6','#8d3636')+circle(32,57,16,'#fff1d6','#8d3636',2)+
+   box(27,19,10,42,5,'#f64c31')+circle(32,57,11,'#f64c31')+gleam('M25 55Q27 51 31 51')+
+   [17,25,33,41].map((n,i)=>path('M44 '+n+'h'+(i%2?8:14),'none','#bd4a34',3)).join('')+
+   path('M60 67Q54 62 60 54M69 66Q65 56 71 49','none','#e7782a',4);break
+ case 'centerStar':
+  content=path('M40 7L50 28L74 32L56 50L61 73L40 62L19 73L24 50L6 32L30 28Z')+gleam('M32 34L17 36');break
+ case 'pauseHand':
+  inks=pathColors.ruby
+  content=path('M26 5H54L75 26V54L54 75H26L5 54V26Z')+
+   path('M33 65V61C25 56 13 38 19 35Q23 32 30 42V22Q32 16 37 22V14Q40 8 44 14V19Q47 14 51 20V26Q55 21 58 26V46Q58 54 51 61V65Z','#fff9d8','#b13826')+
+   path('M37 20V35M44 18V34M51 26V36','none','#d49c70',2);break
+ case 'rake':
+  inks=pathColors.blue
+  content=path('M21 17L64 59L59 64L16 21Z','#df923a','#9a501d')+path('M48 67L68 47L74 53L54 74Z')+
+   path('M11 43L6 38 38 6 44 11Z')+path('M10 38V47M17 31V40M24 24V33M31 17V26M38 10V19','none','#2259a3',4);break
+ case 'shovel':
+  inks=pathColors.ruby
+  content=path('M17 66L61 22','none','#864d25',10)+path('M17 66L61 22','none','#eca047',6)+
+   path('M62 29L71 20L60 9L51 18L62 29Z','none','#b32f35',7)+path('M6 56L26 36L45 55L26 75Q8 74 6 56Z','#73b4cd','#376786')+
+   path('M16 62L30 48','none','#d9f8ff',5);break
+ case 'doorKey':
+  content=path('M37 32L45 41L33 53L36 58L29 65L24 61L19 66L21 69L16 74L7 66L7 60Z')+
+   circle(53,25,19,fill,inks[2],3)+circle(58,20,6,'#fffeda','#b3690d',3)+gleam('M41 28Q39 18 48 14');break
+ case 'wiper':
+  inks=pathColors.blue
+  content=path('M16 20Q40 10 64 20L73 59Q40 66 7 59Z','#b7e9fd','#477993',4)+path('M19 24L60 21L33 58L10 56Z','#dff9ff','none')+
+   path('M39 60L23 33M14 42L36 22','none','#263d54',7)+path('M14 40L36 20','none','#e6edf1',2)+circle(39,60,6,'#406584','#174268')+
+   path('M55 7Q69 26 55 28Q41 26 55 7')+path('M64 33Q76 48 64 50Q52 49 64 33');break
+ case 'lights':
+  inks=pathColors.blue;content=path('M37 18C0 18 -7 62 37 62Z')+box(30,15,13,49,6,'#fff4a4','#d89220')+
+   path('M52 25L70 16M52 40H74M52 55L70 64','none','#f3a400',7)+gleam('M14 38Q15 30 24 27');break
+ case 'opt':
+  content=path('M4 40Q40 -2 76 40Q40 82 4 40','#fff','#266580',5)+circle(40,40,14,'#45b5ee','#266580',4)+circle(40,40,7,'#11394f')+circle(44,35,4,'#fff');break
+ }
+ return '<svg viewBox="0 0 80 80" class="path-draw" aria-hidden="true" stroke-linejoin="round" stroke-linecap="round"><defs><linearGradient id="'+uid+'" x1="0" y1="0" x2=".2" y2="1"><stop stop-color="'+inks[0]+'"/><stop offset=".8" stop-color="'+inks[1]+'"/><stop offset="1" stop-color="'+inks[2]+'"/></linearGradient></defs>'+content+extra+'</svg>'
+}
+function pathToy(k,cl=''){
+ let content=''
+ if(k==='milkFarm')k='bottle'
+ if(k==='truck')k='ride'
+ if(k==='cow')content=pathPortrait(0)
+ else if(pantryCards[k])content=sticker(k)
+ else if(/^[nb]\d+$/.test(k)){
+  const n=Number(k.slice(1))
+  content='<i class="path-dots">'+sticker(k[0]==='n'?'apple':'strawberry').repeat(n)+'</i><b class="path-number">'+n+'</b>'
+ }else content=pathShape(k)
+ return '<span class="path-toy '+cl+'" aria-hidden="true">'+content+'</span>'
+}
+
+function pathWeather(p,q){
+ const w=p.weather||D.sky(s),id=q?.type==='weather'?q.key:''
+ const wet=id?['umbrella','boots'].includes(id):w.rain
+ return (id?id==='mittens':w.snow)?'snowing':wet?'raining':!id&&w.night>.35?'moonlit':'bright'
+}
+function pathBackdrop(p,q,row=0){
+ const kind=pathWeather(p,q)
+ const season=q?.type==='weather'?({hat:1,boots:2,umbrella:0,mittens:3})[q.key]:p.weather.season
+ const id=TripArt.routeFile({season})
+ previewArt(id)
+ const cloud=kind==='raining'||kind==='snowing'
+ let decor=''
+ if(kind==='bright')decor='<i class="path-sun"></i>'
+ if(kind==='moonlit')decor='<i class="path-moon"></i>'
+ if(cloud||q?.key==='boots')decor='<div class="path-cloud"></div><span class="path-puddle"></span>'+
+  Array.from({length:17},(_,i)=>'<i class="path-flake" style="left:'+(i*7.13%101)+'%;animation-delay:-'+(.19+i*.296)+'s"></i>').join('')
+ return '<div class="path-land '+kind+' path-land-'+row+'" aria-hidden="true" style="--scenery:var(--story-'+id+');--land-row:'+row+'">'+decor+'</div>'
+}
+function pathSeries(list,cls=''){
+ return '<div class="path-series '+cls+'" style="--len:'+list.length+'">'+list.map(k=>!k?'<span class="path-gap">?</span>':pathToy(k)).join('')+'</div>'
+}
+function pathCrate(key,cl=''){
+ return '<i class="path-crate '+cl+'"><i>'+pathToy(key)+'</i></i>'
+}
+function pathStore(key){
+ return '<span class="path-store"><i></i>'+pathToy(key)+'</span>'
+}
+function pathRouteTile(p,i,selected=false){
+ const id=TripArt.routeFile(p.weather)
+ previewArt(id)
+ const label=['Через сад','По мосту','В город'][i]
+ return btn('pathRoad:'+i,'<span class="route-paint road-image-'+i+' '+pathWeather(p)+'" style="--land-row:'+i+';--scenery:var(--story-'+id+')"></span><b>'+label+'</b>',
+   'path-route'+(selected?' path-marked':''),false,label)
+}
+function pathCargo(p,q,r){
+ const n=p.stops.length
+ const plan=p.reverse?'<div class="cargo-plan">'+p.stops.map((k,i)=>'<span class="'+(i>n-q.slot-1?'marked':i===n-q.slot-1&&(r.miss||r.help)?'look':'')+'"><b>'+(i+1)+'</b>'+pathToy(k)+'</span>').join('')+'</div>':''
+ return plan+'<div class="cargo-back" style="--stops:'+n+'"><div class="cargo-hold">'+
+  p.stops.slice().reverse().map((k,i)=>'<span class="cargo-cell '+(i<q.slot?'aboard':i===q.slot?'current':'')+'">'+
+   (i<q.slot?pathCrate(k):!p.reverse||r.help?pathToy(k):'<b>?</b>')+'</span>').join('')+'</div><span class="cargo-cab"><i></i></span><i class="path-wheel"></i><i class="path-wheel front"></i></div>'
+}
+function pathPost(p,r){
+ const i=p.id,road=pathLocation(p,r)
+ const sign=r.print?p.sign:D.pathStamp(p,r).sign
+ if(i===0&&!r.print&&!view.outside)return '<div id="pathTrip"></div><span class="path-seal walk-seal">'+icon('check')+'</span>'
+ return pathBackdrop(p,null,road)+'<div class="path-ribbon"></div>'+
+  pathPortrait(i,'path-star-pal')+'<span class="path-stamp">'+pathToy(sign)+'</span>'+
+  '<span class="path-seal">'+icon('check')+'</span>'
+}
+function pathOpener(p,r){
+ let items=[
+  ['grass','wash','tree'],['ruby-heart','gold-sun','blue-leaf'],['do','mi','sol'],['apple','apple','apple'],
+  ['apple','pear','carrot'],['apple','star','apple','star'],['hat','umbrella','boots'],['carrot','apple','bucket'],
+  ['bucket','chill','bottle'],['apple','umbrella','bell'],['strawberry','strawberry','strawberry'],['tractor','star','shed'],['pack','ride','shop']
+ ][p.id]
+ if(p.chain)items=p.chain
+ if(p.id===4&&p.intro==='pathSortFarm')items=['cheese','bottle','yogurt']
+ if(p.id===0&&p.path.includes('shed'))items=['wash','grass','shed']
+ return pathBackdrop(p,null,pathLocation(p,r))+
+  pathPortrait(p.id,'path-greeter')+pathSeries(items,'path-greeting-toys')
+}
+// Number is the only dimension that changes within a set. Keep fruit
+// size stable across all the choices, whatever the length of a row.
+function fruitSlots(n){
+ return Math.max(2,Math.min(4,n<=4?n:Math.ceil(n/2)))
+}
+function pathCalves(r,n){
+ const offset=(r.day+r.visit+r.i)%3
+ return '<div class="path-series count-cows" style="--len:'+n+'">'+
+  Array.from({length:n},(_,i)=>{
+   const pos=(offset+i)%3
+   const calf=makePortrait(pos,(r.visit+r.day+i)%4)
+   const art=pictureCow(calf,['happy','idle','eat'][pos])
+   return btn('pathCount:'+i,art,'count-touch',false,'Посчитать теленка '+(i+1))
+  }).join('')+'</div>'
+}
+// Use the part of the illustration where the story takes place. Keep
+// the location of the shop and the road predictable between steps.
+function pathLocation(p,r){
+ if(p.id===12&&r.route>=0)return r.route
+ return [0,0,1,0,2,2,((r.visit||0)+(r.i||0))%3,1,2,1,1,0,0][p.id]
+}
+function pathInside(p,r){
+ const q=p.steps[r.i]
+ if(r.stage==='intro')return pathOpener(p,r)
+ if(r.stage==='done')return pathPost(p,r)
+ if(r.stage==='roads')return pathBackdrop(p,null,0)+pathToy('ride','road-start')
+ if(q.type==='walk')return '<div id="pathTrip"></div><span class="path-thought" style="--place:'+r.i/p.path.length+'">'+pathToy(q.key)+'</span>'
+ if(q.type==='cargo')return pathBackdrop(p,null,pathLocation(p,r))+pathCargo(p,q,r)
+ if(q.type==='roadside'&&r.stage==='play')return roadPuzzle(p,q)
+ if(q.type==='deliver'||q.type==='roadside')return '<div id="pathTrip"></div><span class="cargo-bubble">'+pathCrate(p.stops[q.stop])+'</span>'
+ const probe=k=>'<span class="path-thought">'+pathToy(k)+'</span>'
+ const host=pathPortrait(p.id,'path-host'+(q.type==='flowers'&&r.i?' dusted':''))
+ let body=''
+ if(q.type==='flowers')body=host+probe(q.sample)+(q.byShape?'<i class="path-magnify">'+pathToy(q.sample.split('-')[1]==='sun'?'centerStar':q.sample.split('-')[1])+'</i>':'')
+ if(q.type==='echo')body=pathSeries(p.seq.map((k,i)=>r.stage==='look'||i<r.i||i===r.i&&r.help?k:null),'echo-row')+host
+ if(q.type==='count'){
+  body=q.addition?'<div class="path-sum" style="--slots:'+fruitSlots(Math.max(q.a,q.n-q.a))+'">'+
+   pathToy('n'+q.a)+'<b>+</b>'+pathToy('n'+(q.n-q.a))+'</div>':pathCalves(r,q.n)
+ }
+ if(q.type==='sort')body=host+'<div class="sort-basket">'+pathToy(q.sample)+'</div>'
+ if(q.type==='pattern')body=pathSeries(q.head.concat(null),'path-flags')+'<span class="unit-cue" style="--size:'+100*q.unit/(q.head.length+1)+'%"></span>'
+ if(q.type==='weather')body=host+probe(({hat:'star',umbrella:'wash',mittens:'snow',boots:'wash'})[q.key])+
+  (q.key==='boots'?'<span class="path-splash"></span>':'')
+ if(q.type==='memory')body=pathSeries(q.set.map(k=>r.stage==='look'||k!==q.key?k:null),'path-memory')+host
+ if(q.type==='steps')body=pathSeries(p.chain.map((k,i)=>i<r.i||r.help&&i===r.i?k:null),'path-recipe')+
+   (p.chain[r.i-1]==='clock'?'<span class="ready-cup">'+pathToy('yogurt')+'</span>':'')
+ if(q.type==='shadow')body=host+'<div class="shadow-lamp">'+pathToy(q.key)+'</div>'
+ if(q.type==='compare')body=pathCompare(q,r)
+ return pathBackdrop(p,q,pathLocation(p,r))+body
+}
+function pathChoices(p,r){
+ const q=p.steps[r.i]
+ if(r.stage==='roads')return '<div class="path-way">'+D.pathWays.map((k,i)=>pathRouteTile(p,i)).join('')+'</div>'
+ if(r.stage==='done')return ''
+ if(r.stage==='look')return '<div class="path-options">'+(q.type==='echo'?btn('pathHear',icon('sound')+' Еще раз','quiet listen-notes'):'')+
+   mainBtn('pathReady',pathToy(q.type==='echo'?'bell':'pack')+(q.type==='echo'?'Повторить':'Спрятать'))+'</div>'
+ if(r.stage==='drive')return '<div class="path-options">'+mainBtn('pathArrive',pathToy('ride')+'К лавкам')+'</div>'
+ if(r.stage==='intro')return '<div class="path-options">'+mainBtn('pathBegin',icon('play')+' Играть')+'</div>'
+ const match=q.type==='cargo'||q.type==='deliver'
+ const slots=['count','compare'].includes(q.type)?';--slots:'+fruitSlots(Math.max(...q.opts.map(v=>+v.slice(1)))):''
+ return '<div class="path-answers answers-'+q.type+'" style="--options:'+q.opts.length+slots+'">'+q.opts.map(k=>{
+  const help=r.help&&k===q.key
+  const body=q.type==='cargo'?pathCrate(k):q.type==='deliver'?pathStore(k):pathToy(k)
+  return btn('pathPick:'+r.i+':'+k,body,'path-pick'+(help?' path-show':'')+(match?' match-pick':'')+(view.retry===k?' path-retry':''),false,pathLabel(k))
+ }).join('')+'</div>'
+}
+
+function pathCompare(q,r){
+ const row=(k,i)=>{
+  const n=+k.slice(1)
+  const alt=q.opts.length===2?+q.opts[1-i].slice(1):0
+  return '<div class="berry-strip" style="--idx:'+i+'">'+Array.from({length:n},(_,j)=>pathToy('strawberry',r.help&&alt>0&&j>=alt?'over':'')).join('')+'</div>'
+ }
+ const ask=q.large?'Больше':'Меньше'
+ return pathPortrait(10,'path-host')+'<div class="compare-card">'+q.opts.map(row).join('')+'</div>'+
+  '<span class="path-sign">'+ask+'</span>'
+}
+
+function roadPuzzle(p,q){
+ let scene=''
+ const event=q.event
+ if(event==='ducks')scene=[0,1,2].map(pathDuck).join('')
+ if(event==='gate'){
+  scene='<span class="farm-door"><i></i><i></i>'+
+    '<svg viewBox="0 0 64 75" class="gate-lock"><path d="M14 41V24C14-1 50-1 50 24V41" fill="none" stroke="#3b4053" stroke-width="9"/><rect x="5" y="30" width="54" height="40" fill="#ffcb45" rx="9" stroke="#995b11" stroke-width="3"/><path d="M28 51a8 8 0 1 1 8 0l4 11H24Z" fill="#644227"/></svg></span>'
+ }
+ if(event==='snow')scene='<span class="snow-bank"></span>'+pathToy('snow','snow-mark')
+ if(event==='hay')scene=pathToy('hay','fallen-hay')+pathToy('hay','fallen-hay small')
+ if(event==='bell')scene=pathStore('bell')
+ if(event==='night')scene='<span class="beam"></span>'+pathPortrait(9,'night-owl')
+ if(event==='drops'){
+  scene='<div class="windscreen">'+Array.from({length:22},(_,i)=>'<i style="left:'+(5+i*53%86)+'%;top:'+(1+i*19%84)+'%;animation-delay:-'+i*.317+'s;--w:'+(2+i%4*.6)+'%"></i>').join('')+'<span class="sweep"></span></div>'
+ }
+ if(event==='bridge'){
+  scene='<div class="boat-bridge"><i></i><i></i><svg viewBox="0 0 85 70"><path d="M3 47H82L67 63H16Z" fill="#db3436" stroke="#862920" stroke-width="3"/><path d="M44 45V3" stroke="#4b2c26" stroke-width="4"/><path d="M40 4V40H9Z" fill="#fff3d3"/><path d="M48 13V40H78Z" fill="#ffbd2f"/></svg></div>'
+ }
+ return '<div id="pathTrip"></div><span class="road-problem trouble-'+event+'">'+scene+'</span>'
+}
+
+// Walking mallards are separate articulated drawings. The swimming character
+// from the pond never stands on the road. One foot swings while the other
+// supports the body. The smaller ducklings hurry to keep up with the adult.
+function pathDuck(index){
+ const mother=index===2,id='duck'+(++pathSvgID)
+ const feather=mother?['#fde7b5','#dfa267','#8a532c']:['#ffffba','#ffe157','#f5a636']
+ const wing=mother?['#c78c49','#946034','#58382a']:['#fff990','#ffd743','#ed940d']
+ const dark=mother?'#6d4226':'#d38a29'
+ const grad=(name,c)=>'<radialGradient id="'+id+name+'" cx=".36" cy=".25" r=".86">'+
+  '<stop stop-color="'+c[0]+'"/><stop offset=".6" stop-color="'+c[1]+'"/><stop offset="1" stop-color="'+c[2]+'"/></radialGradient>'
+ const f='url(#'+id+'coat)',w='url(#'+id+'wing)'
+ const foot=(x,color,side)=>'<g class="duck-leg '+side+'" style="transform-origin:'+x+'px 66px" fill="'+color+'" stroke="#a04a1b" stroke-width="1.3" stroke-linejoin="round">'+
+  '<path transform="translate('+x+' 64)" d="M-2 0H4L6 12Q16 12 20 19L13 18L10 21L4 19L-1 20Q-5 17 1 13Z"/></g>'
+ const eye=(x,y,r)=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="#36251c" stroke="#9d5d29" stroke-width=".8"/>'+
+  '<circle cx="'+(x+1.5)+'" cy="'+(y-2)+'" r="'+r*.34+'" fill="white"/>'
+ return '<span class="duck-row bird-'+index+'"><svg viewBox="0 0 116 91" aria-hidden="true"><defs>'+
+  grad('coat',feather)+grad('wing',wing)+'</defs>'+
+  '<ellipse cx="54" cy="84" rx="32" ry="4.5" fill="#29262055"/>'+
+  foot(54,'#d16824','far')+foot(45,'#f69821','near')+
+  '<g class="duck-body" stroke="'+dark+'" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.5">'+
+   '<path fill="'+f+'" d="M61 38Q37 33 20 43L6 34Q4 41 12 47L6 46Q17 77 57 74Q86 74 87 43L73 29Z"/>'+
+   '<path fill="'+w+'" d="M65 51C49 25 20 50 10 44Q13 53 23 56L16 58Q22 62 31 62L25 65C54 74 71 56 65 51Z"/>'+
+   (mother?'<path fill="#4074aa" stroke="#efe9cb" stroke-width="3" d="M22 55L46 52Q45 58 34 62Z"/><path d="M28 48L34 46M39 45L44 42M44 49L51 47M50 54L55 52" fill="none" stroke="#ffdb87"/>':
+    '<path fill="none" stroke="#fff6a6" stroke-width="3" d="M54 45Q49 41 39 45M53 52Q48 51 40 55"/>')+
+   '<g class="duck-head">'+
+    (mother?'<path d="M60 42Q65 35 63 22Q66 4 83 6Q104 8 98 25Q100 35 83 36L86 50Q70 56 60 42Z" fill="'+f+'"/>'+
+      '<path d="M64 20Q76 12 92 18L100 21Q98 5 82 5Q68 5 64 20" fill="#955627"/>'+
+      '<path fill="none" stroke-width="3" d="M64 28Q77 20 91 23"/>'+eye(86,22,4.6):
+     '<path d="M57 41Q48 24 62 15L56 10L69 12Q69 9 64 5Q73 3 80 9Q101 11 98 32Q97 48 77 51Q66 51 57 41Z" fill="'+f+'"/>'+
+     '<path stroke="#fffab7" fill="none" stroke-width="3" d="M61 29Q62 20 70 19"/><circle cx="77" cy="39" r="5" stroke="none" fill="#ffa06a9c"/>'+eye(84,28,6.7))+
+    '<path fill="#fb9421" stroke="#ae561e" transform="translate(0 '+(mother?-6:0)+')" d="M94 30Q105 33 111 31Q115 36 102 38Q96 44 91 34Z"/>'+
+    '<path stroke="#9d4a1d" fill="none" transform="translate(0 '+(mother?-6:0)+')" d="M93 34Q100 37 110 35"/>'+
+   '</g></g></svg></span>'
+}
+;
+/* field-touch.js */
+// Long presses, dexterity and reading are never a prerequisite. A gesture
+// offers a second way to use the same buttons. It never sends an order.
+function playableRow(shelf,page){
+ let start,cells,found
+ shelf.classList.add('play-sweep')
+ return {
+  begin(el){
+   start=el;found=[]
+   cells=Array.from(shelf.querySelectorAll('.play-object[data-act]'),b=>{
+    const a=b.getBoundingClientRect()
+    return {b,x:a.left+a.width/2}
+   })
+  },
+  move(x){
+   const home=cells.find(t=>t.b===start)?.x
+   if(home===undefined)return
+   for(const {b,x:mid} of (x<home?[...cells].reverse():cells)){
+    if(mid<Math.min(x,home)-12||mid>Math.max(x,home)+12||found.includes(b))continue
+    found.push(b)
+    b.classList.add('picked-up')
+    if(found.length===1){stopCompanion();GameAudio.stopVoice()}
+    if(s.booklet.n+found.length<3)sound('count',s.booklet.n+found.length)
+   }
+  },
+  end(){
+   for(const b of found)b.classList.remove('picked-up')
+   return found.map(b=>b.dataset.act.split(':')[2]).filter(k=>k.startsWith(page==='milk'?'drop':'cup'))
+  }
+ }
+}
+// A glissando should sound every crossed bell, even on a phone that
+// coalesces move events. Starting on a bell still works as an ordinary tap.
+function slideNotes(){
+ const keys=Array.from(panel.querySelectorAll('.note-key'))
+ let play=null,skip=false
+ for(const [i,b] of keys.entries()){
+  b.addEventListener('pointerdown',e=>{
+   if(!e.isPrimary||e.button!==0)return
+   skip=false
+   play={id:e.pointerId,prev:i,played:false}
+   b.setPointerCapture?.(e.pointerId)
+  })
+  b.addEventListener('pointermove',e=>{
+   if(!play||e.pointerId!==play.id||!view.band)return
+   const j=keys.findIndex(k=>{
+    const r=k.getBoundingClientRect()
+    return e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top-18&&e.clientY<=r.bottom+18
+   })
+   if(j<0||j===play.prev)return
+   const step=Math.sign(j-play.prev)
+   skip=true
+   if(!play.played){GameAudio.unlock();act(keys[i].dataset.act);play.played=true}
+   while(play.prev!==j){
+    play.prev+=step
+    act(keys[play.prev].dataset.act)
+   }
+  })
+  const stop=e=>{if(play?.id===e.pointerId)play=null}
+  for(const k of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(k,stop)
+  b.addEventListener('click',e=>{
+   if(skip&&e.detail){e.stopPropagation();e.preventDefault()}
+   skip=false
+  })
+ }
+}
+// In a drive the child can lead the truck across the moving panorama.
+// Releasing a short swipe lets it coast on. A deliberate long swipe is
+// the same as pressing the illustrated truck. Cancel never chooses a stop.
+function rideControl(host){
+ const frame=host.closest('.frame-drive')
+ if(!frame)return
+ const slider=document.createElement('span')
+ slider.className='road-meter'
+ slider.setAttribute('aria-hidden','true')
+ slider.innerHTML='<i></i><b></b>'
+ frame.append(slider)
+ let position=0,hand=null,skip=false
+ return {
+  update(f){
+   position=f
+   slider.style.setProperty('--trip',f)
+  },
+  connect(move){
+   frame.addEventListener('pointerdown',e=>{
+    if(!e.isPrimary||e.button!==0||pathLock)return
+    skip=false
+    hand={id:e.pointerId,x:e.clientX,y:e.clientY,w:frame.getBoundingClientRect().width,delta:0}
+    frame.setPointerCapture?.(e.pointerId)
+   })
+   frame.addEventListener('pointermove',e=>{
+    if(hand?.id!==e.pointerId)return
+    const dx=e.clientX-hand.x
+    if(!skip){
+     if(dx<10||Math.abs(e.clientY-hand.y)>dx*1.6)return
+     skip=true
+     hand.base=position>.97?0:position
+     frame.classList.add('steering')
+     GameAudio.unlock()
+     sound('drive')
+    }
+    hand.delta=Math.max(hand.delta,dx/hand.w)
+    move(Math.min(1,hand.base+hand.delta*1.8))
+   })
+   function done(e){
+    if(hand?.id!==e.pointerId)return
+    const land=skip&&e.type==='pointerup'&&hand.delta>=.23&&(position>=.99||hand.delta>=.5)
+    hand=null
+    frame.classList.remove('steering')
+    if(skip)move(null)
+    if(land){e.preventDefault();act('pathArrive')}
+   }
+   for(const k of ['pointerup','pointercancel','lostpointercapture'])frame.addEventListener(k,done)
+   frame.addEventListener('click',e=>{
+    if(skip&&e.detail){e.preventDefault();e.stopPropagation()}
+    skip=false
+   })
+  }
+ }
+}
+// A child can use the illustrated tool or mimic the action on the drawing.
+// Clear only the droplets under the finger until a full swipe is complete.
+function clearRoadByHand(r,q){
+ if(!['drops','hay','snow'].includes(q.event))return
+ const frame=panel.querySelector('.frame-play.scene-roadside')
+ if(!frame)return
+ const layer=frame.querySelector('.road-problem'),rain=q.event==='drops'
+ frame.classList.add('road-swipe')
+ let hand
+ frame.addEventListener('pointerdown',e=>{
+  if(pathLock||!e.isPrimary||e.button!==0)return
+  const rect=frame.getBoundingClientRect()
+  hand={id:e.pointerId,x:e.clientX,y:e.clientY,w:rect.width,h:rect.height,
+   spots:Array.from(layer.querySelectorAll('.windscreen i'),el=>({el,b:el.getBoundingClientRect()})),progress:0}
+  frame.setPointerCapture?.(e.pointerId)
+ })
+ frame.addEventListener('pointermove',e=>{
+  if(hand?.id!==e.pointerId)return
+  const dx=(e.clientX-hand.x)/hand.w,dy=(e.clientY-hand.y)/hand.h
+  hand.progress=Math.max(hand.progress,Math.abs(dx),rain?Math.abs(dy)*.68:0)
+  if(hand.progress<.03)return
+  layer.classList.add('sweeping')
+  layer.style.setProperty('--sweep',Math.min(1,hand.progress*2.8))
+  if(rain){
+   for(const {el,b} of hand.spots){
+    if(Math.abs(b.x+b.width/2-e.clientX)<hand.w*.15&&Math.abs(b.y+b.height/2-e.clientY)<hand.h*.3)el.classList.add('wiped')
+   }
+  }else layer.style.setProperty('--push',Math.max(-.6,Math.min(.6,dx))*hand.w+'px')
+ })
+ function end(e){
+  if(hand?.id!==e.pointerId)return
+  const clear=e.type==='pointerup'&&hand.progress>=.28
+  hand=null
+  layer.classList.remove('sweeping')
+  if(!clear){
+   for(const el of layer.querySelectorAll('.wiped'))el.classList.remove('wiped')
+   return
+  }
+  GameAudio.unlock()
+  if(playingPath()===r&&r.stage==='play'&&!pathLock)act('pathPick:'+r.i+':'+q.key)
+ }
+ for(const k of ['pointercancel','lostpointercapture','pointerup'])frame.addEventListener(k,end)
+}
+;
+/* excursions.js */
+// The excursion has no real-time deadline. A child can listen, go back or
+// repeat. Only a deliberate answer in DairyTrails can finish a card.
+let pathTimer=0,echoFrame=0,pathLock=false,echoSerial=0
+const playingPath=()=>view.id==='excursion'&&s?.pathsBook?.run
+// A shareable entrance for families who want to try the picture games.
+// No real slot (or even the regular demo vault) is opened on this route.
+const samplerAge=demo?new URLSearchParams(location.search).get('adventures'):null
+const inSampler=()=>currentSlot===-1&&!!s&&(samplerAge==='3'||samplerAge==='7')
+function tryAdventures(){
+ if(!['3','7'].includes(samplerAge))return false
+ const play=samplerAge==='3'?'little':'junior'
+ s=D.create(randSeed(),{play,sound:true,guide:true,narrate:true})
+ document.body.classList.toggle('reduce',reduced())
+ home.hidden=true
+ cancelAnimationFrame(breeze)
+ show('fieldBook')
+ return true
+}
+function pathHeader(title,key,tag){
+ return '<div class="head">'+btn('pathsExit',icon('back'),'plain',false,'Назад')+
+  '<div class="flex"><h1 id="title">'+title+'</h1>'+small(tag)+'</div>'+
+  btn('speak:'+key,icon('sound'),'voice-control',false,'Послушать Аню')+
+  (view.id==='excursion'?btn('pathsAlbum',img('journal',''),'plain paths-tiny-book',false,'Все приключения'):
+   btn('pathsExit',icon('close'),'plain',false,'Закрыть'))+'</div>'
+}
+function pathLetter(s,detail=false){
+ if(!D.young(s)||!detail&&s.day<2)return ''
+ const done=s.pathsBook?.lastDay===s.day,i=D.pathToday(s)
+ const talk=done?'Играть еще':'Письмо дня'
+ return btn(done?'pathsAlbum':'pathOpen:'+i+':morning',
+  pathPortrait(i)+'<span><b>'+D.pathNames[i]+'</b>'+small(done?'Открытка в альбоме':pathFriends[i]+' · '+talk)+'</span>'+
+   (done?img('journal','paper'):pathToy('mail')),'today-letter'+(done?' done':''))
+}
+function pathSideDoor(i,origin,title,detail){
+ return btn('pathOpen:'+i+':'+origin,pathPortrait(i)+'<span><b>'+title+'</b>'+small(detail)+'</span>'+icon('play'),'today-letter side-letter')
+}
+function pathAlbumDoor(){
+ if(!D.young(s))return ''
+ const n=D.pathAlbum(s).visits.filter(Boolean).length
+ return btn('pathsAlbum',img('journal','paper')+'<span>Приключения</span><b>'+n+' / '+D.pathNames.length+'</b>','paths-door')
+}
+function pathChoiceName(i){
+ return ['Провести корову','Помочь с цветами','Сыграть мелодию','Накормить стадо','Разобрать урожай','Продолжить узор',
+  'Собраться на улицу','Запомнить предметы','Составить рецепт','Узнать тень','Сравнить корзинки','Заготовить сено','Развезти ящики'][i]
+}
+function pathBookPage(){
+ if(view.band)return songRoom()
+ if(view.cardIndex!==undefined)return archivedPath()
+ if(view.gallery)return postcards()
+ const a=D.pathAlbum(s),n=a.visits.filter(Boolean).length
+ let deck=D.pathNames.map((title,i)=>{
+  const seen=a.visits[i],season=D.seasonFor(s.day)
+  const current=!!(a.seasons[i]&(1<<season))
+  return btn('pathOpen:'+i+':free',pathPortrait(i)+'<span>'+title+'</span>'+
+   (seen?'<b class="friend-check">'+icon('check')+'</b>':'')+
+   (current?'<i class="card-corner"></i>':''),'path-friend'+(seen?' known':''),false,pathChoiceName(i))
+ })
+ const courier=deck.pop()
+ const say=n===0?'pathFree':'pathAlbum'
+ const preview=inSampler()
+ return pathHeader('Приключения'+(preview?' '+samplerAge+'+':''),say,preview?'Проба без сохранения':n+' из '+D.pathNames.length+' открыток')+
+ '<div class="content path-collection">'+
+ '<div class="paths-driving">'+courier+'<div class="paths-intro"><h2>Дороги долины</h2><p>Загрузи ящики и найди лавки по вывескам.</p>'+
+ '<div class="way-stars">'+['Сад','Мост','Город'].map((k,i)=>'<span class="'+(a.roads[i]?'seen':'')+'">'+(a.roads[i]?icon('check'):'')+k+'</span>').join('')+'</div></div></div>'+
+ '<div class="path-grid">'+deck.join('')+'</div>'+songDoor()+
+ small(preview?'Можно попробовать любую игру. Здесь открытки и музыка останутся до обновления страницы. На своей ферме можно сохранить все приключения.':'Можно играть в любом порядке. Открытки остаются у тебя, даже если нужна подсказка.')+'</div>'+
+ '<div class="bar path-nav">'+(n?btn('pathsCards',img('journal','')+'Открытки','quiet path-hint'):'')+mainBtn('pathsExit',pathToy('star')+(preview?' На ферму':' К игре'))+'</div>'
+}
+function storyIntro(p,r){
+ if(r.origin==='order')return 'pathPractice'
+ if(!r.visit)return ''
+ if(p.id===9&&p.weather.night>.3)return 'pathNoLight'
+ if(p.id===10)return 'pathPond'
+ if(p.id===5&&p.weather.season===2)return 'pathRibbons'
+ if(p.id===0)return p.weather.night>.4?'pathMoon':p.weather.season===3?'pathTea':
+  p.weather.rain?'pathGoOut':p.weather.temp>=25?'pathSunRay':''
+ if(p.id===1&&p.weather.season===0)return 'pathBlossom'
+ if(p.id===3&&!D.junior(s)&&p.weather.season===2)return 'pathLeaf'
+ if(p.id===4&&p.intro==='pathSortFarm')return 'pathYardShop'
+ if(p.id===11&&p.weather.rain)return 'pathHayCloud'
+ if(p.id===8)return p.chain.includes('clock')?'pathCreamStory':'pathLine'
+ if(p.id===12)return r.visit%2===0?'pathShopsStory':''
+ return ({2:'pathRadio',4:'pathMarket',5:'pathParty',7:'pathParcel',9:'pathNight'})[p.id]||''
+}
+function pathVoice(p,r){
+ const q=p.steps[r.i]
+ if(r.stage==='intro')return storyIntro(p,r)||p.intro
+ if(r.stage==='roads')return p.choose
+ if(r.stage==='look')return q.type==='memory'?(r.help?'pathPeek':'pathLook'):r.help?(r.i?'pathTone':'pathEchoBack'):r.visit?'pathListen':'pathHearNow'
+ if(r.stage==='drive')return q.stop?(q.type==='roadside'?'pathStopGame':'pathRoll'):['pathLane','pathFerry','pathTown'][r.route]
+ if(r.stage==='done')return view.outside?p.outside:p.reward
+ // When the old rule is a plausible distractor, explain what to
+ // compare. An explicit hint still uses the task's main instruction.
+ if(r.miss&&view.retry){
+  if(q.type==='sort')return ({milkFarm:'pathSortCheese',tree:'pathGoTree',carrot:'pathSortVeg',apple:'pathSortFruit'})[q.sample]
+  if(q.type==='flowers'){
+   const [color,shape]=view.retry.split('-')
+   if(q.byShape&&q.sample.startsWith(color+'-'))return 'pathShapeError'
+   if(!q.byShape&&q.sample.endsWith('-'+shape))return 'pathColorError'
+  }
+ }
+ if(q.type==='compare'&&q.opts.length>2&&(r.help||r.miss))return q.large?'pathCompareHigh':'pathCompareLow'
+ if(q.type==='compare'&&r.help&&q.opts.length===2)return q.large?'pathCountTrick':'pathFewTrick'
+ if(q.type==='roadside'&&(r.visit||r.miss)&&!r.help){
+  const move={drops:'pathRainSwipe',snow:'pathSnowSwipe',hay:'pathHaySwipe'}[q.event]
+  if(move)return move
+ }
+ if(r.miss||r.help)return q.hint||q.voice
+ if(q.type==='walk'&&r.visit&&q.key==='wash')return 'pathFollowCow'
+ if(q.type==='walk'&&p.weather.temp>=25&&q.key==='tree')return 'pathCowPolite'
+ if(q.type==='roadside'&&r.visit%2&&q.event==='ducks')return 'pathWaitFlock'
+ if(q.type==='roadside'&&r.visit%2&&q.event==='gate')return 'pathWhereGate'
+ if(q.type==='roadside'&&r.visit%2&&q.event==='snow')return 'pathSnowTap'
+ if(q.type==='deliver'&&q.stop&&r.visit%2)return 'pathFindMarket'
+ if(q.type==='steps'&&q.key==='fridge'&&!p.chain.includes('clock')&&!r.rank&&D.junior(s))return 'pathMilkFat'
+ return q.voice
+}
+function spokenTrail(key,target,force){
+ if(view.band)return GameAudio.speak(key,'',target,()=>afterStory(()=>{if(view.band)GameAudio.speak('pathRecord','',target)}),force)
+ const r=playingPath()
+ if(!r)return
+ const page=view,p=D.pathPlan(s,r),stage=r.stage
+ if(stage==='play'&&r.id===2&&r.i>0&&!r.miss&&!r.help&&force)return
+ const script=[key]
+ if(stage==='intro'){
+  if(key!==p.intro)script.push(p.intro)
+  if(!r.visit)script.push(r.id%2?'pathPlayOne':'pathGear')
+ }
+ if(stage==='drive'&&!p.steps[r.i].stop)script.push(r.visit%3===0?'pathDriveMe':'pathNextHop')
+ if(stage==='done'&&!view.outside){
+  if(r.origin==='order')script.push('pathDriverReady')
+  script.push(r.id===2?'pathListenHands':r.visit&&!['order','dock'].includes(r.origin)?(r.visit%2?'pathNext':'pathCardFarm'):r.visit?'pathToFarm':'pathMerry')
+ }
+ if(stage==='play'&&p.steps[r.i].type==='deliver'&&p.steps[r.i-1]?.after&&!r.miss&&!r.help){
+  script.unshift(p.steps[r.i-1].after)
+ }
+ if(stage==='play'&&!r.i&&!r.miss&&!r.help&&r.id===3&&!D.junior(s)&&!r.visit)script.push('pathCountSpeak')
+ if(stage==='play'&&!r.i&&!r.miss&&!r.help&&r.id===12&&!r.visit&&!p.reverse)script.push('pathMoveMe')
+ if(stage==='play'&&p.steps[r.i].type==='deliver'&&!p.steps[r.i].arrived&&!p.steps[r.i].stop&&!r.miss&&!r.help)script.unshift('pathStreet')
+ if(stage==='look'&&r.id===2)stopEcho()
+ if(!force&&GameAudio.reading()&&panel.querySelector('.voice-control.speaking')){
+  GameAudio.stopVoice()
+  return
+ }
+ let n=0
+ const next=()=>{
+  if(view!==page||r!==playingPath()||r.stage!==stage||!root.open||document.hidden)return
+  if(n===script.length){
+   if(stage==='look'&&r.id===2)playEcho()
+   // Offer help once on a new task. A hint never answers by itself.
+   if(stage==='play'&&!r.i&&!r.visit&&!r.miss&&!r.help&&D.pointsOut(s)&&D.narrates(s)&&force){
+    afterStory(()=>{
+     if(playingPath()!==r||r.stage!==stage||r.i||r.help||r.miss||pathLock||view.band)return
+     const hint=panel.querySelector('.path-hint')
+     if(!hint)return
+     hint.classList.add('invite-help')
+     GameAudio.speak('pathHint','',target)
+    },7600)
+   }
+   return
+  }
+  const say=script[n++]
+  GameAudio.speak(say,'',target,()=>{if(n<script.length)afterStory(next,325);else next()},true,next)
+ }
+ next()
+}
+function pathHeadTag(p,r){
+ return r.stage==='done'?'Открытка · '+D.seasons[p.weather.season]:
+  r.stage==='intro'?'Письмо · '+pathFriends[r.id]:
+  r.stage==='roads'?'Выбери дорогу':['deliver','roadside'].includes(p.steps[r.i].type)?
+  'Лавка '+(p.steps[r.i].stop+1)+' из '+p.stops.length:'Шаг '+(r.i+1)+' из '+p.steps.length
+}
+function excursion(){
+ if(view.band)return songRoom()
+ const r=s.pathsBook.run,p=D.pathPlan(s,r),q=p.steps[r.i],key=pathVoice(p,r),type=q?.type||'end'
+ const touch=({intro:'pathBegin',look:r.id===2?'pathHear':'pathReady',drive:'pathArrive',done:'pathOutside'})[r.stage]
+ const help=r.stage==='play'
+ const more=r.stage==='done'
+ const caption=more?view.outside?'Попробуем вместе':r.visit?'Снова вместе!':'Твоя открытка':p.title
+ const stepText=pathHeadTag(p,r)
+ const body=pathInside(p,r)
+ const card='path-picture frame-'+r.stage+' scene-'+type+(p.reverse&&type==='cargo'?' reverse-load':'')
+ const photo=touch?btn(touch,body,card,false,({intro:'Начать',look:r.id===2?'Послушать мелодию':'Спрятать',drive:'К магазинам',done:'Еще одна идея для дома'})[r.stage]):
+  '<div class="'+card+'">'+body+'</div>'
+ const showAgain=more&&r.origin!=='dock'&&r.origin!=='order'
+ const over=more?(r.origin==='dock'?'К наклейкам':r.origin==='order'?'К заказу':'Дальше'):'Пропустить'
+ const back=more?mainBtn('pathsExit',pathToy('star')+over):btn('pathsExit',pathToy('star')+over,'quiet path-out')
+ let extra=''
+ if(help)extra=btn('pathHint',pathToy('opt')+'Подсказка','quiet path-hint')
+ if(more)extra=showAgain?btn('pathReplay',pathPortrait(r.id)+'Еще раз','quiet path-hint'):btn('pathOutside',img('guide','')+'Для дома','quiet path-hint')
+ const intro=r.stage==='intro'
+ const transcript=AnyaLines[key]||''
+ const alongside=more&&view.outside?'Игра без экрана':intro&&r.origin==='order'?'Тренировка · скидка за погрузку':''
+ return pathHeader(caption,key,stepText)+
+  '<div class="content path-scene mode-'+r.stage+' game-'+type+'">'+
+   '<div class="path-theatre">'+photo+
+   (intro||more||r.stage==='roads'?'':'<div class="path-track" aria-hidden="true">'+p.steps.map((x,i)=>'<i class="'+(i<r.i?'was':i===r.i?'is':'')+'"></i>').join('')+'</div>')+'</div>'+
+   '<div class="path-instructions"><div class="tale-text">'+btn('speak:'+key,img('guide',''),'book-friend',false,'Повторить')+
+   '<div>'+(alongside?small(alongside):'')+'<p role="status">'+transcript+'</p></div></div>'+
+   (more&&r.id===2?songDoor():pathChoices(p,r))+'</div>'+
+  '</div><div class="bar path-nav">'+(more?extra+back:back+extra)+'</div>'
+}
+function showPath(id,origin){
+ if(!s||!D.young(s)||!Number.isInteger(id))return
+ const ref=origin==='order'?view.orderId:origin==='walk'?(view.walkRef||view.cowId||s.cows.find(c=>c.lastMilk===s.day)?.id):null
+ if(!D.pathStart(s,id,origin,ref))return
+ persist()
+ sound('page')
+ show('excursion',{},view.id==='excursion'||!!s.booklet&&view.id==='book')
+}
+// Restore the useful way back when the app closed in the middle of a task.
+// Don’t persist transient overlays or a full navigation stack in a save.
+function resumePath(){
+ const {origin,ref}=s.pathsBook.run
+ show('excursion')
+ if(origin==='free')historyStack=s.booklet?[{id:'fieldBook'}]:[{id:'map'},{id:'fieldBook'}]
+ if(origin==='order')historyStack=[{id:'order',orderId:ref}]
+ if(origin==='walk')historyStack=[{id:'outing',cowId:ref}]
+ if(origin==='morning')historyStack=[{id:'morning'}]
+}
+function leavePath(album=false){
+ if(!D.young(s))return
+ if(view.band&&!album){delete view.band;return pathRender()}
+ if(view.id==='fieldBook'&&!album){
+  if(view.cardIndex!==undefined){delete view.cardIndex;delete view.reverse;return pathRender()}
+  if(view.gallery){delete view.gallery;return pathRender()}
+  if(inSampler())return location.replace(location.pathname)
+ }
+ delete view.band
+ const r=playingPath()
+ if(r){
+  if(!D.pathExit(s))return
+  persist()
+ }
+ if(album){
+  if(historyStack.at(-1)?.id==='fieldBook')return back()
+  if(view.id!=='fieldBook')show('fieldBook',{},!!r||!!s.booklet)
+  return
+ }
+ if(s.booklet){
+  if(view.id==='excursion'&&historyStack.at(-1)?.id==='fieldBook')return back()
+  historyStack=[]
+  return show('book',{},true)
+ }
+ if(historyStack.length)return back()
+ if(r?.origin==='order'&&orderFor(r.ref))return show('order',{orderId:r.ref},true)
+ closePanel(true);markMap()
+}
+function pathRender(){
+ previousCue=''
+ GameAudio.stopVoice()
+ render(true)
+}
+function pathAction(id,a,b){
+ if(!D.young(s)||pathLock)return
+ if(id==='pathsAlbum')return leavePath(true)
+ if(id==='pathsExit')return leavePath()
+ if(id==='pathOpen')return showPath(+a,b)
+ if(['pathsCards','pathsSeason','pathsShow','pathsTurn'].includes(id))return shelfAction(id,+a)
+ if(id==='pathMusic'&&['fieldBook','excursion'].includes(view.id)){
+  view.band=true
+  return pathRender()
+ }
+ if(view.band)return songAction(id,a)
+ const r=playingPath()
+ if(!r||!root.open)return
+ if(id==='pathCount'&&r.id===3&&r.stage==='play'&&!D.junior(s)){
+  const cow=panel.querySelectorAll('.count-touch')[Number(a)]
+  if(!cow||cow.classList.contains('chosen'))return
+  const n=panel.querySelectorAll('.count-touch.chosen').length+1
+  cow.classList.add('chosen')
+  cow.insertAdjacentHTML('beforeend','<b>'+n+'</b>'+pathToy('apple'))
+  const portrait=cow.querySelector('canvas')
+  if(portrait)portrait.dataset.state='happy'
+  stopCompanion();GameAudio.stopVoice()
+  sound('count',n)
+  const k=['','pathAppleOne','pathAppleTwo','pathAppleThree'][n]
+  if(D.narrates(s)&&audioOn){
+   if(n===D.pathPlan(s).steps[r.i].n)GameAudio.speak(k,'','speak:'+k,()=>{
+    afterStory(()=>{
+     if(playingPath()===r&&r.stage==='play'&&panel.querySelectorAll('.count-touch.chosen').length===n)GameAudio.speak('pathAnswerCount')
+    })
+   },true)
+   else autoRead(k)
+  }
+  return
+ }
+ if(id==='pathOutside'&&r.stage==='done'){
+  view.outside=!view.outside
+  return pathRender()
+ }
+ if(id==='pathReplay'&&r.stage==='done'&&!['order','dock'].includes(r.origin)){
+  if(r.origin==='walk')view.walkRef=r.ref
+  D.pathExit(s)
+  return showPath(r.id,r.origin)
+ }
+ if(id==='pathHear'&&r.stage==='look'&&r.id===2){
+  stopCompanion();GameAudio.stopVoice();playEcho();return
+ }
+ const which={pathBegin:'begin',pathReady:'ready',pathArrive:'arrive',pathRoad:'route',pathPick:'answer',pathHint:'hint'}[id]
+ if(!which||id==='pathPick'&&Number(a)!==r.i)return
+ const q=D.pathPlan(s,r).steps[r.i],outcome=D.pathStep(s,which,which==='route'?Number(a):b)
+ if(!outcome)return
+ persist()
+ view.retry=outcome==='retry'?b:null
+ if(outcome==='retry'){sound('try');return pathRender()}
+ if(which==='answer'){
+  GameAudio.stopVoice();stopCompanion()
+  if(q.type==='echo')pathNote(q.key,235)
+  else if(q.type==='roadside')sound(({gate:'wood',drops:'wash',bell:'bell',hay:'brush',ducks:'pollen',night:'click',snow:'brush',bridge:'wood'})[q.event])
+  else sound(({walk:'moo',flowers:'pollen',memory:'pop',weather:'bell',cargo:'crate',deliver:'shop',steps:'chime',sort:'chew',pattern:'turn'})[q.type]||'pop',s.cows[0]?.id||1)
+  if(outcome==='won'&&q.type!=='echo')sound('postcard')
+  return pathCelebrate(b,q,outcome==='won')
+ }
+ if(which==='hint')sound('turn')
+ if(which==='arrive')sound('beep')
+ if(which==='begin'||which==='route')sound('page')
+ pathRender()
+}
+
+function stopEcho(){
+ echoSerial++
+ clearTimeout(echoFrame)
+ panel.querySelector?.('.path-song')?.classList.remove('path-song')
+}
+// The same pitch drives all three presentations: hearing a phrase,
+// trying it, and playing a recording. A higher note rises further.
+function pathNote(key,duration=575){
+ const pitch=typeof key==='number'?key:Object.keys(pathMarks).indexOf(key)
+ sound('note'+pitch)
+ const bird=panel.querySelector('.path-picture .path-host[data-animal="2"]')
+ if(!bird?.animate||reduced()||!pathTones[pitch])return
+ const note=document.createElement('span')
+ const [ink,,stroke]=pathColors[pathTones[pitch]]
+ note.className='bird-tone'
+ note.setAttribute('aria-hidden','true')
+ note.innerHTML='<svg viewBox="0 0 32 36"><path d="M13 21V4Q13 1 16 2L29 6V15L19 12V25C19 35 3 37 2 29Q1 21 13 21Z" fill="'+ink+'" stroke="'+stroke+'" stroke-width="2.2" stroke-linejoin="round"/><path d="M6 27Q7 25 10 25" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg>'
+ bird.parentElement.append(note)
+ const rise=88+pitch*37
+ const flight=note.animate([
+  {opacity:.6,transform:'translate(0,0) scale(.35)'},
+  {opacity:1,transform:'translate(-10%,-'+rise*.55+'%) rotate(-8deg)',offset:.35},
+  {opacity:.95,transform:'translate(32%,-'+rise*.82+'%) rotate(9deg)',offset:.75},
+  {opacity:0,transform:'translate(48%,-'+rise+'%) scale(.75)'}
+ ],{duration,easing:'ease-out'})
+ flight.onfinish=flight.oncancel=()=>note.remove()
+}
+function playEcho(){
+ const r=playingPath()
+ if(!r||r.id!==2||r.stage!=='look')return
+ stopEcho()
+ const visit=echoSerial,seq=D.pathPlan(s,r).seq
+ const tiles=panel.querySelectorAll('.echo-row .path-toy')
+ let i=0
+ const ring=()=>{
+  if(visit!==echoSerial||playingPath()!==r||document.hidden||!root.open)return
+  if(i)tiles[i-1]?.classList.remove('path-song')
+  if(i>=tiles.length)return
+  tiles[i].classList.add('path-song')
+  pathNote(seq[i++])
+  echoFrame=setTimeout(ring,730)
+ }
+ ring()
+}
+function pathCelebrate(key,q,won){
+ const reducedMotion=reduced()
+ const pick=panel.querySelector('.path-pick[data-act$=":'+key+'"]'),frame=panel.querySelector('.path-picture')
+ const hit=panel.querySelector('.cargo-cell.current,.sort-basket,.path-thought,.path-gap,.shadow-lamp,.road-problem>*:first-child')||frame
+ if(!pick?.animate||!hit?.getBoundingClientRect||reducedMotion)return pathRender()
+ const a=pick.getBoundingClientRect(),b=hit.getBoundingClientRect()
+ const src=pick.querySelector('.path-crate,.path-toy')
+ if(!src)return pathRender()
+ const mod=panel.getBoundingClientRect()
+ const token=src.cloneNode(true)
+ token.classList.add('path-moving')
+ token.style.cssText='left:'+(a.x-mod.x+a.width/2-32)+'px;top:'+(a.y-mod.y+a.height/2-32)+'px'
+ panel.append(token)
+ const x=b.x+b.width/2-a.x-a.width/2,y=b.y+b.height/2-a.y-a.height/2
+ const echo=q.type==='echo'
+ const ms=echo?240:q.type==='roadside'?1100:q.type==='flowers'?670:won||q.type==='walk'?540:360
+ pathLock=true
+ pick.classList.add('path-success')
+ token.animate([
+  {opacity:1,transform:'translate(0,0) scale(.8)'},
+  {opacity:1,transform:'translate('+x*.5+'px,'+(y*.55-25)+'px) rotate(-9deg) scale(1.16)'},
+  {opacity:.16,transform:'translate('+x+'px,'+y+'px) scale(.65)'}
+ ],{duration:ms,fill:'forwards',easing:'ease-out'})
+ if(q.type==='flowers'){
+  // The bee brings pollen from the previous flower and picks up more.
+  const bee=frame.querySelector('.path-host')
+  bee.classList.add('sip')
+  frame.classList.add('gather-pollen')
+  if(bee.classList.contains('dusted'))frame.classList.add('carry-pollen')
+ }
+ if(q.type==='roadside')frame.classList.add('path-fixed')
+ if(q.type==='walk')Encounter.nuzzle(s.cows[0].id)
+ const card=view
+ pathTimer=setTimeout(()=>{
+  token.remove()
+  pathLock=false
+  if(view===card&&root.open)pathRender()
+ },ms)
+}
+function stopPathScenes(){
+ clearTimeout(pathTimer);pathLock=false;stopEcho()
+}
+function pathGestures(){
+ // Direct taps and keyboard clicks use the button. A drag into the drawing
+ // is an alternative input, never a second answer on touchend.
+ const frame=panel.querySelector('.path-picture')
+ if(!frame||!panel.querySelectorAll)return
+ for(const b of panel.querySelectorAll('.path-pick')){
+  let hand=null,block=false
+  const reset=()=>{
+   if(hand?.drag)hand.drag.remove()
+   hand=null
+  }
+  b.addEventListener('pointerdown',e=>{
+   if(pathLock||!e.isPrimary||e.button!==0)return
+   reset();block=false
+   hand={x:e.clientX,y:e.clientY,id:e.pointerId}
+   b.setPointerCapture?.(e.pointerId)
+  })
+  b.addEventListener('pointermove',e=>{
+   if(!hand||e.pointerId!==hand.id)return
+   const x=e.clientX-hand.x,y=e.clientY-hand.y
+   if(!hand.drag&&Math.hypot(x,y)<9)return
+   if(!hand.drag){
+    hand.drag=b.querySelector('.path-crate,.path-toy').cloneNode(true)
+    hand.drag.classList.add('path-moving');block=true
+    panel.append(hand.drag)
+   }
+   const p=panel.getBoundingClientRect()
+   hand.drag.style.cssText='left:'+(e.clientX-p.left-32)+'px;top:'+(e.clientY-p.top-36)+'px'
+  })
+  b.addEventListener('pointerup',e=>{
+   if(!hand||hand.id!==e.pointerId)return
+   const {clientX:x,clientY:y}=e,r=frame.getBoundingClientRect()
+   const drop=hand.drag&&x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom
+   reset()
+   if(drop){e.preventDefault();act(b.dataset.act)}
+  })
+  b.addEventListener('pointercancel',()=>{block=true;reset()})
+  b.addEventListener('lostpointercapture',reset)
+  b.addEventListener('click',e=>{if(block&&e.detail){e.stopPropagation();e.preventDefault()}block=false})
+ }
+}
+function startPathScenes(){
+ if(view.band)return slideNotes()
+ const r=playingPath()
+ if(!r)return
+ const p=D.pathPlan(s,r),q=p.steps[r.i],el=$('#pathTrip'),reduce=reduced()
+ if(r.stage==='play'){
+  pathGestures()
+  if(q.type==='roadside')clearRoadByHand(r,q)
+ }
+ if(r.stage==='look'&&r.id===2&&(!D.narrates(s)||!audioOn||s.mix?.voice===0))playEcho()
+ if(!el||!q&&!(r.stage==='done'&&r.id===0))return
+ const w=D.sky(s)
+ const basic={weather:w,asset:asset('journey'),origin:'',destination:'',variant:r.visit%4,reduce,progress:0}
+ if(r.id===0){
+  const c=r.origin==='walk'?D.cow(s,r.ref):s.cows[0]
+  TripArt.mount(el,{...basic,cow:c,goal:p.path[r.i-1],place:0,finished:r.i>0,walkFrom:Math.max(0,r.i-1)/p.path.length,walkTo:r.i/p.path.length})
+ }else if(q.type==='deliver'||q.type==='roadside'){
+  const n=p.stops.length,move=r.stage==='drive',from=q.stop/n,until=(q.stop+1)/n
+  const seconds=[4.5,3.8,3.2][r.route]+(w.rain||w.snow?1.1:0)
+  const wheel=move?rideControl(el):null
+  const steer=TripArt.mount(el,{...basic,route:p.route,kind:'order',progress:until,preview:move,from,until,seconds,onDrive:wheel?.update,
+   halt:!move,stopAhead:q.type==='roadside',lightsOut:!move&&q.event==='night',
+   label:['Через сад','По мосту','Через город'][r.route]+' · лавка '+(q.stop+1)})
+  if(wheel&&steer)wheel.connect(steer)
+  if(move&&!reduce){
+   sound('drive')
+   GameAudio.motor({from:540*from,to:540*until,duration:seconds})
+  }
+ }
+}
+function songDoor(){
+ return btn('pathMusic',pathToy('bell')+'Сочинить мелодию'+icon('play'),'music-door')
+}
+function songRoom(){
+ const labels=Object.keys(pathMarks),notes=D.pathAlbum(s).song||[]
+ const k=notes.length?'pathFingerSong':'pathBand',keys=labels.map((key,i)=>btn('pathNote:'+key,pathToy(key),'path-pick note-key',false,pathLabel(key)+' звук')).join('')
+ return pathHeader('Моя мелодия',k,'Помним 8 звуков')+
+  '<div class="content path-scene song-room"><div class="path-theatre">'+
+  '<div class="path-picture">'+pathBackdrop({weather:D.sky(s)},null,1)+pathPortrait(2,'path-host')+
+  '<div class="song-strip">'+scoreNotes(notes)+'</div></div></div>'+
+  '<div class="path-instructions"><div class="tale-text">'+btn('speak:'+k,img('guide',''),'book-friend',false,'Повторить')+'<p>'+AnyaLines[k]+'</p></div>'+
+  '<div class="path-answers" style="--options:4">'+keys+'</div></div></div>'+
+  '<div class="bar path-nav">'+btn('pathNote:undo',icon('back')+'Отменить','quiet undo-note',!notes.length,'Убрать последний звук')+
+  btn('playTune',icon('play')+'Слушать','primary play-notes',!notes.length)+'</div>'
+}
+function scoreNotes(seq){
+ const keys=Object.keys(pathMarks)
+ return Array.from({length:8},(_,i)=>i<seq.length?pathToy(keys[seq[i]]):'<i></i>').join('')
+}
+function songAction(id,a){
+ stopEcho();stopCompanion();GameAudio.stopVoice()
+ const clear=()=>panel.querySelectorAll('.note-key').forEach(b=>b.classList.remove('struck'))
+ clear()
+ if(id==='pathNote'){
+  if(!D.tune(s,a))return
+  const undo=a==='undo'
+  if(undo)sound('turn')
+  else pathNote(a)
+  const notes=s.pathsBook.song
+  panel.querySelector('.song-strip').innerHTML=scoreNotes(notes)
+  panel.querySelector('.undo-note').disabled=panel.querySelector('.play-notes').disabled=!notes.length
+  const el=panel.querySelector('.note-key[data-act="pathNote:'+a+'"]')
+  if(el){void el.offsetWidth;el.classList.add('struck')}
+  persist()
+  return
+ }
+ if(id!=='playTune')return
+ let i=0
+ const seq=D.pathAlbum(s).song||[],serial=echoSerial
+ const all=panel.querySelectorAll('.song-strip .path-toy'),keys=panel.querySelectorAll('.note-key')
+ const ring=()=>{
+  if(!view.band||serial!==echoSerial||document.hidden||!root.open)return
+  clear()
+  if(i)all[i-1]?.classList.remove('path-song')
+  if(i>=seq.length)return
+  const k=seq[i]
+  keys[k]?.classList.add('struck')
+  all[i++]?.classList.add('path-song')
+  pathNote(k)
+  echoFrame=setTimeout(ring,595)
+ }
+ ring()
+}
+
+// Revisit a seasonal print without starting a task or touching any counter.
+function shelfAction(id,n){
+ if(view.id!=='fieldBook'||!D.young(s))return
+ const a=D.pathAlbum(s)
+ const has=i=>i>=0&&i<4&&a.seasons.some(v=>v&1<<i)
+ if(id==='pathsCards'){
+  if(!a.visits.some(Boolean))return
+  const now=D.seasonFor(s.day)
+  view.gallery=true;view.period=has(now)?now:[0,1,2,3].find(has)
+  delete view.cardIndex
+ }else if(view.gallery){
+  if(id==='pathsSeason'&&has(n))view.period=n
+  if(id==='pathsShow'&&a.seasons[n]&1<<view.period){view.cardIndex=n;view.reverse=false}
+  if(id==='pathsTurn'&&view.cardIndex!==undefined)view.reverse=!view.reverse
+ }
+ sound('page')
+ pathRender()
+}
+function albumPrint(i,season,small=false){
+ const kept=D.pastCard(s,i,season)||D.pathStamp(D.pathPlan(s,D.makePath(s,i)),{day:s.day,route:i===12?D.pathAlbum(s).roads.findIndex(Boolean):-1})
+ const weather={season,rain:kept.sky===1,snow:kept.sky===2,night:kept.sky===3?1:0}
+ const post=pathPost({id:i,weather,sign:kept.sign},{route:kept.road,print:true})
+ return '<span class="path-picture photo-print frame-done'+(small?' small-view':'')+'">'+post+'</span>'
+}
+function postcards(){
+ const book=D.pathAlbum(s),season=view.period
+ const ids=book.seasons.map((v,i)=>v&1<<season?i:-1).filter(i=>i>=0)
+ const tabs=D.seasons.map((name,i)=>{
+  const n=book.seasons.filter(v=>v&1<<i).length
+  return btn('pathsSeason:'+i,pathToy(['ruby-heart','star','leaf','snow'][i])+'<b>'+name+'</b>','post-season'+(i===season?' chosen':''),!n,name+' · '+n+' открыток')
+ }).join('')
+ return pathHeader('Мои открытки','pathBuddyShelf',D.seasons[season]+' · '+ids.length)+
+  '<div class="content post-wall"><div class="post-periods">'+tabs+'</div>'+
+  '<div class="post-grid">'+ids.map(i=>btn('pathsShow:'+i,albumPrint(i,season,true)+'<b>'+D.pathNames[i]+'</b>','post-thumb')).join('')+'</div></div>'+
+  '<div class="bar path-nav">'+mainBtn('pathsExit',icon('back')+' К приключениям')+'</div>'
+}
+function archivedPath(){
+ const i=view.cardIndex,period=view.period,record=D.makePath(s,i)
+ const p=D.pathPlan(s,record)
+ const kept=D.pastCard(s,i,period)
+ const outside=i===8&&kept?kept.sign==='yogurt'?'pathWorkMilk':'pathOutFood':p.outside
+ const key=view.reverse?outside:'pathTurnCard'
+ const tag=D.seasons[period]+' · '+(kept?'День '+kept.day:pathFriends[i])
+ return pathHeader(D.pathNames[i],key,tag)+
+  '<div class="content path-scene archived-print"><div class="path-theatre">'+
+  btn('pathsTurn',view.reverse?'<span class="print-back">'+pathPortrait(i)+'<b>'+AnyaLines[key]+'</b></span>':albumPrint(i,period),
+    'post-reverse',false,'Перевернуть открытку')+'</div>'+
+   '<div class="path-instructions"><div class="tale-text">'+btn('speak:'+key,img('guide',''),'book-friend',false,'Послушать еще раз')+
+    '<p>'+(view.reverse?'Идея для игры без экрана':AnyaLines[key])+'</p></div></div></div>'+
+   '<div class="bar path-nav">'+btn('pathsExit',icon('back')+'Открытки','quiet')+mainBtn('pathOpen:'+i+':free',icon('play')+' Играть')+'</div>'
+}
+;
 /* game.js */
 // Browser controller. Only this layer connects player input and the simulation clock.
 'use strict'
-const pages={riddle:riddlePage,sampleOffer:pickupPage,discoveries:discoveryPage,kitchen:kitchenPage,power:powerPage,book,parents,stickers,styles,intro,tinyPick,cupPlan,tasting,roadmap,workshop,eveChoice,yard,surplus,neighborsPage,weekResult,tour,ride,cherry,buyers,showcase,reviewPlan,team,outing,showWinner,textFarm,lineView,about,river:riverPage,village,slots,confirmSlot,restore,setup,firstCow,legacy,shop,farm,cow:cowPage,skills,renameCow:renamePage,
+const pages={excursion,fieldBook:pathBookPage,riddle:riddlePage,sampleOffer:pickupPage,discoveries:discoveryPage,kitchen:kitchenPage,power:powerPage,book,parents,stickers,styles,intro,tinyPick,cupPlan,tasting,roadmap,workshop,eveChoice,yard,surplus,neighborsPage,weekResult,tour,ride,cherry,buyers,showcase,reviewPlan,team,outing,showWinner,textFarm,lineView,about,river:riverPage,village,slots,confirmSlot,restore,setup,firstCow,legacy,shop,farm,cow:cowPage,skills,renameCow:renamePage,
  field,mill:millPage,upgrades,build:buildPage,factory,warehouse,lot:lotPage,lab:labPage,staff:staffPage,buy:supplies,
  orders,order:orderPage,logistics,garage,planner,market,competition,cup,spot,fair,contract:contractPage,negotiate,
  mini:miniPage,result:resultPage,weather:weatherPage,event:eventPage,end:endPage,morning,finance,loan,profile,journal,manual,settings,map:directory}
@@ -22310,6 +24369,11 @@ function act(action){
   if(!['plus','minus','view','center'].includes(id))clearJourney()
  }
  switch(id){
+ case 'pathsAlbum':case 'pathsExit':case 'pathOpen':case 'pathOutside':case 'pathReplay':
+ case 'pathsCards':case 'pathsSeason':case 'pathsShow':case 'pathsTurn':
+ case 'pathMusic':case 'playTune':case 'pathNote':case 'pathCount':
+ case 'pathHear':case 'pathBegin':case 'pathReady':case 'pathArrive':case 'pathRoad':case 'pathPick':case 'pathHint':
+  return pathAction(id,a,b)
  case 'riddle':case 'solve':case 'nextPuzzle':case 'hearPuzzle':case 'showClue':case 'finishPuzzle':return puzzleAction(id,a)
  case 'askAnya':return askAnya()
  case 'helpBook':if(view.id==='book')return helpBook();return
@@ -22568,8 +24632,8 @@ function act(action){
  }
  case 'resultNext':return resultNext()
  case 'herdMilk':{
-  const q=D.milkInfo(s).qty
-  return success(D.milk(s),'Молоковоз везет '+q+' л на завод.','milk','farm','+'+q+' л')
+  const q=D.herdHelp(s).qty
+  return success(D.helpMilk(s),'Молоковоз везет '+q+' л на завод.','milk','farm','+'+q+' л')
  }
  case 'buildNow':
   if(success(D.build(s,a),'Бригада начала работу.','tools')){Valley.center(atSite[a],true);sound('wood')}
@@ -22676,7 +24740,7 @@ document.addEventListener('click',e=>{
  if(!button||button.disabled||e.defaultPrevented)return
  GameAudio.unlock()
  const key=button.dataset.act.split(':')[0]
- if(!['audio','speak','speakTask','helloCow','touch','sceneKid','helpBook','askAnya','riddle','solve','hearPuzzle','nextPuzzle','slide','pickMode','mixPart','stickers','toggleSeries','sampleSave','sampleFund'].includes(key))sound('click')
+ if(!['audio','speak','speakTask','helloCow','touch','sceneKid','helpBook','askAnya','pathPick','pathCount','playTune','pathNote','pathHint','pathHear','pathBegin','pathOpen','pathRoad','pathArrive','riddle','solve','hearPuzzle','nextPuzzle','slide','pickMode','mixPart','stickers','toggleSeries','sampleSave','sampleFund'].includes(key))sound('click')
  act(button.dataset.act==='build'&&button.dataset.building?'build:'+button.dataset.building:button.dataset.act)
 })
 root.addEventListener('cancel',e=>{e.preventDefault();closePanel()})
@@ -22737,7 +24801,7 @@ $('#gear').innerHTML=icon('settings')
 for(const name of ['plus','minus','center'])$('[data-act='+name+']').innerHTML=icon(name)
 $('.endturn').innerHTML='Завершить день '+icon('next')
 butterflies()
-vault.open().then(()=>{
+if(!tryAdventures())vault.open().then(()=>{
  const last=vault.records[newest()]?.state
  if(last){audioOn=last.sound;ambienceOn=last.ambient}
  cover()
