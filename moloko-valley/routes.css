@@ -22,6 +22,17 @@ dialog .content .warn,.flag.yellow{background:#fff0c7;color:#805411}
 .supplyKinds small{font-size:.81rem}
 .inventory{display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}
 .product.selected.closed img{filter:none;opacity:.88}
+.inventory .product{flex-direction:column;gap:3px;padding:4px 1px}
+.inventory .product span{top:2px;bottom:auto;padding:3px 4px}
+.inventory .product img{height:48px}
+.pack-name{display:block;max-width:100%;color:#234f3b;font-size:.76rem;letter-spacing:-.02em;line-height:1.2;overflow-wrap:anywhere}
+.inventory .closed .pack-name,.stamp.locked .pack-name{color:#645d50}
+.inventory .selected .pack-name{color:#0d6538}
+@media(max-width:475px){
+ .shelf.inventory{grid-template-columns:repeat(4,minmax(0,1fr))}
+ .inventory .product img{height:40px}
+}
+@media(max-width:365px){.pack-name{font-size:.7rem}}
 .creamery{background-size:100% auto;background-position:center 36%;background-color:#badadc}
 .bottles{height:32%;width:165%;position:absolute;top:1%;left:0;display:flex;align-items:end;animation:conveyor 11s linear infinite;mask-image:linear-gradient(90deg,transparent,#000 5%,#000 90%,transparent)}
 .bottles img{flex:0 0 9.09%;height:87%;min-width:0;width:9.09%;filter:drop-shadow(1px 2px 2px #26425ac9)}

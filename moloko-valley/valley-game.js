@@ -16978,7 +16978,37 @@ function warmIcons(){
   child.decoding='async';child.fetchPriority='low';child.src=asset(id)
  }
 }
-const img=(n,cls='thumb')=>'<img class="'+cls+'" src="'+asset(n)+'" alt="" draggable="false">'
+const img=(n,cls='thumb')=>'<img class="'+cls+'" src="'+asset(n)+'" alt="" draggable="false"'+(/^p\d+$/.test(n)?' data-pack="'+n.slice(1)+'"':'')+'>'
+// No extra requests. These silhouettes are a last resort for a failed product image.
+function sparePack(p){
+ const tint=['#237ab8','#c73754','#c92556','#864c9e','#3365ba','#50a148','#3290ae','#3b79a8','#b86c30','#e38219','#ee8042','#a02b66'][p]
+ if(!tint)return ''
+ const box=[4,9].includes(p),cup=[1,3,6,10,11].includes(p)
+ const outline=box?'M17 7H47V14L55 23V68H9V23L17 14Z':
+  cup?'M6 20H58L51 59Q51 64 45 64H19Q13 64 13 59Z':
+  p===7?'M6 17L12 20H52L58 17V61L52 58H12L6 61Z':
+  'M21 9H43V18Q43 21 48 26Q51 29 51 36V60Q51 68 43 68H21Q13 68 13 60V36Q13 29 16 26Q21 21 21 18Z'
+ const cap=box?'<path d="M9 23H55L47 14H17ZM17 7H47V14H17Z"/>':
+  cup?'<rect x="3" y="14" width="58" height="10" rx="5"/>':
+  p===7?'<path d="M6 18L12 20H52L58 18V27H6Z"/>':
+  '<rect x="19" y="4" width="26" height="9" rx="3"/>'
+ const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 76" width="64" height="76">'+
+  '<ellipse cx="32" cy="68" rx="23" ry="4" fill="#402a0b" opacity=".14"/>'+
+  '<defs><clipPath id="b"><path d="'+outline+'"/></clipPath></defs>'+
+  '<path fill="#fffef5" stroke="#879c95" stroke-width="2" stroke-linejoin="round" d="'+outline+'"/>'+
+  '<g fill="'+tint+'">'+cap+'<g clip-path="url(#b)"><path d="M4 31Q20 24 38 31T60 30V53Q42 59 26 54T4 57Z"/>'+
+  '<path fill="#25425c" opacity=".14" d="M42 12H66V69H25Q50 56 42 12Z"/>'+
+  '<path fill="white" opacity=".4" d="M14 28H21L23 59H19Z"/></g></g>'+
+  '<path fill="white" d="M32 32Q17 51 32 51Q47 51 32 32Z"/><path d="M28 44Q28 47 31 47" fill="none" stroke="'+tint+'" stroke-width="2" stroke-linecap="round"/></svg>'
+ return 'data:image/svg+xml,'+encodeURIComponent(svg)
+}
+document.addEventListener('error',e=>{
+ const el=e.target,p=el.dataset?.pack
+ if(el.tagName!=='IMG'||p===undefined)return
+ delete el.dataset.pack
+ const src=sparePack(+p)
+ if(src)el.src=src
+},true)
 const paths={
  shuffle:'<path d="M3 6h3c5 0 7 12 12 12h3m-3-3 3 3-3 3M3 18h3c1.7 0 3-1.4 4-3m4-6c1.3-1.8 2.5-3 4-3h3m-3-3 3 3-3 3"/>',
  settings:'<path d="m10 2-.64 2.42-1.78 1.02-2.4-.62-2.1 3.62 1.73 1.76v3.61l-1.73 1.76 2.1 3.62 2.4-.62 1.78 1.02L10 22h4l.65-2.41 1.77-1.02 2.4.62 2.1-3.62-1.73-1.76V10.2l1.73-1.76-2.1-3.62-2.4.62-1.77-1.02L14 2Z"/><circle cx="12" cy="12" r="3.4"/>',
@@ -17046,8 +17076,11 @@ const weatherIcon=c=>c.snow?icon('snow'):c.rain?icon('rain'):c.night>.55?icon('n
 function picker(n,max=30,unit='ящ.'){
  return `<div class="amount">${btn('less',icon('minus'),'square',n<=1,'Уменьшить количество')}<b>${n} ${unit}</b>${btn('more',icon('plus'),'square',n>=max,'Увеличить количество')}${btn('max:'+max,'Все','link',max<1)}</div>`
 }
+// A visible short label stays useful even while artwork is arriving or offline.
+const shelfNames=['Молоко','Клубника','Актимуно','Десерт','Сливки','Кефир','Сметана','Творог','Ряженка','Актуаль','Персик','Вишня']
+const shelfPack=i=>img('p'+i,'')+'<strong class="pack-name">'+safe(shelfNames[i]||pr(i).name)+'</strong>'
 function shelf(ids,p,action,locked=false){
- return '<div class="shelf inventory">'+ids.map(i=>btn(action+':'+i,img('p'+i,'')+(locked&&!s.recipes.includes(i)?'<span>'+icon('lock')+'</span>':D.stock(s,i)?'<span>'+D.stock(s,i)+'</span>':''),'product '+(p===i?'selected ':'')+(!s.recipes.includes(i)?'closed':''),false,pr(i).name+' · '+pr(i).brand)).join('')+'</div>'
+ return '<div class="shelf inventory">'+ids.map(i=>btn(action+':'+i,shelfPack(i)+(locked&&!s.recipes.includes(i)?'<span>'+icon('lock')+'</span>':D.stock(s,i)?'<span>'+D.stock(s,i)+'</span>':''),'product '+(p===i?'selected ':'')+(!s.recipes.includes(i)?'closed':''),false,pr(i).name+' · '+pr(i).brand)).join('')+'</div>'
 }
 const fieldInput=(id,label,value,len=28)=>`<label>${label}<input type="text" autocomplete="off" id="${id}" value="${escapeValue(value)}" maxlength="${len}" placeholder="${safe(value)}"></label>`
 const pictureCow=(c,state='idle',className='')=>`<canvas class="portrait-cow ${className}" data-cow="${c.id}" data-breed="${c.breed}" data-coat="${c.coat}" data-state="${state}" aria-hidden="true"></canvas>`
@@ -19818,7 +19851,7 @@ function tasting(){
   const r=s.reviews?.[i],open=s.recipes.includes(i),top=r?.quality>=92
   const mark=r?(top?'★ ':'')+r.quality:open?'На пробу':icon('lock')
   const style=(i===p?' selected':'')+(r?top?' gold':' tasted':open?'':' locked')
-  return btn('tasting:'+i,img('p'+i,'')+'<b>'+mark+'</b>','stamp'+style,false,article(i)+(r?', оценка '+r.quality:open?', без оценки':', рецепт закрыт'))
+  return btn('tasting:'+i,shelfPack(i)+'<b>'+mark+'</b>','stamp'+style,false,article(i)+(r?', оценка '+r.quality:open?', без оценки':', рецепт закрыт'))
  }).join('')
  const track=s.tips.includes('tasteQuest')
  const reminder=gold===D.products.length||!s.buildings.lab?'':btn('watchTasting',icon(track?'check':'star')+(track?'Аня напомнит о пробе':'Собирать золото с Аней'),'quiet cup-watch'+(track?' selected':''))+

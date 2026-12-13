@@ -4,7 +4,8 @@
 .blend-name>b,.blend-name>div>b{font-size:1.16rem}
 .blend-name>div{min-width:0;display:grid;gap:4px}
 .bench-letter p{margin:3px 0 6px}
-.bench-letter strong{color:#88440c}
+.bench-letter strong{display:block;color:#88440c}
+.bench-letter>small{display:block;margin-top:5px}
 .blend-name .sample-cup{flex:none;width:83px}
 .sample-cup{display:block;height:auto;width:clamp(76px,23vw,106px)}
 .mix-tray,.sample-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}

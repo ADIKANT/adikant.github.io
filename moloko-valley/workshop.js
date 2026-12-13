@@ -231,7 +231,7 @@ function tasting(){
   const r=s.reviews?.[i],open=s.recipes.includes(i),top=r?.quality>=92
   const mark=r?(top?'★ ':'')+r.quality:open?'На пробу':icon('lock')
   const style=(i===p?' selected':'')+(r?top?' gold':' tasted':open?'':' locked')
-  return btn('tasting:'+i,img('p'+i,'')+'<b>'+mark+'</b>','stamp'+style,false,article(i)+(r?', оценка '+r.quality:open?', без оценки':', рецепт закрыт'))
+  return btn('tasting:'+i,shelfPack(i)+'<b>'+mark+'</b>','stamp'+style,false,article(i)+(r?', оценка '+r.quality:open?', без оценки':', рецепт закрыт'))
  }).join('')
  const track=s.tips.includes('tasteQuest')
  const reminder=gold===D.products.length||!s.buildings.lab?'':btn('watchTasting',icon(track?'check':'star')+(track?'Аня напомнит о пробе':'Собирать золото с Аней'),'quiet cup-watch'+(track?' selected':''))+
