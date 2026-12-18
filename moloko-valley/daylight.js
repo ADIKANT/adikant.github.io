@@ -60,7 +60,7 @@ function powerAction(id,value){
  if(!D.expert(s))return
  if(id==='power'){
   const later=value==='next'
-  return show('power',{later,key:(later?s.nextGrid:s.today.grid)||'flat',p:view.p??0,n:view.n||1,select:!!view.select})
+  return show('power',{later,key:(later?s.nextGrid:s.today.grid)||'flat',p:view.p??0,n:view.n||1,select:!!view.select,forOrder:view.forOrder})
  }
  if(view.id!=='power')return
  if(id==='tariff'&&D.tariffs.includes(value))return update({key:value,wait:undefined})
@@ -89,7 +89,15 @@ function powerAction(id,value){
   toast(msg,'sun')
  }
 }
-function powerPage({later,key,p,n,select,wait}){
+function deadlineNote(w){
+ if(!w)return ''
+ const line=w.needed?'Начать розлив не позже '+eta(w.latest)+'. ':'Повторный выпуск не нужен. '
+ const arrival=w.slack<0?'Опоздание на '+(-w.slack)+' мин.':'После рейса в запасе '+w.slack+' мин.'
+ return note('<b>'+stores(w.store).name+', '+dayText(w.until).toLowerCase()+' до 22:00.</b> '+line+
+  (w.trial?'Самовывоз. ':'Наемная машина по шоссе. ')+arrival+
+  (w.why?' Расчет по времени. '+w.why:'')+(w.until>s.day?' На завтра это прогноз.':''),w.slack<0?'warn':'')
+}
+function powerPage({later=false,key,p,n,select,wait,forOrder,example}){
  const day=s.day+Number(later),locked=!!s.today.made
  const a=D.tariffInfo(s,key,p,n,select),morning=later?0:a.minute
  const now=D.tariffQuote(s,key,morning,day)
@@ -106,7 +114,7 @@ function powerPage({later,key,p,n,select,wait}){
    (key===k?icon('check'):x.why?icon('lock'):''),'trip-option '+(key===k?'selected':''),!!x.why)
  }).join('')
  const times=later?[0,180,300,480,600,765]:D.gridTimes(s)
- const waiting=wait&&!later&&D.gridAhead(s,key,p,n,select,wait)
+ const waiting=wait&&!later&&D.gridAhead(s,key,p,n,select,wait,forOrder)
  const cheap=!later&&!waiting&&D.cheaperSlot(s,key,p,n,select)
  const offer=cheap?line('sun',formatTime(cheap.minute)+' · на '+rub(cheap.save)+' дешевле',
   'Розлив за '+num(cheap.fee)+' вместо '+num(a.fee)+' ₽. На складе к '+eta(cheap.finish)+'.',
@@ -117,7 +125,7 @@ function powerPage({later,key,p,n,select,wait}){
   row('<b>Начать в '+formatTime(waiting.grid.minute)+'</b>',flag(rub(waiting.grid.fee)))+
   small(extra<0?'Дешевле на '+rub(-extra)+' по сравнению с запуском сейчас.':extra?'Дороже на '+rub(extra)+' по сравнению с запуском сейчас.':'Цена не изменится.')+
   (waiting.why?note(waiting.why,'warn'):small('Партия будет на складе к '+eta(waiting.finish)+'. '+(waiting.finish>=s.day*840?'Сегодня отправить не успеете.':'До вечера останется '+(s.day*840-waiting.finish)+' мин. Проверьте, хватит ли на рейс.')))+
-  small('Нажмите «Дождаться», чтобы перевести часы. '+(waiting.pending?'Начатые дела продолжатся. ':'')+
+  deadlineNote(waiting.window)+waitSummary(waiting.changes,true)+small('Нажмите "Дождаться", чтобы перевести часы. '+(waiting.pending?'Начатые дела продолжатся. ':'')+
     (waiting.auto?'Помощники запустят еще '+plural(waiting.auto)+'. ':'')+'Розлив этой партии подтвердите отдельно.')+'</div>':''
  const schedule=times.map(m=>{
   const z=D.tariffQuote(s,key,m,day),w=D.climate(s,m,day)
@@ -132,12 +140,12 @@ function powerPage({later,key,p,n,select,wait}){
   (current?small('Первая партия закрепила тариф до вечера. Можно выбрать время или тариф на завтра.'):'')+
   (later?small('Пример для одного ящика в 08:00. После события погода и цены могут измениться.'):row('<b>'+plural(n)+' · '+pr(p).name+'</b>',flag(formatTime(morning))))+
   (current?row('<b>Тариф · '+gridNames[key]+'</b>',flag('До вечера')):'<div class="grid-choices">'+chooser+'</div>')+
-  offer+tip(explain[key])+
+  (!later&&!waiting?deadlineNote(D.launchWindow(s,p,n,select,forOrder)):'')+offer+tip(explain[key])+
   (!later?card(count('Базовый розлив',rub(a.regular)),count('С тарифом',rub(a.fee)),small('Включая ваши запасы сырья для цеха. Цена розлива не опустится ниже 35 ₽ за ящик.')):'')+
   (key==='flat'?'':'<h2>Разница в цене за ящик</h2>'+
    small((later?'':'Выберите время для сравнения. ')+ 'Минус означает скидку. Аренда в таблицу не входит.')+
    '<div class="energy-slots">'+schedule+'</div>'+preview)+
   link('weather','Посмотреть солнце и облака'),
-  btn('back','Назад')+(waiting?mainBtn('waitGrid','Дождаться '+formatTime(wait),!!waiting.why):current?
+  btn('back',example?'Пропустить':'Назад')+(waiting?mainBtn('waitGrid','Дождаться '+formatTime(wait),!!waiting.why):current?
    mainBtn('gridTime:next','На завтра'):mainBtn('saveGrid',later?'На завтра':'Выбрать тариф',!!now.why)),'Эксперт · день '+day)
 }

@@ -9,6 +9,18 @@
 <link rel="icon" href="assets/icon-cow.webp">
 <link rel="preload" href="assets/nunito-lat.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="assets/nunito-cyr.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+/* The fallback has to work without the requested stylesheet. */
+#styleNotice{display:none}
+html[data-style-wait] body{margin:0;background:#18593e}
+html[data-style-wait] body>:not(#styleNotice){display:none!important}
+html[data-style-wait] #styleNotice{display:grid;box-sizing:border-box;place-items:center;min-height:100vh;min-height:100dvh;padding:20px;font:17px/1.45 system-ui,sans-serif}
+#styleNotice section{box-sizing:border-box;width:min(100%,360px);background:#fffdf2;color:#123e30;border-radius:22px;padding:24px;text-align:center}
+#styleNotice strong{display:block;font-size:1.3em}
+#styleNotice p{margin:12px 0 0}
+#styleNotice a{display:block;padding:13px;background:#127440;color:white;border-radius:12px;font-weight:700;margin-top:16px}
+html[data-style-wait="loading"] #styleNotice .failed,html[data-style-wait="failed"] #styleNotice .loading-style{display:none}
+</style>
 <script data-boot>
 // Only retry resource failures, never run an already executed game again.
 document.addEventListener('error',event=>{
@@ -17,10 +29,12 @@ document.addEventListener('error',event=>{
  if(!(script&&file.getAttribute('src')?.startsWith('valley-game.js?')||
    file?.tagName==='LINK'&&file.getAttribute('href')?.startsWith('valley-game.css?')))return
  const retry=Number(file.dataset.retry||0)
+ if(!script)document.documentElement?.setAttribute('data-style-wait',retry>=2?'failed':'loading')
  if(retry>=2)return
  const resume=()=>setTimeout(()=>{
   const copy=script?document.createElement('script'):file.cloneNode(false)
   if(script){copy.defer=true;copy.src=file.getAttribute('src')}
+  else copy.onload=()=>document.documentElement?.removeAttribute('data-style-wait')
   copy.dataset.retry=String(retry+1)
   file.replaceWith(copy)
  },retry===0?470:1500)
@@ -28,10 +42,18 @@ document.addEventListener('error',event=>{
  else resume()
 },true)
 </script>
-<link rel="stylesheet" href="valley-game.css?v=3.6.0.422be433bccf">
-<script defer src="valley-game.js?v=3.6.0.4ea2a20db9c8"></script>
+<link rel="stylesheet" href="valley-game.css?v=3.7.0.8ea8150fadef">
+<script defer src="valley-game.js?v=3.7.0.4cd27b2fa732"></script>
 </head>
 <body>
+<div id="styleNotice" role="status">
+ <section>
+  <svg aria-hidden="true" width="52" height="56" viewBox="0 0 52 56"><path fill="#b2dfef" stroke="#195944" stroke-linejoin="round" stroke-width="3" d="M26 3C22 12 7 24 7 34a19 19 0 0 0 38 0C45 24 30 12 26 3Z"/><path d="M15 35q1 8 9 10" fill="none" stroke="#fff" stroke-linecap="round" stroke-width="5"/></svg>
+  <strong>Молочная долина</strong>
+  <p class="loading-style">Загружаем оформление еще раз.</p>
+  <div class="failed"><p>Не удалось загрузить игру. Проверьте подключение и обновите страницу. Данные сайта очищать не нужно.</p><a href="">Обновить страницу</a></div>
+ </section>
+</div>
 <section id="welcome" aria-label="Главное меню">
  <picture class="vista"><source media="(max-aspect-ratio: 4/5)" srcset="assets/dawn.webp"><img src="assets/welcome.webp" alt="" fetchpriority="high"></picture>
  <canvas id="flights" aria-hidden="true"></canvas>
@@ -86,6 +108,7 @@ document.addEventListener('error',event=>{
    <button class="tile circle focus" data-act="center" aria-label="Центрировать карту"></button>
    <button class="tile circle focus" data-act="view" aria-label="Скрыть интерфейс" id="view"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3.4"/></svg></button>
   </div>
+  <button id="saveWarning" type="button" data-act="settings" hidden></button>
   <div id="enroute"></div>
   <footer>
     <div class="task-host"><button id="task" class="tile" data-act="guide"></button><button type="button" id="taskAudio" class="voice-control" data-act="speakTask" aria-label="Послушать Аню"></button></div>

@@ -169,7 +169,7 @@ function weekResult({index=0}){
  const l=s.league,y=l?.recent[index]
  if(!y)return cup()
  return sheet('Итоги кубка','trophy',
-  line('p'+y.p,article(y.p),'Дни '+(y.until-6)+'–'+y.until)+podium(y,true)+
+  line('p'+y.p,article(y.p),'Дни '+(y.until-6)+'–'+y.until)+podium(y,true)+(D.adult(s)?nextVictory()+repeatDoor():'')+
   (s.replay&&y.until===28?revengeDoor():'')+
   small('Равные продажи дают одно место. На пьедестале показаны три хозяйства с наибольшими продажами. Опыт начисляется утром.'),
   btn('back','Назад')+mainBtn('cup','Текущая неделя'),'Неделя '+(1+Math.floor((y.until-21)/7)))

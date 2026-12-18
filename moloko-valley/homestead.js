@@ -20,18 +20,22 @@ const DairyHome=D=>{
  // No re-rolling on refresh. A main story gets the morning to itself.
  function nextVisit(s){
   const day=s.day
-  if(s.visit?.day!==day)delete s.visit
+  if(s.visit&&s.visit.day!==day){s.lastGuest=s.visit.who;delete s.visit}
   if(day<4||day<(s.nextVisit||4)||s.story?.chosen===null||!s.total.ship)return
   const seed=x=>D.roll(s.seed,day,x,8801)
   const eligible=visitTypes.filter(k=>k!==s.lastVisit&&(k!=='cow'||day>=7&&!s.movingCow&&s.cows.length>1&&(s.away?.length||0)<12))
   const type=eligible[floor(seed(2)*eligible.length)]
-  const v={type,day,who:floor(seed(7)*locals.length),taken:false}
+  const recent=s.lastGuest
+  const guests=locals.map((_,i)=>i).filter(i=>i!==recent)
+  const who=guests[floor(seed(7)*guests.length)]
+  const v={type,day,who,taken:false}
+  if(s.met?.[who])v.lastDeal=s.met[who]
   if(type==='cow'){
    const c=s.cows[floor(seed(8)*s.cows.length)]
    v.id=c.id
    v.price=round(D.breeds[c.breed].cost*(.69+seed(9)*.12+.03*(D.cowLevel(c)-1)+c.trust*.0006))
   }
-  s.visit=v;s.lastVisit=type;s.nextVisit=day+3+floor(seed(3)*3)
+  s.visit=v;s.lastGuest=who;s.lastVisit=type;s.nextVisit=day+3+floor(seed(3)*3)
  }
  const gift=(s,type)=>s.visit?.type===type&&s.visit.day===s.day&&s.visit.taken
  function moveOffer(s){
@@ -63,6 +67,7 @@ const DairyHome=D=>{
    D.job(s,'feed',qty+' кг от соседей',18,{kind:'feed',qty,cost,quality:96,origin:'field'})
   }
   v.taken=true
+  if(v.type!=='cow')(s.met??={})[v.who]={type:v.type,day:s.day}
   D.note(s,'Соседи из хозяйства «'+locals[v.who].farm+'» приняли ответ.','journal')
   return true
  }
@@ -153,10 +158,10 @@ const DairyHome=D=>{
   const missing=max(0,o.q-ready-waiting)
   return {ready,held,waiting,missing,at,job,litres:missing*D.products[o.p].raw}
  }
- function rawQuote(s,n=1){
+ function rawQuote(s,n=1,release=false){
   const total=D.raw(s),hold=rawHold(s),extra=gift(s,'raw'),sold=s.today.rawSold||0
-  const daily=20+floor(D.roll(s.seed,s.day,404)*4)*10+(extra?55:0),free=max(0,total-hold),cap=min(free,max(0,daily-sold))
-  const why=s.day<2||!s.total.ship?'Сначала доставьте первый заказ':!total?'В танке пока нет молока':!free?'Это молоко нужно для принятых заказов':
+  const daily=20+floor(D.roll(s.seed,s.day,404)*4)*10+(extra?55:0),free=max(0,total-hold),cap=min(release?total:free,max(0,daily-sold))
+  const why=s.day<2||!s.total.ship?'Сначала доставьте первый заказ':!total?'В танке пока нет молока':!release&&!free?'Это молоко нужно для принятых заказов':
     sold>=daily?'Сегодня соседи уже набрали молока':!Number.isInteger(n)||n<1||n>cap?'Выберите от 1 до '+cap+' л':''
   const pick=D.take(s,-1,max(1,min(total,Number.isInteger(n)?n:1)))
   // Even a loyal wholesaler with a bulk discount cannot arbitrage a same-day pickup.
@@ -164,8 +169,8 @@ const DairyHome=D=>{
   const unit=max(1,min(floor(ceiling*.87),round(s.rawIdx*(21+3*D.roll(s.seed,s.day,439)+((pick.quality||90)-90)*.17+(extra?4:0)))))
   return {unit,cap,free,hold,sold,daily,total,why,n,value:unit*n,cost:pick.cost}
  }
- function sellRaw(s,n){
-  const q=rawQuote(s,n)
+ function sellRaw(s,n,release=false){
+  const q=rawQuote(s,n,release)
   if(q.why)return false
   const batch=D.take(s,-1,n,true)
   s.today.rawSold=q.sold+n;s.today.rev+=q.value;s.today.cogs+=batch.cost

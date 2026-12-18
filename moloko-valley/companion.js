@@ -12,8 +12,55 @@ function afterStory(f,delay=530){
   if(token===companionToken&&root.open&&view===at&&!document.hidden&&audioOn&&!GameAudio.reading())f()
  },delay)
 }
+// Dynamic tasks use the device's local Russian voice. Never read the
+// recorded food explanation while the player is still solving the riddle.
+function spokenWorkshop(v){
+ const a=foodLibrary.notes[v.curd?12:v.p]
+ if(v.hint)return v.hint
+ if(!v.part)return useCase(v)?D.situation(s,v.p).prompt:a[1]
+ if(v.part===1&&v.done<3&&!v.curd&&D.adult(s)&&D.attempts(s,v.p)>0)return 'Восстановите пропущенный шаг. Выберите действие для пропуска.'
+ if(v.part===1)return v.done===3?'Все готово. Можно продолжать.':v.done?'Какой шаг следующий?':'Какой этап идет первым?'
+ if(v.part===2&&v.curd)return 'Из творога можно сделать сырок, а из сыворотки напиток. В лаборатории за опыт ничего не списали.'
+ if(v.part===2)return 'Для опыта все есть. Закупку можно пропустить.'
+ const q=D.prototypes(s,v.p,v.track)
+ if(v.part===3)return q.brief
+ return q.reason+' Можно завершить без оплаты или проверить условия исследования.'
+}
+function voiceHint(state=''){
+ const status=root.open?panel.querySelector('#voiceStatus'):null
+ const disabled=state==='muted'
+ const text=disabled?'Голос выключен.':state?'Голос пока недоступен.':''
+ if(status){status.hidden=!text;status.textContent=text}
+ const area=root.open?panel:mapScreen
+ area.querySelectorAll('.silent-cue').forEach(b=>b.classList.remove('silent-cue'))
+ const control=root.open?panel.querySelector('.voice-control'):$('#taskAudio')
+ if(control)control.title=text||'Послушать Аню'
+ if(!root.open&&s){
+  const label=$('#task .mission small')
+  if(label&&text){
+   label.dataset.before??=label.textContent
+   label.textContent=text
+  }else if(label?.dataset.before)label.textContent=label.dataset.before
+ }
+ if(!text||disabled)return
+ const kid=newVisit()?draft&&D.young(draft):s&&D.young(s)
+ if(!kid)return
+ const choice=view.id==='intro'?'.tale-stop.here':view.id==='workshop'&&!view.revealed&&(!view.part&&!view.found||view.part===1&&view.done<3)?'[data-act="labClue"]':
+  view.id==='book'?'.tiny-target,.take-step,.book-action:not(:disabled)':'.take-step,.bar .primary:not(:disabled)'
+ const target=root.open?panel.querySelector(choice):$('#task')
+ target?.classList.add('silent-cue')
+}
 function readForKids(k,target='speak:'+k,force=false){
  const current=view
+ if(current.id==='workshop'){
+  const waiting=!view.part&&!view.found||view.part===1&&view.done<3
+  if(D.adult(s)||waiting&&!view.revealed)
+   return GameAudio.speak(k,spokenWorkshop(view),target,null,force,null,D.adult(s))
+ }
+ if(current.id==='kitchen'&&D.adult(s))
+  return GameAudio.speak(k,kitchenPrompt(current),target,null,force,null,true)
+ if(current.id==='mini'&&activity?.instruction)
+  return GameAudio.speak(k,activity.instruction,target,null,force,null,true)
  if(current.id==='excursion'||current.id==='fieldBook'&&view.band)return spokenTrail(k,target,force)
  if(current.id==='book')panel.querySelector('.puzzle-door')?.classList.remove('invite')
  if(current.id==='styles'&&k==='choosePlay'){
@@ -37,7 +84,7 @@ function readForKids(k,target='speak:'+k,force=false){
    if(s.booklet?.page==='recipe')GameAudio.speak('pathShareFood','',target)
   }),force)
  }
- if(current.id==='book'&&s?.booklet?.page==='star'&&s.day>1&&D.narrates(s)){
+ if(current.id==='book'&&!current.gift&&s?.booklet?.page==='star'&&s.day>1&&D.narrates(s)){
   return GameAudio.speak(k,'',target,()=>afterStory(()=>{
    if(s.day%3===0){
     const friend=panel.querySelector('.path-to-book')
@@ -106,8 +153,8 @@ function puzzleVoice(v){
 }
 function openPuzzle(round){
  if(!s?.booklet||s.booklet.page!=='star')return
- const content=D.littlePuzzle(s,round,audioOn&&GameAudio.canPlay())
- show('riddle',{round,...content},true)
+ const canHear=audioOn&&GameAudio.canPlay(),content=D.littlePuzzle(s,round,canHear)
+ show('riddle',{round,canHear,...content},true)
  if((!D.narrates(s)||s.mix?.voice===0)&&content.listen)playPuzzle(false)
 }
 function revealPuzzle(v){
@@ -129,9 +176,9 @@ function playPuzzle(say){
 }
 function puzzleAction(id,k){
  if(!s?.booklet||s.booklet.page!=='star')return
- if(id==='riddle'&&view.id==='book')return openPuzzle(0)
+ if(id==='riddle'&&view.id==='book')return openPuzzle(s.booklet.puzzles||0)
  if(view.id!=='riddle')return
- if(id==='nextPuzzle'&&view.done)return openPuzzle(view.round+1)
+ if(id==='nextPuzzle'&&view.done)return openPuzzle(s.booklet.puzzles||0)
  if(id==='finishPuzzle'){
   view={id:'book'}
   return bookTouch('star','star')
@@ -149,7 +196,8 @@ function puzzleAction(id,k){
   else if(D.narrates(s))autoRead('guessAgain')
   return
  }
- sound('chime')
+ if(!D.solveRiddle(s,view.round,view.canHear,k))return
+ persist();sound('chime')
  show('riddle',{...view,done:true},true)
 }
 function puzzleDoor(){
@@ -308,7 +356,7 @@ function juniorShop(breed,coat,name){
  const r=D.breeds[breed],left=s.cash-selected.price,food=D.feedNeed(s)+r.feed
  return sheet('Ярмарка буренок','cow',
   '<div class="fair-list">'+cards+'</div>'+
-  (selected.why?whyNote(selected.why):row('<b>'+r.name+'</b>','<b>Останется '+rub(left)+'</b>'))+
+  small(breedAdvice(breed))+(selected.why?whyNote(selected.why):row('<b>'+r.name+'</b>','<b>Останется '+rub(left)+'</b>'))+
   metrics(['Молоко',r.yieldL+' л'],['Жирность',num(r.fat)+'%'],['Корм',r.feed+' кг'])+
   (!selected.why?small('На все стадо нужно '+food+' кг корма. В запасе '+num(s.feed)+' кг.'):'')+
   nicknameInput(name)+row(btn('coat','Другой окрас'),link('fullDetails','Сравнить породы')),
@@ -397,6 +445,10 @@ function labCompare(proto,z){
 }
 function workshopCue(v,cue){
  const {p,part,track:k,found,done,curd,sample}=v
+ if(!v.revealed&&(!part&&!found||part===1&&done<3)){
+  const start=part===0?'.food-options':'.recipe-deck'
+  return cue(v.hint?'guessAgain':!part?'pathHint':done?'pathFindNext':'stage',v.hint?'.recipe-hint':start)
+ }
  if(part===0)return found?cue('labNext'):cue(curd?'curd':'food'+p,'[data-act="labPick:0"]')
  if(part===1)return done===3?cue('labNext'):cue(labActions[curd?12:p][done],'[data-act="labStep:'+done+'"]')
  if(curd)return cue('juniorBack')
@@ -404,8 +456,7 @@ function workshopCue(v,cue){
  const recipe=D.prototypes(s,p,k)
  if(part===3){
   if(sample===-1)return cue(recipe.expected===-1?'labTie':({cost:'labPrice',life:'labLife',quality:'labQuality'})[recipe.aim],'.samples')
-  const right=recipe.expected===-1||recipe.expected===sample
-  return right?cue('labWinner'):cue('labMiss','[data-act="tasteTest:'+recipe.expected+'"]')
+  return cue('labNext')
  }
  return cue(recipe.a.why?'labNeed':'labFund')
 }
@@ -430,7 +481,7 @@ function wishVoice(state,arrived=false){
  if(state.day===1)return 'tinyStar'
  if(state.day===littleCards.length)return 'allCards'
  if(asked===p)return ({0:'loveBottle',1:'loveBerry',10:'prizePeach',11:'loveCherry'})[p]
- return ({1:'fruitDay',10:'peachDay',11:'cherryDay'})[p]||(state.day>littleCards.length?'milkAgain':'tinyThanks')
+ return ({1:'fruitDay',10:'peachDay',11:'cherryDay'})[p]||(state.day>=3?'milkAgain':'tinyThanks')
 }
 function littleRequest(p){
  const pic=p===0?'bottle':fruitFor(p)

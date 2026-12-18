@@ -22,7 +22,13 @@ const GameAudio=(()=>{
  function buffer(k){
   if((retryAfter.get(k)||0)>Date.now())return Promise.resolve(null)
   if(!decoded.has(k)){
-   const promise=bytes(k).then(a=>new Promise((resolve,reject)=>ac.decodeAudioData(a,resolve,reject))).catch(()=>{decoded.delete(k);retryAfter.set(k,Date.now()+18000);return null})
+   const promise=bytes(k).then(data=>{
+    // Some WebKit builds can play AAC in the native player but cannot
+    // decode it in Web Audio. Keep only the current sentence until decoded.
+    const clip=k.startsWith('anya-')&&typeof Blob!=='undefined'?new Blob([data],{type:'audio/mp4'}):null
+    return new Promise((resolve,reject)=>{ac.decodeAudioData(data,resolve,reject)?.catch(reject)})
+     .catch(e=>{if(clip)return {clip};throw e})
+   }).catch(()=>{decoded.delete(k);retryAfter.set(k,Date.now()+18000);return null})
    decoded.set(k,promise)
   }
   return decoded.get(k)
@@ -432,42 +438,89 @@ const GameAudio=(()=>{
   if(!narrating)return
   const last=narrating;narrating=null
   if(last.node)try{last.node.source.stop()}catch{}
-  if(last.os)window.speechSynthesis?.cancel()
+  if(last.timer)clearTimeout(last.timer)
+  if(last.os)try{window.speechSynthesis?.cancel()}catch{}
   speechState(false)
  }
  function localVoice(){
   try{return window.speechSynthesis?.getVoices().find(v=>v.localService&&/^ru(?:-|_)/i.test(v.lang))}catch{}
  }
- async function speak(k,exact='',target='speak:'+k,finished=null,replace=false,unavailable=null){
+ function playSentence(clip,id,end,fallback){
+  if(!window.Audio||!ac?.createMediaElementSource||!window.URL?.createObjectURL)return fallback()
+  const player=new Audio()
+  let url,source,stall,closed=false
+  const stop=()=>{
+   if(closed)return
+   closed=true;clearTimeout(stall)
+   player.onerror=player.onended=player.onplaying=null
+   player.pause()
+   source?.disconnect()
+   player.removeAttribute('src')
+   if(url)URL.revokeObjectURL(url)
+  }
+  const fail=()=>{
+   if(closed)return
+   stop()
+   if(id===shortToken&&narrating){narrating.node=null;fallback()}
+  }
+  try{
+   narrating.node={source:{stop}}
+   url=URL.createObjectURL(clip)
+   player.onended=()=>{stop();end(true)}
+   player.onerror=fail
+   player.onplaying=()=>clearTimeout(stall)
+   stall=setTimeout(fail,6000)
+   player.src=url
+   // Keep the same voice volume, master mute and foreground policy.
+   source=ac.createMediaElementSource(player)
+   source.connect(channels.voice)
+   player.play()?.catch(fail)
+  }catch{fail()}
+ }
+ async function speak(k,exact='',target='speak:'+k,finished=null,replace=false,unavailable=null,exactOnly=false){
   if(narrating){
    const same=narrating.target===target&&narrating.k===k&&!replace
    stopVoice()
    if(same)return
   }
   if(!AnyaLines[k])return
-  if(!audioOn||!volume('voice')){toast('Включите звук и голос в настройках.','guide');return}
+  if(!audioOn||!volume('voice')){voiceHint('muted');return}
+  voiceHint()
   unlock()
   const id=++shortToken
   narrating={k,target};speechState(true)
   const end=(played=false)=>{
-   if(id!==shortToken)return
+   if(id!==shortToken||!narrating)return
+   if(narrating.timer)clearTimeout(narrating.timer)
    narrating=null;speechState(false)
-   if(audioOn&&!document.hidden)(played?finished:unavailable)?.()
+   if(audioOn&&!document.hidden){
+    if(!played)voiceHint('unavailable')
+    ;(played?finished:unavailable)?.()
+   }
   }
   const fallback=()=>{
    if(id!==shortToken||!audioOn||document.hidden||!volume('voice')){end();return}
    const v=localVoice()
-   if(v&&window.SpeechSynthesisUtterance){
+   if(!v||!window.SpeechSynthesisUtterance)return end()
+   try{
     const msg=new window.SpeechSynthesisUtterance(exact||AnyaLines[k])
     msg.lang='ru-RU';msg.voice=v;msg.volume=volume('voice');msg.rate=.92
     msg.onend=()=>end(true);msg.onerror=()=>end(false);narrating.os=true
+    narrating.timer=setTimeout(()=>{
+     if(id!==shortToken||!narrating?.os)return
+     end()
+     try{window.speechSynthesis.cancel()}catch{}
+    },Math.max(6500,msg.text.length*155))
     window.speechSynthesis.speak(msg)
-   }else{end();toast(AnyaLines[k],'guide',true)}
+   }catch{end()}
   }
-  if(!ac||exact&&localVoice()){fallback();return}
+  if(!ac||exactOnly||exact&&localVoice()){fallback();return}
+  if(!replace)retryAfter.delete('anya-'+k)
   const track=await buffer('anya-'+k)
   decoded.delete('anya-'+k)
   if(id!==shortToken)return
+  if(document.hidden||!audioOn||!volume('voice')){end();return}
+  if(track?.clip)return playSentence(track.clip,id,end,fallback)
   const node=play(track,'voice',1)
   if(!node){fallback();return}
   narrating.node=node

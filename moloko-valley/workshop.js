@@ -38,9 +38,10 @@ const foodLibrary=(()=>{
 function labInvitation(p){
  const pending=s.orders.find(o=>o.p===p&&o.trial)
  const review=s.reviews?.[p],feedback=review&&review.quality>=92
- return line('lab','Как это делают?','Опыт с Аней · 1–2 минуты. Первые шаги бесплатны.','workshop:'+p,flag('Открыть'))+
+ return line('lab','Как это делают?','Пять шагов с Аней. Сравнение образцов бесплатно.','workshop:'+p,flag('Открыть'))+
   kitchenDoor(p)+
   (p===7?'<div class="dessert-door">'+ingredient(5)+btn('curd','Из творога в сырок · попробовать','link')+'</div>':'')+
+  (s.debuts?.includes(p)?small('Лавка дождется следующего подходящего дня. Утром проверьте место на линии и на складе.'):'')+
   (pending?line('truck','Новинка для «Доброй лавки»','Доставьте 1 ящик до вечера, чтобы получить отзыв.','order:'+pending.id,flag('На пробу','yellow')):'')+
   (review?card(row('<b>Отзыв из лавки</b>',flag('День '+review.day)),
     small(feedback?'«Покупателям понравилось! Хотим такое же качество в следующий раз».':'«Уже неплохо! Если привезете партию с оценкой от 92, о новинке узнает больше покупателей».'),
@@ -52,13 +53,12 @@ function workshopStart(p,curd=false){
 }
 function foodDeck(items,phase){
  const salt=view.curd?12:view.p
- const sorted=items.map((x,i)=>({x,i,n:D.roll(s.seed,s.day,salt,phase,i,4092)})).sort((a,b)=>a.n-b.n)
- if(phase===1&&sorted.every((x,i)=>x.i===i))sorted.push(sorted.shift())
- return sorted
+ const order=phase===1?D.stepOrder(s,salt):D.answerOrder(s,salt)
+ return order.map(i=>({x:items[i],i}))
 }
 function materialChoice(p){
  const need=pr(p).needs
- return '<h2>Чем укомплектуем линию?</h2>'+small('Цех может сам купить все для выпуска. Свой запас снижает плату цеху. Решите, успеет ли поставка к первому ящику.')+
+ return '<h2>Чем укомплектуем линию?</h2>'+small('Цех сам докупит недостающее. Со своим запасом розлив дешевле. Успеет ли поставка к первому ящику?')+
   need.map(kind=>{
    const m=D.materials[kind],q=s.supplies[kind].qty
    const opts=D.sellers.filter(b=>b.kinds.includes(kind)).map(b=>{
@@ -67,95 +67,197 @@ function materialChoice(p){
    }).join('')
    return details(m.name+' · есть '+q+' · в пути '+D.reserved(s,kind),
     small('Партия на '+plural(m.step)+'. Один комплект уменьшает плату цеху на '+rub(m.credit)+'.'),opts,small('Заказ оформляется отдельно на экране поставщика.'))
-  }).join('')+row('<b>Ящик сейчас</b>',flag(rub(D.recipe(s,p,1).cost)))+
-  small('Стоимость работы цеха с учетом запасов, без молока. Опытные материалы входят в цену разработки.')
+  }).join('')+row('<b>За розлив одного ящика без молока</b>',flag(rub(D.recipe(s,p,1).fee)))+
+  small('Свою упаковку возьмем со склада. Недостающее купит цех. Все расходы на ящик видны при выборе образца.')
+}
+// The first hint names one useful property. The full answer and
+// associated narration require a second miss or an explicit request.
+const pictureHints=[
+ 'Ищем сырье до нагрева, пока в него ничего не добавили.',
+ 'У этой ягоды семечки снаружи.',
+ 'Нужна маленькая емкость с крышкой.',
+ 'В основе десерта видны белые зернышки.',
+ 'Ищем жирную жидкую часть молока.',
+ 'Закваску добавят в жидкое сырье с фермы.',
+ 'Основа жирнее молока, и ее можно взбить.',
+ 'Сгусток останется в сите. Что через него стечет?',
+ 'На плите изменится цвет белого напитка.',
+ 'Творог остается в сите, а в миске под ним собирается желтоватая жидкость.',
+ 'Нужен оранжевый плод с большой косточкой.',
+ 'У этой ягоды одна косточка и длинный хвостик.',
+ 'Начинка белая, ее делают из мягких зернышек.'
+]
+function caseQuestion(scenario,fallback){
+ const x=scenario?.comparison
+ if(!x)return '<h3>'+(scenario?.prompt||fallback)+'</h3>'
+ return '<table class="tasting-table"><caption>'+x.caption+'</caption><thead><tr>'+
+  ['Проба','Клубника','Сахар'].map(v=>'<th scope="col">'+v+'</th>').join('')+'</tr></thead><tbody>'+
+  x.rows.map(([name,berry,sugar])=>'<tr><th scope="row">'+name+'</th><td>'+berry+' г</td><td>'+sugar+' г</td></tr>').join('')+
+  '</tbody></table><h3>'+x.ask+'</h3>'
+}
+function studyReview(v){
+ const id=v.curd?12:v.p,notes=foodLibrary.notes[id],scenario=useCase(v)?D.situation(s,v.p):null
+ if(v.part===0)return (scenario?.choices[0]||foodLibrary.labels[notes[2][0]])+'. '+(scenario?.explain||notes[3])
+ const step=!v.curd&&D.adult(s)&&D.attempts(s,v.p)>0?missingStage(v):v.done
+ return notes[4][step]+'. '+(step===2?'Продукт готов.':step===0?'С этого начинается работа.':'Затем нужно '+notes[4][2].toLowerCase()+'.')
+}
+function chainHint(id,i){
+ const k=labActions[id][i]
+ const clues={labMilk:'С чего начинается молочная основа?',labHeat:'После проверки сырья нужно изменить температуру.',
+  labWarm:'Кремовый цвет появится после долгого нагрева.',labPack:'Как сохранить готовый продукт в дороге?',
+  labCulture:'Что помогает молоку загустеть?',labBerry:'Чем придать готовой основе ягодный вкус?',
+  labPeach:'Чем придать основе фруктовый вкус?',labCherry:'Как сделать второй слой ягодным?',
+  labCream:'Какая часть молока жирнее?',labCool:'В горячую основу пока рано добавлять закваску.',
+  labCheck:'Как узнать, что все получилось?',labCurd:'В основе десерта видны белые зернышки.',
+  labWhey:'Что останется в миске под ситом?',labSpoon:'Как сделать начинку мягкой?',labLayer:'Основа готова. Что положим сверху?',
+  labDrink:'Что придаст напитку фруктовый вкус?',labShape:'Каким будет сырок под шоколадом?',
+  labChocolate:'Что застынет на поверхности?',labGlass:'Как взять готовый напиток с собой?'}
+ if(k==='labCool'&&i===2)return 'Чтобы убрать готовый продукт в холодильник, нужно снизить его температуру.'
+ return clues[k]
+}
+function clueControl(full=false){
+ const child=D.junior(s)
+ return btn('labClue',(child?pathToy('opt'):'')+(full?'Показать следующий шаг':child?'Подсказка':'Разобрать задачу'),child?'quiet path-hint':'link')
 }
 function workshop(v){
  const {p,part,track:k,found,done,hint,curd,sample}=v,t=pr(p),id=curd?12:p
  const [pic,question,choices,story,sequence,linkTo]=foodLibrary.notes[id]
  const proto=D.prototypes(s,p,k),a=proto.a
- const guided=D.junior(s)&&s.guide
- const steps=curd?3:5,labels=['Знакомство','Как это делают',curd?'Готово!':'Поставщики','Два образца','Начать опыт']
+ const guided=D.junior(s)
+ const steps=curd?3:5,labels=[useCase(v)?'Задача':'Знакомство','Как это делают',curd?'Готово!':'Закупки по желанию','Два образца','Исследование']
  const progress='<div class="recipe-flow">'+Array.from({length:steps},(_,i)=>'<i class="'+(i<=part?'done':'')+'"></i>').join('')+'</div>'
  const heroFood='<div class="dish">'+ingredient(pic)+'<div><b>'+(curd?'Сырок с глазурью':t.name)+'</b>'+small(curd?'Мастерская Ани':t.brand)+'</div></div>'
  const backOne=part>0?btn('labPart:'+(part-1),'Назад'):btn('back','В лабораторию')
  const next=(text,block=false)=>backOne+mainBtn('labPart:'+(part+1),guided?text+icon('next'):text,block)
  const response=hint?'<div class="recipe-hint" aria-live="polite">'+small(hint)+'</div>':''
  let body='',buttons=''
+ const scenario=useCase(v)?D.situation(s,p):null
+ const known=!curd&&D.adult(s)&&D.attempts(s,p)>0
+ const skip=known&&part<2?btn('labSkip','Сразу к новой задаче'):''
  if(part===0){
-  body=heroFood+(guided?'':tip(story))+'<h3>'+question+'</h3><div class="food-options">'+foodDeck(choices,0).map(({x,i})=>
-   btn('labPick:'+i,ingredient(x)+'<b>'+foodLibrary.labels[x]+'</b>','food-card '+(found&&i===0?'right':''),found)).join('')+'</div>'+response+
-   (guided?tip(story):'')+details('Откуда эти сведения',small('Общий принцип из материалов брендов. Вкусы, названия партий, цены и сроки в долине условные. Это игровой пример.')+
+  const answers=foodDeck(scenario?.choices||choices,0)
+  body=heroFood+(!scenario&&found&&!guided?tip(story):'')+caseQuestion(scenario,question)+
+   (scenario?.comparison?'<div class="case-pairs">'+answers.map(({x,i})=>btn('labPick:'+i,x,'case-choice '+(found&&i===0?'right':''),found)).join('')+'</div>':
+    scenario?answers.map(({x,i},pos)=>btn('labPick:'+i,'<span aria-hidden="true">'+(pos+1)+'</span>'+x,'case-choice '+(found&&i===0?'right':''),found)).join(''):
+    '<div class="food-options">'+answers.map(({x,i})=>btn('labPick:'+i,ingredient(x)+'<b>'+foodLibrary.labels[x]+'</b>','food-card '+(found&&i===0?'right':''),found)).join('')+'</div>')+
+   response+(!found&&!v.revealed?clueControl():'')+skip+
+   (guided&&found?tip(story):'')+(scenario?details('Как это делают',small(story)):'')+
+   details('Откуда эти сведения',small('Условия и цены придуманы для игры. Технологии описаны упрощенно.')+
     '<a href="'+linkTo+'" target="_blank" rel="noopener noreferrer">О продукте на сайте бренда ↗</a>'+
-    '<a href="https://logikamoloka.ru/science" target="_blank" rel="noopener noreferrer">Как появляются новые продукты ↗</a>')
+    '<a href="https://logikamoloka.ru/science" target="_blank" rel="noopener noreferrer">Как появляются новые продукты ↗</a>')+
+   small('После перезагрузки этот опыт начнется с первого шага. Покупки и оплаченные исследования сохранятся.')
   buttons=next('Дальше',!found)
  }else if(part===1){
-  body=guided?pictureRecipe(id,done,sequence,response):heroFood+'<h2>Собери цепочку</h2>'+small('Нажимай по порядку, от сырья до готового продукта.')+
-   '<div class="lab-chain">'+sequence.map((name,i)=>'<span class="'+(i<done?'filled':'')+'"><b>'+(i+1)+'</b>'+(i<done?name:'…')+'</span>').join('')+'</div>'+
-   foodDeck(sequence,1).map(({x,i})=>i<done?'':btn('labStep:'+i,x,'quiet')).join('')+response+
-   (done===3?tip(curd?'Сырок готов! Под глазурью осталась творожная начинка.':'Отлично! Теперь проверим, что нужно цеху для выпуска.'):'')
-  buttons=next(guided?'Дальше':curd?'Попробовали!':'К поставщикам',done!==3)
+  const gap=known?missingStage(v):-1
+  body=guided?pictureRecipe(id,done,sequence,response)+(done<3&&!v.revealed?clueControl(true):''):heroFood+
+   '<h2>'+(known?'Восстановите пропущенный шаг':'Какой шаг следующий?')+'</h2>'+
+   small(known?'Выберите действие для пропуска.':D.junior(s)?'Выбери действия по порядку, от сырья до готового продукта.':'Выберите действия по порядку, от сырья до готового продукта.')+
+   '<div class="lab-chain">'+sequence.map((name,i)=>{
+    const filled=known?i!==gap||done===3:i<done
+    return '<span class="'+(filled?'filled':'')+'"><b>'+(i+1)+'</b>'+(filled?name:'…')+'</span>'
+   }).join('')+'</div>'+
+   (done<3?foodDeck(sequence,1).map(({x,i})=>!known&&i<done?'':btn('labStep:'+i,x,'quiet')).join('')+(v.revealed?'':clueControl(true))+skip:'')+response+
+   (done===3?tip(curd?'Под глазурью осталась творожная начинка.':'Готово. Можно сравнить образцы без закупки.'):'')
+  buttons=next(guided?'Дальше':curd?'Попробовали!':'Дальше',done!==3)
  }else if(curd){
-  body='<div class="lab-success">'+ingredient(4)+icon('next')+ingredient(5)+'</div><h2>Одна основа, разные продукты</h2>'+small('Творог послужил начинкой для сырка. А из оставшейся сыворотки в долине можно разработать напиток «Актуаль». За этот опыт ничего не списано.')
+  body='<div class="lab-success">'+ingredient(4)+icon('next')+ingredient(5)+'</div><h2>Одна основа, разные продукты</h2>'+small('Творог послужил начинкой для сырка. Из оставшейся сыворотки в долине делают напиток. За опыт ничего не списано.')
   buttons=guided?btn('lab:9','К напитку')+mainBtn('close',kidAction('shed','К карте')):backOne+mainBtn('lab:9','К напитку')
  }else if(part===2){
-  body=materialChoice(p)
-  buttons=next(guided?'Сравнить':'Сравнить образцы')
+  body=note('Для опыта все есть. Купить упаковку для будущих партий?')+materialChoice(p)
+  buttons=next(guided?'Пропустить':'Пропустить закупку')
  }else if(part===3){
-  const brief={cost:'Магазину нужен самый доступный вариант. У какого образца ниже себестоимость?',quality:'Кафе выбирает по качеству. Какой образец получит более высокую оценку?',life:'Магазин далеко. Какой образец дольше сохранит свежесть?'}[proto.aim]
-  const samples=proto.samples.map((z,i)=>btn('tasteTest:'+i,ingredient(pic)+'<strong>'+(i?'Б · Отборный':'А · Обычный')+'</strong>'+
-   (guided?labCompare(proto,z):small('Себестоимость')+'<b>'+rub(z.cost)+'</b>'+small('Качество')+'<b>'+z.quality+' / 100</b>'+small('Срок')+'<b>'+days(z.life)+'</b>'),
-   'food-card sample '+(sample===i?(guided&&proto.expected>=0&&proto.expected!==i?'retry':'right'):''))).join('')
-  const advice=small('По текущей цене '+rub(proto.quote)+' на рынке ждут '+plural(proto.quantity)+'. Цены в долине могут измениться к запуску.'+(proto.approximate?' Недостающее молоко оценили по цене соседей.':''))
-  body=tip(brief)+'<div class="food-options samples">'+samples+'</div>'
-  if(guided){
-   const diff=Math.abs(proto.samples[1][proto.aim]-proto.samples[0][proto.aim])
-   const delta={life:days(diff),cost:rub(diff),quality:diff+' п.'}
-   const msg=proto.expected===-1?'Оба образца подходят.':(sample>=0?(sample===proto.expected?'Верно! ':'Попробуй еще раз. '):'')+'Разница — '+delta[proto.aim]+'.'
-   body+=small(msg+' Полоски показывают, где больше и где меньше.')+
-    details('Сравнить все свойства',...proto.samples.map((z,i)=>count(i?'Б · Отборный':'А · Обычный',rub(z.cost)+' · '+z.quality+' / 100 · '+days(z.life))),advice)
-  }else body+=response+advice
+  const samples=proto.order.map((i,index)=>{
+   const z=proto.samples[i]
+   return btn('tasteTest:'+i,ingredient(pic)+'<strong>'+['А','Б'][index]+'. '+(i?'Отборный':'Обычный')+'</strong>'+
+    (guided?labCompare(proto,z):small('Себестоимость')+'<b>'+rub(z.cost)+'</b>'+small('Качество')+'<b>'+z.quality+' / 100</b>'+small('Срок')+'<b>'+days(z.life)+'</b>'),
+    'food-card sample '+(sample===i?'sample-marked':''),false,'Образец '+['А','Б'][index]+', '+rub(z.cost)+', качество '+z.quality+', срок '+days(z.life)+(sample===i?', выбран':''))
+  }).join('')
+  body=tip(proto.brief)+'<div class="food-options samples">'+samples+'</div>'+
+   (sample>=0?note('Выбран '+sampleLetter(proto,sample)+'. '+(D.junior(s)?'Проверь, что просила лавка.':'Проверьте условия покупателя.')):'')+
+   (guided?details('Сравнить все свойства',...proto.order.map(i=>{
+    const z=proto.samples[i];return count(sampleLetter(proto,i),rub(z.cost)+', '+z.quality+' из 100, '+days(z.life))
+   })):small('Расчет за один ящик.'+(proto.approximate?' Для недостающего молока взяли цену соседей.':'')+' Цена на рынке сейчас '+rub(proto.quote)+'.'))
   buttons=next(guided?'Проверить':'Проверить выбор',sample===-1)
  }else{
   const right=sample===proto.expected||proto.expected===-1
-  const target={cost:'меньше расходов на ящик',quality:'высокую оценку',life:'долгую свежесть'}[proto.aim]
-  body=heroFood+tip((right?'Верно! ':'Стоит сравнить еще раз. ')+'Магазин просил '+target+'. Отборная партия хранится на день дольше, но ее выпуск обычно дороже.')+
-   metrics(['Для опыта',a.litres+' л'],['Работа',days(Math.max(1,a.days-Number(right)))],['Плата',rub(a.fee)])+
-   small('Выбран '+(sample?'отборный':'обычный')+' образец. '+(right?'Длинный опыт займет на день меньше. ':'Можно вернуться и поменять образец. ')+(k<0?'Когда внедрите рецепт, лавка попросит один ящик на пробу.':techDetails[k]+'.'))+
-   (a.why?note(a.why+'. Все шаги до запуска бесплатны.','warn'):'')+
-   small('Платим один раз при запуске. Ингредиенты образца входят в цену опыта. Производство ящиков оплачивается отдельно.')
-  if(!D.edition(s,p)?.current&&!s.research)body+=line('lab','Соберите свой рецепт',k<0?'Используйте образец для открытия продукта.':'Создайте серию вместо улучшения технологии.','kitchen:'+p,flag('К пробам'))
-  if(!a.why)body+=btn('mini:lab','Попробовать еще и дегустацию · '+rub(a.fee),'quiet')+small('Четыре хода. После дегустации опыт запустится автоматически.')
-  buttons=backOne+(a.why?mainBtn('back','В лабораторию'):mainBtn('fundLab','Начать опыт · '+rub(a.fee)))
+  const score=studyScore(v,proto),result=D.studyResult(s,p,k,score)
+  const target=sampleLetter(proto,proto.expected)
+  body=heroFood+note((right?'Верно. ':'Выбран '+sampleLetter(proto,sample)+'. Для заказа лучше подходит '+target+'. ')+proto.reason+
+   ' Подходит '+(proto.expected?'отборный':'обычный')+' вариант.',right?'':'warn')+
+   (v.lastRating!==undefined?small('За смешивание '+v.lastRating+' из 100. Учитываем лучшую оценку '+score+'.'):'')+
+   studyTerms(result,score)+
+   (a.why?note(a.why+'. Можно закончить задание бесплатно.','warn'):'')+
+   btn('labFree','Завершить без оплаты')+
+   small('Плата за исследование и выпуск ящиков считаются отдельно.')
+  if(!D.edition(s,p)?.current&&!s.research)body+=line('lab','Составить свой рецепт','Можно выбрать отдельную серию для покупателя.','kitchen:'+p,flag('На кухню'))
+  if(!a.why)body+=btn('mini:lab','Смешать вкус бесплатно')+small('Сохраним лучшую оценку. Оплата только после подтверждения.')
+  buttons=backOne+(a.why?mainBtn('back','В лабораторию'):mainBtn('fundLab','Запустить за '+rub(a.fee)))
  }
  return sheet(labels[part],'lab',progress+body,buttons,'Шаг '+(part+1)+' из '+steps)
 }
+const sampleLetter=(q,i)=>q.order.indexOf(i)===1?'Б':'А'
+const studyScore=(v,q)=>Math.max(v.sample===q.expected||q.expected===-1?100:65,v.best||0)
+const useCase=v=>!v.curd&&D.adult(s)&&D.difficulty(s,'questions')!=='easy'
+const missingStage=v=>Math.floor(D.roll(s.seed,s.day,v.p,D.attempts(s,v.p),1687)*3)
+function studyTerms(q,score){
+ const later=q.saved?'Экономия '+days(q.saved)+'.':q.days===1?'Раньше завтрашнего дня закончить нельзя.':'При оценке от 75 работа займет на день меньше.'
+ return metrics(['Молоко',q.litres+' л'],['Работа',days(q.duration)],['Плата',rub(q.fee)])+
+  small('Готово в день '+q.ready+'. '+later+(q.track<0?' Стартовый интерес к новинке +'+q.interest+'%.'+(score<70?' От 70 баллов прибавка составит 15%.':''):' Улучшение рецепта. '+techDetails[q.track]+'.'))+
+  (q.why?'':small('После оплаты останется '+q.after+' л молока и '+rub(q.left)+'.'))
+}
+function labReceipt(v){
+ const q=D.studyResult(s,v.p,v.track,v.score)
+ return sheet('Запустить исследование?','lab',hero('p'+v.p,'Оценка '+v.score+' из 100',article(v.p),'Смешивание завершено. Деньги и молоко пока на ферме.')+
+  studyTerms(q,v.score)+whyNote(q.why),
+  btn('back','Отмена')+mainBtn('approveStudy','Запустить за '+rub(q.fee),!!q.why))
+}
+function confirmStudy(v,approved=false){
+ const {p,track,score,sample,taste}=v
+ if(!approved&&checkReserve('research',[p,track,score,sample],()=>confirmStudy(v,true)))return
+ if(D.research(s,p,track,score,sample)){
+  if(taste!==undefined)D.finishTasting(s,taste)
+  s.minis={...s.minis,lab:Math.max(score,s.minis?.lab||0)}
+  persist();hud();sound('success')
+  if(historyStack.at(-1)?.id==='lab')historyStack.pop()
+  show('lab',{p},true);toast('Исследование начато. Результат в день '+s.research.ready+'.','lab')
+ }else render(true)
+}
 function workshopAction(id,i,b){
  if(view.id!=='workshop')return
- const v=view,notes=foodLibrary.notes[v.curd?12:v.p]
+ const v=view
+ const scenario=useCase(v)?D.situation(s,v.p):null,known=!v.curd&&D.adult(s)&&D.attempts(s,v.p)>0
+ const q=D.prototypes(s,v.p,v.track)
+ if(id==='labSkip'&&known&&v.part<2)return update({part:3,found:true,done:3,hint:''},false)
+ if(id==='labClue'&&v.part<2){
+  if(v.part===1&&v.done>=3)return
+  return update({hint:studyReview(v),revealed:true})
+ }
  if(id==='labPart'){
   if(i>v.part&&((v.part===0&&!v.found)||(v.part===1&&v.done<3)||(v.part===3&&v.sample===-1)))return
-  if(i>=0&&i<=(v.curd?2:4)&&Math.abs(i-v.part)===1)update({part:i,hint:''},false)
+  if(i>=0&&i<=(v.curd?2:4)&&Math.abs(i-v.part)===1)update({part:i,hint:'',mistakes:0,revealed:false},false)
  }else if(id==='labPick'&&v.part===0){
-  if(!v.found){const hit=i===0
-   update({found:hit,hint:hit?'Верно! Попробуем собрать цепочку.':'Попробуй еще раз. Посмотри на картинку и подсказку Ани.'})
-   sound(hit?'success':'tap')}
+  if(!v.found){
+   const hit=i===0,mistakes=(v.mistakes||0)+Number(!hit)
+   const reveal=mistakes>=2||!!v.revealed
+   update({found:hit,mistakes,revealed:reveal,hint:hit?'Верно. '+(scenario?.explain||'Можно перейти к следующему шагу.'):
+    reveal?studyReview(v):scenario?.hint||pictureHints[v.curd?12:v.p]})
+   sound(hit?'success':'tap')
+  }
  }else if(id==='labStep'&&v.part===1){
-  const hit=i===v.done
-  update({done:v.done+Number(hit),hint:hit?'':'Сначала нужно сделать вот что — '+notes[4][v.done].toLowerCase()+'.'})
+  const expected=known?missingStage(v):v.done,hit=i===expected,mistakes=hit?0:(v.mistakes||0)+1
+  const reveal=!hit&&(mistakes>1||!!v.revealed)
+  update({done:hit?known?3:v.done+1:v.done,mistakes,revealed:reveal,hint:hit?'':reveal?studyReview(v):chainHint(v.curd?12:v.p,expected)})
   sound(hit?'success':'tap')
  }else if(id==='labVendor'&&v.part===2){
   if(pr(v.p).needs.includes(b)&&D.sellers[i]?.kinds.includes(b))show('buy',{kind:b,vendor:i,n:1,experiment:true})
- }else if(id==='tasteTest'&&v.part===3&&[0,1].includes(i)){
-  update({sample:i,hint:'Образец '+(i?'Б':'А')+' выбран. Проверь, что просил магазин.'})
- }else if(id==='fundLab'&&v.part===4&&!v.curd&&[0,1].includes(v.sample)){
-  const a=D.prototypes(s,v.p,v.track)
-  const score=v.sample===a.expected||a.expected===-1?100:65
-  if(D.research(s,v.p,v.track,score,v.sample)){
-   s.minis={...s.minis,lab:Math.max(score,s.minis?.lab||0)}
-   persist();hud();sound('success');historyStack.pop()
-   show('lab',{p:v.p},true);toast('Опыт начат. Результат в день '+s.research.ready,'lab')
-  }else render(true)
+ }else if(id==='tasteTest'&&v.part===3&&[0,1].includes(i))update({sample:i})
+ else if(v.part===4&&!v.curd&&[0,1].includes(v.sample)){
+  if(id==='labFree'){
+   D.finishLesson(s,v.p,q.aim,q)
+   if(v.taste!==undefined)D.finishTasting(s,v.taste)
+   persist();return show('lab',{p:v.p},true)
+  }
+  if(id==='fundLab')return confirmStudy({...v,score:studyScore(v,q)})
  }
 }
 
@@ -169,7 +271,7 @@ function tastingDoor(p){
  if(!s.buildings.lab&&!s.reviews)return ''
  const {gold,tried}=tastingProgress()
  const selected=s.recipes.includes(p)?':'+p:''
- return line('journal','Книга вкусов',tried?'Отзывы · '+tried+' из '+D.products.length:'Отправьте ящик на пробу в лавку.','tasting'+selected,flag(gold?'★ '+gold:'Открыть','yellow'))
+ return line('journal','Книга вкусов',tried?'Отзывы · '+tried+' из '+D.products.length:'Отправьте ящик на отзыв в лавку.','tasting'+selected,flag(gold?'★ '+gold:'Открыть','yellow'))
 }
 function viewSample(){
  if(D.products[view.p])return view.p
@@ -251,7 +353,8 @@ function tasting(){
  const [action,next]=tastingStep(p,q)
  const grade=known&&!excellent&&!road&&s.buildings.lab?D.shipInfo(s,pending||{id:-1,trial:true,p,q:1,store:1,unit:q.unit,standard:q.standard,until:s.day}):null
  const stock=!grade?'':!grade.why?'В ящике для пробы качество '+grade.quality+' из 100.':grade.held?'Часть запаса уже обещана другим магазинам.':grade.short?'Заранее проверьте качество при розливе.':''
- const improve=grade&&(grade.quality<92||grade.short)?' Режим «Отборный» дает +7 к качеству нового ящика.':''
+ const compare=grade&&(grade.quality<92||grade.short)?D.compareBatch(s,p,1):null
+ const improve=compare&&compare.standard.after>=0?' Новый ящик. Обычный получит '+compare.standard.quality+' из 100, отборный за доплату '+rub(compare.extra)+' получит '+compare.special.quality+'.':''
  return sheet('Книга вкусов','journal',
   row('<b>Отзывы · '+tried+' из '+D.products.length+'</b>',flag('★ '+gold+' из '+D.products.length,'yellow'))+
   reminder+'<div class="taste-pages">'+group+'</div>'+

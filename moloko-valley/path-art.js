@@ -270,7 +270,8 @@ function pathInside(p,r){
 }
 function pathChoices(p,r){
  const q=p.steps[r.i]
- if(r.stage==='roads')return '<div class="path-way">'+D.pathWays.map((k,i)=>pathRouteTile(p,i)).join('')+'</div>'
+ if(r.stage==='roads')return '<div class="path-way">'+D.pathWays.map((k,i)=>pathRouteTile(p,i)).join('')+'</div>'+
+  (r.origin!=='order'&&p.weather.season===3?btn('pathEvening',pathToy(r.dusk?'star':'lights')+(r.dusk?' Вернуться к дневной поездке':' Поехать в сумерках'),'quiet dusk-choice'):'')
  if(r.stage==='done')return ''
  if(r.stage==='look')return '<div class="path-options">'+(q.type==='echo'?btn('pathHear',icon('sound')+' Еще раз','quiet listen-notes'):'')+
    mainBtn('pathReady',pathToy(q.type==='echo'?'bell':'pack')+(q.type==='echo'?'Повторить':'Спрятать'))+'</div>'

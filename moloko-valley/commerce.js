@@ -34,7 +34,7 @@ function supplies({kind='feed',n=1,vendor}){
 function formatOrder(o){
  const a=D.delivery(s,o),b=stores(o.store),c=D.cover(s,o)
  const where=c.missing?'Нужно '+c.missing+' ящ.':c.at?'В работе до '+eta(c.at):a.why||'Можно везти'
- return line('p'+o.p,b.name+' · '+plural(o.q),(s.focusOrder===o.id?'Мой заказ · ':o.trial?'На пробу · ':o.shelf?'Витрина · ':'')+pr(o.p).name+' · '+dayText(o.until)+(o.accepted?' · Обязательный':'')+' · '+where,
+ return line('p'+o.p,b.name+' · '+plural(o.q),(s.focusOrder===o.id?'Мой заказ · ':o.trial?'На пробу · ':o.shelf?'Витрина · ':o.personal?'Личное приглашение. ':o.special?'Цель сезона. ':'')+pr(o.p).name+' · '+dayText(o.until)+(o.accepted?' · Обязательный':'')+' · '+where,
  'order:'+o.id,flag(rub(a.value),o.accepted?'yellow':a.why?'subtle':''))
 }
 function closedShelves(p=null){
@@ -62,11 +62,11 @@ function orders(){
  return sheet('Заказы магазинов','list',(s.total.ship?outlets('orders'):'')+
   (isFirst()&&s.guide?strip('shop')+tip('В магазине «У дома» ждут ящик молока. Для первого рейса можно взять машину кооператива.'):
   !orders.length?note('Все заказы разобрали. Покупатели на рынке тоже будут рады вашей продукции.'):'')+
-  head+tourDoor()+(s.league?displayDoor():'')+
+  head+inviteDoor()+tourDoor()+(s.league?displayDoor():'')+
   (promise&&available.length?'<h3>Свободные заказы</h3>':'')+available.map(formatOrder).join('')+closedShelves()+
   (s.total.deals>=3?customerDoor():'')+
   (inTransit.length?line('truck','В пути · '+inTransit.length,'Ближайшая доставка в '+eta(inTransit[0].end),'logistics',flag('Рейсы')):'')+
-  (s.today.done.length?details('Доставлено сегодня · '+s.today.done.length,...s.today.done.map(o=>line('p'+o.p,stores(o.store).name,plural(o.q),null,priceText(o.net)))):'')+
+  (s.today.done.length?details('Доставлено сегодня · '+s.today.done.length,...s.today.done.map(o=>line('p'+o.p,stores(o.store).name,plural(o.q),receiptAction(o.id),priceText(o.net)))):'')+
   (s.total.ship?details('Магазины и условия',...D.shops.map(b=>line('',b.name,b.about+' '+(b.standard?'Качество от '+b.standard+'. ':'')+(b.lag?'Оплата через '+days(b.lag)+'.':'Платит сразу.'),'',flag(s.rep>=b.rep?'Открыто':b.rep+' реп.')))):''),
   isFirst()?orders.length?mainBtn('order:'+orders[0].id,'Открыть заказ'):mainBtn('watch','Наблюдать'):
     btn('logistics','Рейсы')+(active?btn('market','Рынок')+mainBtn('order:'+active.id,kidAction('shop','К заказу')):mainBtn('market','На рынок')),s.total.ship?'Репутация '+s.rep+' / 100':'Первая поставка')
@@ -93,15 +93,18 @@ function tripCard(o,a,expanded){
    'Из нашего гаража. До '+plural(D.seats(s))+' за рейс. Осталось рейсов сегодня — '+Math.max(0,D.trips(s)-s.today.used)+'.'
   return btn('mode:'+m,'<span><b>'+transport[m]+'</b>'+small(detail)+'</span><span><b>'+rub(z.freight)+'</b>'+small(z.minutes+' мин')+'</span>','trip-option '+(m===a.mode?'selected':''))
  }).join('')
+ const full={...s,today:{...s.today,drive:{}}}
+ const discount=drive?.route===a.route?D.freight(full,o,a.mode,a.route).freight-a.freight:0
  const roads=Object.entries(D.paths).map(([k,[name]])=>{
   const z=D.shipInfo(s,o,a.mode,k)
   return btn('route:'+k,roadPic(k,bad)+'<b>'+name+'</b>'+small(rub(z.freight)+' · '+z.minutes+' мин')+
-   small(k==='short'?(bad?'Сложнее ехать':'Грунтовка'):k==='safe'?'С холодом':'Платная'),'trip-road '+(k===a.route?'selected':''))}).join('')
+   small('Качество '+z.quality)+(discount&&k!==a.route?small('Без скидки '+rub(discount)):small(k==='short'?(bad?'Сложнее ехать':'Грунтовка'):k==='safe'?'С холодом':'Платная')),'trip-road '+(k===a.route?'selected':''))}).join('')
  const routeName=q=>transport[q.mode]+' · '+D.paths[q.route][0]
  const info=a.mode==='pool'?'Соберем груз с соседями, так дешевле.':a.mode==='own'?'Едем на своей машине. Израсходуем один рейс.':'Машина повезет только ваш заказ.'
  const option=(kind,t,pic,benefit)=>btn('mini:'+kind+':'+o.id,img(pic)+'<span><b>'+t+'</b>'+small(benefit)+'</span>','trip-game')
  return '<div class="trip-ticket">'+row('<b>'+routeName(a)+'</b>',flag(eta(a.end)))+
    small(info+' '+(bad&&a.route==='short'?'В непогоду грунтовка замедляет путь.':a.route==='safe'?'Продукт будет в холоде.':a.route==='fast'?'Платная дорога экономит время.':'По сухой грунтовке едем без наценки.'))+
+   count('Рейс, '+a.minutes+' мин',rub(a.freight))+count('Качество в магазине',a.quality+' из 100')+
    count('Прибыль после рейса',priceText(a.net))+
    (a.lag?small('Сейчас заплатим за рейс '+rub(a.freight)+'. Магазин перечислит '+rub(a.value)+' в день '+(a.arrival+a.lag)+'.'):small('Деньги придут по прибытии.'))+
   '</div>'+whyNote(a.why)+
@@ -115,7 +118,8 @@ function tripCard(o,a,expanded){
   (load===undefined||!drive?'<div class="trip-extras"><b>Помочь водителю?</b>'+small('Можно отправить сразу. Хорошая погрузка и плавная езда снижают цену.')+
    '<div class="trip-games">'+(load===undefined?option('load','Погрузка','cargo','До '+rub(a.loadPerk.saving)+' и '+a.loadPerk.faster+' мин'):flag('Погрузка · '+load+'%'))+
    (!drive?option('drive','За руль','truck','До '+rub(a.drivePerk.saving)+' за рейс'):flag('Вождение · '+drive.score+'%'))+'</div></div>':'')+
-  (drive?.score?small('Скидка за вождение '+(drive.route===a.route?'учтена':'на дороге «'+D.paths[drive.route][0]+'»')+'.'):'')+
+  (discount?small('При смене дороги потеряете скидку '+rub(discount)+'. Она вернется, если снова выбрать этот путь.'):
+   drive?.score?small('Скидка за вождение '+(drive.route===a.route?'учтена':'на дороге «'+D.paths[drive.route][0]+'»')+'.'):'')+
   details('Из чего получилась прибыль',count('Заказ',rub(a.value)),count('Продукты','−'+rub(a.cost)),count('Рейс','−'+rub(a.freight)),
   small('Погрузка экономит до 6% цены и до 10% времени. За рулем можно сберечь еще до 11% цены выбранного пути.'+(s.day>=7?' За 85 очков в жару сохраним один пункт качества.':'')))
 }
@@ -136,7 +140,7 @@ function orderPage({orderId,mode,route,expanded}){
   (need&&!isFirst()?routeDoor(o):'')+
   (s.total.deals>=3?customerSlip(o):'')+
   (o.accepted?small('За срыв поставки удержат '+rub(D.penalty(o))+' и 6 пунктов репутации.'):
-   !isFirst()&&!o.trial?details('Закрепить за собой',small('Можете везти заказ и без обещания. Принятые заказы остаются в списке до срока. За отказ после принятия удержат '+rub(D.penalty(o))+' и 6 пунктов репутации.'),btn('accept:'+o.id,'Принять обязательство')):''),
+   !isFirst()&&!o.trial?details('Принять со штрафом за срыв',small('Можете везти заказ и без обещания. Принятые заказы остаются в списке до срока. За отказ после принятия удержат '+rub(D.penalty(o))+' и 6 пунктов репутации.'),btn('accept:'+o.id,'Принять. Штраф за срыв '+rub(D.penalty(o)))):''),
   need?mainBtn(soon?watch:'cookFor:'+o.id,soon?'К партии':canMake>=missing?'Произвести · '+plural(missing):canMake?'Доступно · '+plural(canMake):'Как выполнить заказ'):
    mainBtn('ship:'+o.id,kidAction('ride',o.trial?'Передать на пробу':'Отправить · '+rub(a.freight)),!!a.why),b.standard?'Качество от '+b.standard:b.about)
 }
@@ -178,18 +182,19 @@ function moveTitle(m){
  }
 }
 function planner({allowBuy=false}){
- const plan=Routes.suggest(s,allowBuy),list=plan.orders
+ const plan=routePlan(allowBuy),list=plan.orders
  const other=s.orders.filter(o=>!list.some(x=>x.o.id===o.id||x.other.some(d=>d.id===o.id)))
  const empty=!s.orders.length?'Все заявки разобрали. Следующие придут утром.':!allowBuy?'Проверьте вариант с закупками или продайте небольшую партию на рынке.':'Сейчас выполнить заявки с прибылью не получится. Можно изменить план или подождать.'
  const pending=s.jobs.length&&s.staff.some(Boolean)
  return sheet('План поставок','map',outlets('planner')+
-  tabs([['allow:0','Свои запасы'],['allow:1','С закупками']],'allow:'+Number(allowBuy))+
-  (list.length?card(row('<b>Прогноз дня</b>',priceText(plan.profit)),small('Изменение прибыли '+signed(plan.delta)+' · денег в кассе '+signed(plan.cash)),plan.due.length?small('Оплата позже · '+paymentDates(plan.due)+'.'):'',small('По плану доставим заказов '+(s.orders.length-other.length)+' из '+s.orders.length)+track(100*(s.orders.length-other.length)/Math.max(1,s.orders.length))):
+  weeklyChoice(true)+tabs([['allow:0','Свои запасы'],['allow:1','С закупками']],'allow:'+Number(allowBuy))+
+  (allowBuy&&!plan.buy&&list.length?small('По этой цели лучше обойтись своими запасами. Для закупки нужен более выгодный заказ.'):'')+
+  (list.length?card(row('<b>Прогноз дня</b>',priceText(plan.profit)),small('Изменение прибыли '+signed(plan.delta)+' · денег в кассе '+signed(plan.cash)),plan.due.length?small('Оплата позже · '+paymentDates(plan.due)+'.'):'',small('К '+eta(plan.until)+' останется '+plan.raw+' л и '+plural(plan.stock)+'. Штрафы '+rub(plan.fines)+'.'+(s.league?' Кубок, место '+(plan.place||'пока нет')+'.':'')),small('По плану доставим заказов '+(s.orders.length-other.length)+' из '+s.orders.length)+track(100*(s.orders.length-other.length)/Math.max(1,s.orders.length))):
    tip(pending?'Сейчас у команды есть работа. '+empty:empty))+
   list.map(({o,info,moves,other},i)=>card(line('p'+o.p,(i+1)+'. '+stores(o.store).name,plural(o.q)+' · '+pr(o.p).name,'order:'+o.id,priceText(info.net)),small(moves.filter(m=>m.action!=='fast').map(moveTitle).join(' → ')||'Поручено команде'),otherRoutes(other))).join('')+
   (plan.open.length?whyNote('Невыполненные обещания · '+plan.open.map(o=>stores(o.store).name).join(', ')):'')+
   (other.length?details('За пределами плана · '+other.length,...other.map(o=>{
-   const a=Routes.attempt(s,o.id,allowBuy)
+   const a=previewDelivery(o.id,allowBuy)
    return line('p'+o.p,stores(o.store).name,a.why||'Другой вариант выгоднее или срочнее','order:'+o.id)
   })):'')+
   (list.length?small('Учитываем сегодняшнюю очередь и работу команды. Перед запуском покажем расходы и время.'):pending?link('fast','До ближайшего события'):''),
@@ -205,6 +210,16 @@ function priceChart(p){
  const labels=points.map(([x,y],i)=>`<circle cx="${x}" cy="${y}" r="3.6" fill="#fffefa" stroke="#258058" stroke-width="2.5"><title>День ${pairs[i][0]} · ${rub(pairs[i][1])}</title></circle>`)
  return `<div class="priceChart" role="img" aria-label="Цены по дням от ${rub(lo)} до ${rub(hi)}"><svg viewBox="0 0 360 90" preserveAspectRatio="none"><defs><linearGradient id="fade" x2="0" y2="1"><stop stop-color="#74c88b" stop-opacity=".52"/><stop offset="1" stop-color="#abde89" stop-opacity=".02"/></linearGradient></defs><path d="M8 88 L${points.join(' ')} L352 88Z" fill="url(#fade)"/><polyline fill="none" stroke="#258058" stroke-width="3.25" stroke-linejoin="round" points="${points.join(' ')}"/>${labels.join('')}</svg>${row(small('День '+pairs[0][0]+' · '+rub(vals[0])),small('Сегодня · '+rub(q)))}</div>`
 }
+function rivalNews(p=null){
+ const a=s.previewBrand
+ if(!a||p!==null&&p!==a.p||s.day>a.day+1)return ''
+ const now=s.day>=a.day,item=pr(a.p).name,owner=D.rivals[a.foe].name
+ if(now)return line('p'+a.p,owner+' / '+item,'В день '+a.day+' на рынке появилось еще '+plural(a.qty)+'. '+
+  (a.delta?'Из-за этого ящик стоил на '+rub(a.delta)+' дешевле.':'Цена уже у нижней границы.'),p===null?'market:'+a.p:'')
+ const first=s.recipes.includes(a.p)
+ return card(line('p'+a.p,owner+' / запуск в день '+a.day,item+'. '+(first?'Вы открыли рецепт раньше. Успеете продать партию до выхода соседей?':'Можно выйти на рынок раньше или выбрать другую полку.'),first?'factory:'+a.p:'lab:'+a.p,flag(first?'В цех':'Изучить')),
+  link('contract','Оставить деньги на договор'))
+}
 function market({p=0}){
  const t=pr(p),m=s.market[p],a=D.outlook(s,p),quote=D.quote(s,p),prev=s.history[0]?.quotes[p],d=D.demand(s,p)
  const index=d>1.08?'Высокий':d<.93?'Низкий':'Обычный'
@@ -214,11 +229,15 @@ function market({p=0}){
   const story=s.story?.id===24+r.id?['Распродажа молока','Линия на ремонте','Усиленная заявка на торгах','Акция на фруктовые продукты'][r.id]:''
   return card(person(4+r.id,b.name,b.about,D.active(s)?flag(rub(Math.round(r.rates[p]*quote))):''),story?flag(story,'yellow'):'',D.active(s)?metrics(['В продаже',plural(r.stock[p])],['Качество',r.quality],['Надежность',r.reliability]):'')
  }).join('')
- return sheet('Рынок долины','market',markets('market')+
-  shelf(learnOrder,p,'market',true)+line('p'+p,article(p),'Цена за ящик · '+t.pack,'',flag(rub(quote)))+
-  pursuitNotice(p)+card(row('<b>Спрос · '+index+'</b>',prev?priceText(quote-prev):small('Первая цена')),priceChart(p),
-    count('Завтра около',rub(a.mid)),small('Ориентир от '+rub(a.low)+' до '+rub(a.high)+'. '+impact))+
-  metrics(['Ждут',plural(D.compete(s,p).buyers)],['На полках',m.shelf+' ящ.'],['Клиенты',plusPct(Math.round((m.loyal-1)*100)/100)])+closedShelves(p)+(p===0?rawDoor():'')+
+ const free=D.stock(s,p,0,D.keepFor(s,p))
+ const headline=line('p'+p,article(p),'<span class="market-now">'+flag(rub(quote)+' за ящик')+'<span>Свободно '+plural(free)+'</span></span>','','','market-heading')
+ const offer=card(row('<b>Спрос '+index.toLowerCase()+'</b>',prev?priceText(quote-prev):small('Первая цена')),
+  count('Завтра около',rub(a.mid)),small('Ориентир от '+num(a.low)+' до '+num(a.high)+'&nbsp;₽. '+impact),
+  count('Покупатели ждут',plural(D.compete(s,p).buyers)),priceChart(p))
+ return sheet('Рынок долины','market',headline+markets('market')+
+  '<div class="market-grid"><div class="market-price">'+offer+'</div><div class="market-products"><h3>Продукты</h3>'+shelf(learnOrder,p,'market',true)+'</div></div>'+
+  rivalNews(p)+pursuitNotice(p)+metrics(['На полках',m.shelf+' ящ.'],['Клиенты',plusPct(Math.round((m.loyal-1)*100)/100)])+
+  closedShelves(p)+(p===0?rawDoor():'')+
   (D.active(s)?line('trophy','Доля рынка','Вчера и за неделю · все поставщики','competition:'+p,s.trading?.length?flag('Вчера · '+D.marketResults(s,p,1).shares[0]+'%'):''):'')+cupLink()+
   (s.total.deals>=3?customerDoor():'')+
   details('Откуда берется цена',small('«Клиенты» показывает, как постоянные покупатели меняют обычный спрос. Сейчас '+(Math.abs(m.loyal-1)<.005?'он почти обычный':m.loyal>1?'он выше на '+Math.round((m.loyal-1)*100)+'%':'он ниже на '+Math.round((1-m.loyal)*100)+'%')+'. Регулярные поставки помогают вернуть интерес.'),
@@ -267,15 +286,36 @@ function contractPage({p=0}){
   (s.total.ship<3?whyNote('Договоры откроются после трех поставок.'):''),
   s.contract?mainBtn('orders','К заказам'):mainBtn('sign','Подписать · '+pr(p).name,s.total.ship<3))
 }
-function negotiate({p=0}){
+function bidReason(b){
+ return (b.open?'Заявка отклонена. ':'Выиграла ферма "'+D.rivals[b.rival].name+'". ')+safe(b.reason||'Завтра магазин снова сравнит предложения.')
+}
+function negotiate({p=0,select=false}){
  const result=s.today.bid,a=D.bidInfo(s,p),b=stores(result?.store??a.store)
- const ok=s.total.ship>=2
+ if(result)return sheet('Переговоры','market',outlets('negotiate')+
+  hero('journal',b.name,result.won?'Заказ принят':!result.qty?'Без сделки':result.open?'Заявка отклонена':'Заказ у соседей',
+   result.won?plural(result.qty)+' по '+rub(result.unit)+'. Срок до завтрашнего вечера.':!result.qty?'Новые торги завтра.':bidReason(result)),mainBtn('orders','К заказам'))
+ const ok=s.total.ship>=2,q=D.bidQuote(s,p,a.q,select,a),f=q.forecast
+ const text='До завтрашнего вечера. За срыв удержат '+rub(q.fine)+' и 6 очков репутации.'
+ const story='С учетом надоя и оплаченных поставок. Уже обещанные партии и сырье оставим другим магазинам.'
+ const cost='На складе '+plural(q.ready)+' за '+rub(q.stock)+'. '+(q.queued?'Еще в работе '+plural(q.queued)+' за '+rub(q.waitingCost)+'. ':'')+
+  (q.missing?'Нужно выпустить '+plural(q.missing)+' за '+rub(q.make)+'. ':'')+
+  (q.raw?'На недостающие '+q.raw+' л в расчете заложено около '+rub(q.estimate)+'. Поставщик продает по '+D.materials.raw.step+' л. '+q.litres+' л обойдутся в '+rub(q.purchase)+'. ':'')+(q.why||'')
  return sheet('Переговоры','market',outlets('negotiate')+
-  (result?hero('journal',b.name,result.won?'Сделка заключена':!result.qty?'Без сделки':'Заказ у соседей',result.won?plural(result.qty)+' по '+rub(result.unit):!result.qty?'Новые торги завтра.':'Победили «'+D.rivals[result.rival].name+'».'):
-   recipeList(p,'negotiate')+strip('shop')+line('p'+p,b.name,article(p),'',flag('До '+plural(a.q)))+
-   card(count('Предложение за ящик',rub(a.price)),small(b.about+' Если договоритесь, отгрузите до конца завтрашнего дня. За срыв удержат 12% стоимости заказа и 6 репутации.'))+
-   (!ok?whyNote('Торг откроется после двух поставок.'):tip('Сделайте встречное предложение или возьмите весь объем по исходной цене. Торгуемся один раз в день. При победе заказ сразу становится обязательным.'))),
-  result?mainBtn('orders','К заказам'):btn('easy:trade','Взять по цене','quiet',!ok)+mainBtn('mini:trade','Торговаться',!ok))
+  line('p'+p,b.name,article(p)+'. Важнее всего '+D.criteria[b.priority]+'.','',flag(rub(a.price)+' / ящ.'))+
+  card(count('Успеем без докупки',f.possible+' из '+a.q+' ящ.'),f.extra?count('С закупкой на '+rub(f.extra),plural(f.withBuy)):'',
+   f.why?whyNote(f.why+'.'+(a.q>1?' Можно предложить меньше.':'')):small(story),
+   q.risk?whyNote('Сначала выполните прежние заказы. Если начать розлив сейчас, придется забрать '+q.risk+' л из резерва. В очереди '+q.affected+'.'):'',
+   note(text))+
+  (!ok?whyNote('Торг откроется после двух поставок.'):small('Одна заявка в день. Если магазин выберет вашу ферму, заказ сразу станет обязательным.'))+
+  card(count('До расходов на рейс',signed(a.price*a.q-q.total)),small(cost),
+   q.missing?tabs([['ordinary','Обычный выпуск'],['premium','Отборный']],select?'premium':'ordinary'):'',
+   small('Здесь только расчет. Закупку и розлив вы запускаете сами.'))+
+  details('Как магазин сравнит заявки',
+   count('Похожих поставок за 28 дней',f.similar),count('В этот магазин за все время',plural(f.known)),
+   count('Свободно на линии сегодня',plural(f.free)),count('Свободно завтра',plural(f.tomorrow)),
+   small('Учитываем последние 40 поставок. Похожая партия составляет не меньше 80% заявки. Важны также цена, качество, репутация и запас конкурентов.'))+
+  recipeList(p,'negotiate'),
+  btn('easy:trade','Подать заявку на '+plural(a.q),'quiet',!ok)+mainBtn('mini:trade','Торговаться',!ok))
 }
 
 function competition({p=0,span=7,all=false}){

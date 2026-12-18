@@ -3,7 +3,7 @@ const plays={
  little:{age:'3+',name:'Вместе с малышом',icon:'cow',copy:'Игра в картинках без спешки. До 3 лет — вместе со взрослым.'},
  junior:{age:'7+',name:'Юный фермер',icon:'shed',copy:'Аня покажет каждый шаг. Часы на паузе, расходы меньше.'},
  classic:{age:'12+',name:'Хозяин долины',icon:'truck',copy:'Развивайте ферму, торгуйте и открывайте рецепты.'},
- expert:{age:'Взрослым',name:'Эксперт',icon:'lab',copy:'Выбирайте тариф для цеха и создавайте рецепты на заказ.'}
+ expert:{age:'Взрослым',name:'Эксперт',icon:'lab',copy:'Сравните тарифы и время розлива. Выберите из двух проб для кафе. Сложность занятий меняется отдельно.'}
 }
 const tales=[
  ['firstMorning','Знакомство на лугу','cow','Аня гладит корову у утреннего пастбища'],
@@ -14,6 +14,7 @@ const newVisit=()=>['styles','intro','tinyPick','setup','firstCow'].includes(vie
 const dailyEnvelope=s=>s.day>=2&&s.pathsBook?.lastDay!==s.day&&s.pathsBook?.opened!==s.day
 function openingVoice(){
  if(view.id==='riddle')return puzzleVoice(view)
+ if(view.id==='book'&&view.gift)return view.mistake?'guessAgain':'shapeGame'
  if(view.id==='parents')return 'tinyMenu'
  if(view.id==='settings'&&D.junior(s))return 'weekBreak'
  if(view.id==='discoveries'){
@@ -130,7 +131,8 @@ function introAction(id,a){
 }
 function styleSettings(){
  const m=plays[D.style(s)]
- return card(row('<b>'+m.name+'</b>',flag(m.age)),small(m.copy),
+ return card(row('<b>Режим хозяйства</b>',flag(m.age)),small(m.name+'. '+m.copy),
+  D.adult(s)?group(btn('changeMode','Сменить режим'),btn('difficulty','Сложность занятий')):'',
   toggleRow('narrate','Читать вслух',D.narrates(s)),toggleRow('spotlight','Подсвечивать шаги',D.pointsOut(s)),
   (D.junior(s)?small('До конца седьмого дня кооператив платит половину за содержание фермы. Вы сами решаете, когда идет время.'):''),
   btn('replayIntro',icon('play')+' Путь молока · вступление'))
@@ -147,7 +149,11 @@ let cueFrame=0,spokenMap='',previousCue=''
 function resetCues(){
  cancelAnimationFrame(cueFrame)
  spokenMap=previousCue=''
- $('#task').classList.remove('take-step')
+ $('#task').classList.remove('take-step','silent-cue')
+ $('#taskAudio').title='Послушать Аню'
+ clearTimeout(noticeTimer)
+ $('#notice').replaceChildren()
+ $('#flash').replaceChildren()
 }
 function autoRead(key,target){
  if(!audioOn||document.hidden||!Object.hasOwn(AnyaLines,key)||!((s?.mix?.voice??90)>0))return
@@ -216,9 +222,9 @@ function pageCue(){
    return cue('juniorMarket')
   }
   if(view.id==='farm'){
-   if(s.day>=3&&s.cows.some(c=>c.lastMilk===s.day)&&D.unmilked(s).length>=2&&!D.milkInfo(s).why)
-    return cue('pathSpeed','[data-act="herdMilk"]:not(:disabled)')
-   const cow=D.careNext(s)
+   if(D.herdHelp(s).helper)return cue('pathSpeed','[data-act="herdMilk"]:not(:disabled)')
+   const care=D.carePlan(s),cow=care.cow
+   if(care.kind!=='cow'&&care.kind!=='done')return careCue(care,cue)
    if(cow&&s.cows.length>1&&s.day>3&&cow.lastCare>0&&s.day-cow.lastCare>3&&cow.lastFeed!==s.day)return cue('pathFair','[data-act="cow:'+cow.id+'"]')
    if(cow&&s.cows.length>1&&s.day>3&&s.day%2&&cow.lastFeed!==s.day)return cue('pathSecond','[data-act="cow:'+cow.id+'"]')
    if(cow)return cue(s.cows.length>1&&!D.milkInfo(s).why?'juniorHerd':'juniorSelect','[data-act="cow:'+cow.id+'"]')
@@ -257,9 +263,10 @@ function pageCue(){
   if(view.id==='result'){
    const kind=currentResult?.kind
    if(kind==='feed')return cue('juniorFed')
-   if(kind==='milk')return cue('juniorMilked')
+   if(kind==='milk')return cue(currentResult.next==='farm'?'pathSpeed':'juniorMilked')
    if(kind==='load'||kind==='drive')return cue('juniorRide')
   }
+  if(view.id==='field'&&D.carePlan(s).shortage&&(s.today.cut||D.harvestInfo(s).why))return careCue(D.carePlan(s),cue)
   if(view.id==='field'&&!s.today.cut&&!D.harvestInfo(s).why)return cue('juniorGrass')
   if(view.id==='end'&&!D.missingOrders(s).length&&s.day>1&&s.story?.chosen!==null)return cue('juniorRest')
  }
@@ -284,7 +291,7 @@ function pageCue(){
   case 'cow':{
    const c=D.cow(s,view.cowId)
    if(!c||c.lastMilk===s.day)return
-   if(c.lastFeed!==s.day&&s.feed<D.breeds[c.breed].feed)return cue('juniorGrass','[data-act="field"]')
+   if(c.lastFeed!==s.day&&s.feed<D.breeds[c.breed].feed||c.lastFeed===s.day&&D.milkInfo(s,c.id).why)return careCue(D.carePlan(s),cue)
    if(c.lastCare!==s.day&&c.lastFeed!==s.day)return cue(D.junior(s)?'juniorPet':'newPat','.pet')
    if(c.lastFeed!==s.day)return cue('newBreakfast','[data-act^="mini:feed:"]:not(:disabled)')
    return cue('newMilk','[data-act^="mini:milk:"]:not(:disabled)')
@@ -292,11 +299,11 @@ function pageCue(){
   case 'factory':if(!D.plan(s,view.p??0,view.n??1).why)return cue('newBottle','[data-act="produce"]');return
   case 'order':{
    const o=orderFor(view.orderId)
-   if(o&&!view.expanded&&!D.delivery(s,o,view.mode,view.route).why)return cue(s.today.load[o.id]?'juniorRide':'newShip','[data-act^="ship:"]:not(:disabled)')
+   if(o&&!view.expanded&&!D.delivery(s,o,view.mode,view.route).why)return cue(Object.hasOwn(s.today.load,o.id)?'juniorRide':'newShip','[data-act^="ship:"]:not(:disabled)')
    return
   }
   case 'end':if(s.total.ship)return cue('newNight');if(earlyExit())return cue('youngOrder');return
-  case 'result':if(currentResult?.kind==='milk'&&currentResult.ending?.gold===6)return cue('handsGold');return cue('newFast')
+  case 'result':if(currentResult?.kind==='milk'&&currentResult.ending?.gold===6&&currentResult.goldLitres>0)return cue('handsGold');return cue('newFast')
  }
 }
 function markSheet(keep){
@@ -322,7 +329,7 @@ function markSheet(keep){
  const auto=id==='styles'?(!keep&&(newest()<0||D.young(vault.records[newest()]?.state))):showingIntro?view.listen:
   isOpening?draft?.narrate:D.narrates(s)&&!!s&&
    !['profile','about','slots','settings','manual','restore','textFarm','river','cherry'].includes(id)
- const token=id+'/'+key
+ const token=id+'/'+key+(id==='workshop'?'/'+spokenWorkshop(view):'')
  if(id==='mini'&&activity){
   if(activity.cues?.has(key))return
   ;(activity.cues??=new Set()).add(key)
@@ -355,12 +362,12 @@ function firstFill(a){
 function firstTripPage(o,a,b){
  return sheet('Везем молоко','truck',
   pictureSum('ride',plural(o.q),'shop',b.name)+
-  tip(s.today.load[o.id]?'Все в кузове! Теперь отправим груз в магазин.':'Водитель все сделает сам. Поможешь загрузить ящики? Тогда поездка обойдется дешевле.')+
+  tip(Object.hasOwn(s.today.load,o.id)?'Все готово! Нажми "Отправить", чтобы машина поехала.':'Водитель может погрузить ящики сам. Хочешь помочь? За аккуратную погрузку получишь скидку.')+
   row('<b>Магазин заплатит</b>',flag(rub(a.value)))+
-  row('Заплатим за рейс','<b>'+rub(a.freight)+'</b>')+
+  row('Дорога',D.paths[a.route][0])+
   link('fullDetails','Выбрать дорогу или сесть за руль'),
-  (!s.today.load[o.id]?btn('mini:load:'+o.id,showPicture('pack','Погрузить')):'')+
-  mainBtn('ship:'+o.id,showPicture('ride','Отправить · '+rub(a.freight))),D.paths[a.route][0]+' · приедем к '+eta(a.end))
+  (!Object.hasOwn(s.today.load,o.id)?btn('mini:load:'+o.id,showPicture('pack','Погрузить')):'')+
+  mainBtn('ship:'+o.id,showPicture('ride','Отправить')),'<span class="first-fare">Рейс '+rub(a.freight)+'</span>. Приедем к '+eta(a.end))
 }
 function firstEvening(a){
  if(earlyExit())return sheet('Успеем до вечера!','sun',
@@ -418,9 +425,10 @@ const discoveryTopics=[
  ['strawberry','Новый рецепт','weekRecipe','lab:5','К опытам']
 ]
 function discoveryDoor(full=false){
- if(!D.junior(s)||!full&&(!s.guide||s.day>7))return ''
+ if(!D.junior(s)||!full&&!s.guide)return ''
  const stamps=D.discoveries(s),n=stamps.filter(Boolean).length
  const index=stamps.indexOf(0)
+ if(!full&&index<0)return ''
  return line('journal','Мои открытия',index<0?'Все наклейки собраны!':'Следующая наклейка · '+discoveryTopics[index][1],
   'discoveries',flag(n+' из '+stamps.length,n?'yellow':''))
 }

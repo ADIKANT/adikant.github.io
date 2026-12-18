@@ -116,6 +116,9 @@ function tour({ids,route,confirm=false}){
  return sheet('Развозка за один рейс','van',
   map+dashboard+tabs(Object.entries(D.paths).map(([k,b])=>['tourRoad:'+k,b[0]]),'tourRoad:'+route)+
   (ids.length>1?reorder+hint+whyNote(a.why)+(!a.why?compare:''):note('Выберите на карте два магазина или добавьте их из списка. Первым едем к точке 1.'))+
+  (!a.why&&D.adult(s)&&ids.every(id=>s.today.load[id]===undefined)?
+   btn('loadTour','Погрузить по адресам')+small('Можно пропустить. Удачная погрузка снижает цену и время в пути.'):
+   ids.length&&ids.every(id=>s.today.load[id]!==undefined)?small('Скидка за погрузку уже учтена.'):'')+
   (flow?row('<b>Остановки · '+ids.length+' / '+D.drops(s)+'</b>',link('tourClear','Очистить'))+flow:'')+
   (choices?'<h3>Еще заказы</h3>'+choices:'')+
   (shops.length<2?note('Нужно хотя бы два магазина. Витрины и договоры помогут собрать больше заказов.'):'')+

@@ -97,7 +97,8 @@ const DairyCalendar=E=>{
    c.ribbon=Math.max(c.ribbon||0,gold?2:1)
    c.xp+=gold?12:6
    s.showAward={day:s.day,id:c.id,prize}
-   E.prize(s,prize,c.name+(gold?' выиграла выставку':' получила ленту за участие'))
+   E.rememberCow(s,c.id)
+   E.prize(s,prize,c.name+(gold?' выиграла выставку':' получила ленту за участие'),{cow:c.id})
   }
   if(e.extend)for(const a of s.orders)if(a.accepted&&!a.shelf)a.until++
   if(e.research&&s.research)s.research.ready=Math.max(s.day,s.research.ready-e.research)
@@ -113,7 +114,7 @@ const DairyCalendar=E=>{
    s.nextStory=schedule(s,s.day+4+Math.floor(rand(s,'story')*3))
   }
   if(s.calf&&s.calf.due<=s.day&&s.cows.length<E.beds(s)){
-   const calf=E.makeCow(s,3);s.cows.push(calf);s.calf=null;E.note(s,calf.name+' подросла и присоединилась к стаду.')
+   const calf=E.makeCow(s,3);s.cows.push(calf);s.calf=null;E.note(s,calf.name+' подросла и присоединилась к стаду.','cow',{cow:calf.id})
   }
  }
  return {climate,sunlight,sky,mods,events,seasonFor,schedule,morningStory,decide}

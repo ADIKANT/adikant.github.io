@@ -20,6 +20,35 @@ function DairyModes(D){
    s.orders=[];s.guide=false
   }
  }
+ // Activity preferences are independent of the farm rules. Legacy farms
+ // retain their style if play or any of these optional fields are absent.
+ const adult=s=>style(s)==='classic'||style(s)==='expert'
+ const challengeLevels=['easy','normal','hard']
+ const difficulty=(s,key)=>s?.challenge?.[key]||(young(s)?'easy':style(s)==='expert'?'hard':'normal')
+ function setDifficulty(s,key,level){
+  if(!adult(s)||!['milk','questions'].includes(key)||!challengeLevels.includes(level))return false
+  s.challenge={...s.challenge,[key]:level}
+  return true
+ }
+ // Stage a change on a private copy. No day transition, stream, spending,
+ // repricing of an existing job, or reset of a cow's progress.
+ function changeStyle(state,mode){
+  if(!adult(state)||!['classic','expert'].includes(mode)||style(state)===mode)return null
+  const s=JSON.parse(JSON.stringify(state)),t=s.today
+  if(mode==='classic'){
+   // Remember today's agreement, including a pending choice for tomorrow.
+   // Once production has started it stays binding even in classic mode.
+   t.agreement={grid:t.grid||'flat',delta:t.energyDelta||0}
+   if(s.nextGrid)t.agreement.next=s.nextGrid
+   delete t.grid;delete t.energyDelta;delete s.nextGrid
+  }else if(t.agreement){
+   t.grid=t.agreement.grid;t.energyDelta=t.agreement.delta
+   if(t.agreement.next)s.nextGrid=t.agreement.next
+   delete t.agreement
+  }
+  s.play=mode
+  return s
+ }
  const tinyRecipes=s=>tracks.slice(0,Math.min(4,s.day))
  // A suggestion can never lock a recipe, spend money or change rewards.
  // The third and fourth visits introduce the two new fruit cards. Then a
@@ -56,7 +85,9 @@ function DairyModes(D){
  // One optional riddle at a time. No simulation clock, money, rewards or
  // random streams are involved. Reopening the same prompt keeps the answer.
  function littlePuzzle(s,round=0,canHear=true){
-  const index=(s.day-1)*3+round,listen=!!canHear&&index%2===0
+  // Daily decks use different starting cards for one, three, four or
+  // seven rounds. The solved counter only advances on a correct answer.
+  const index=(s.day-1)*29+round,listen=!!canHear&&index%2===0
   const pool=listen?['stroke','ride','wash']:['carrot','apple','hay','strawberry','peach','cherry','mill','tractor','bucket','bottle','shed','shop']
   const offset=Math.floor(D.roll(s.seed,579,listen?1:0)*pool.length)
   const correct=pool[(Math.floor(index/2)+offset+(canHear?0:Math.ceil(index/2)))%pool.length]
@@ -64,8 +95,14 @@ function DairyModes(D){
   const choices=[]
   const n=s.day===1&&round===0?2:3
   for(let i=0;i<n-1;i++)choices.push(others.splice(Math.floor(D.roll(s.seed,611,index,i)*others.length),1)[0])
-  choices.splice((index+Math.floor(D.roll(s.seed,619)*n))%n,0,correct)
+  const position=n===3&&!round?D.friendCycle(s,[0,1,2],619,1):Math.floor(D.roll(s.seed,s.day,round,619)*n)
+  choices.splice(position,0,correct)
   return {listen,choices,correct}
+ }
+ function solveRiddle(s,round,canHear,key){
+  if(!s.booklet||s.booklet.page!=='star'||round!==(s.booklet.puzzles||0)||littlePuzzle(s,round,canHear).correct!==key)return false
+  s.booklet.puzzles=(round+1)%100000000
+  return true
  }
  function littleAction(s,key){
   if(style(s)!=='little'||!s.booklet)return false
@@ -101,7 +138,7 @@ function DairyModes(D){
     return to('star')
    case 'star':
     if(s.day>=9999999)return false
-    delete a.road
+    delete a.road;delete a.puzzles
     if(s.pathsBook)delete s.pathsBook.run
     s.day++;s.nextStory.day=s.day+4
     return to('recipe')
@@ -119,6 +156,6 @@ function DairyModes(D){
   const marks=discoveries(s)
   if(marks.some(Boolean))s.discovery=marks
  }
- return {discoveries,collectDiscoveries,styles,style,young,junior,narrates,pointsOut,preparePlay,tinyTracks:tracks,tinyPages:pages,tinyTimes:times,tinyRecipes,littleWish,littleChoice,littleDeck,littleAction,littlePuzzle}
+ return {adult,difficulty,challengeLevels,setDifficulty,changeStyle,discoveries,collectDiscoveries,styles,style,young,junior,narrates,pointsOut,preparePlay,tinyTracks:tracks,tinyPages:pages,tinyTimes:times,tinyRecipes,littleWish,littleChoice,littleDeck,littleAction,littlePuzzle,solveRiddle}
 }
 if(typeof module!=='undefined')module.exports=DairyModes

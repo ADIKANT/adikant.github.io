@@ -16,7 +16,7 @@ button{font-weight:850}small{font-weight:650}
 .start h1 img{width:100%;height:100%;object-position:center bottom}
 @keyframes lift{from{opacity:0;transform:scale(.81) translateY(-20px)}to{opacity:1;transform:none}}
 .menu-buttons{display:flex;gap:clamp(12px,2.15dvh,24px);flex-direction:column;align-items:center;width:min(64%,415px);animation:land .54s .16s both}
-@keyframes land{from{opacity:0;transform:translateY(19px)}to{opacity:1;transform:none}}
+@keyframes land{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
 .sun-btn,.cream-btn,.under-btn,.loading{min-height:clamp(54px,8.8dvh,86px);border:3px solid #ffffe8;border-radius:clamp(20px,3dvh,30px);padding:10px 18px;width:100%;font-size:clamp(1.15rem,2vw,1.9rem);font-weight:1000;line-height:1.08;gap:12px;letter-spacing:-.03em;transition:transform .17s,filter .17s}
 .sun-btn,.loading{color:white;background:linear-gradient(#57c953,#24a347 54%,#11803e);text-shadow:0 2px #07542ab8;box-shadow:0 6px #07562c,0 10px 17px #12391885,inset 0 -4px #0b6836aa,inset 0 3px 1px #fdffceb8}
 .sun-btn small{display:block;color:#fffbcd;font-weight:850;max-width:18em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:.55em}

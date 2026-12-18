@@ -810,23 +810,25 @@ function footprints(g,s,c,t,see){
 function closeWeather(g,t,c){
  if(c.fog){
   g.save()
-  const bank=g.createLinearGradient(0,0,0,815)
-  bank.addColorStop(0,'#deeefaee');bank.addColorStop(.38,'#dfeef789');bank.addColorStop(.8,'#cee7f624');bank.addColorStop(1,'#bdd7e900')
+  // The postcard includes 447 units of sky above the map. Extend the
+  // fog through the horizon instead of a hard edge at the top of the farm.
+  const bank=g.createLinearGradient(0,-447,0,815)
+  bank.addColorStop(0,'#deeefa00');bank.addColorStop(.35,'#deeefaa6');bank.addColorStop(.6,'#dfeef779');bank.addColorStop(.87,'#cee7f624');bank.addColorStop(1,'#bdd7e900')
   g.globalAlpha=c.fog
-  g.fillStyle=bank;g.fillRect(0,0,1585,820)
+  g.fillStyle=bank;g.fillRect(0,-447,1585,1267)
   g.scale(1,.225)
   for(let i=0;i<7;i++)glow(g,(i*757+17*t)%2750-550,400+(i*397)%2630,564,'#ffffffcc','#ebf6ff00')
   g.restore()
  }
  if(!c.rain&&!c.snow)return
  g.save()
- const n=16+72*(c.snow||c.rain)
+ const n=24+104*(c.snow||c.rain)
  for(let layer=0;layer<2;layer++){
   g.beginPath()
   for(let i=0;i<n*.5;i++){
    const a=drops[layer][i]
-   const v=(a.u+t*a.rate*(c.snow?.161:1.34))%1
-   const y=v*935-60
+   const v=(a.u+t*a.rate*(c.snow?.109:.907))%1
+   const y=v*1382-507
    const x=(a.x+1890-220*a.lean*v*c.wind*4+(c.snow?sin(a.side+t*.93)*43:0))%1750-90
    if(c.snow){
     const r=2.2+a.length*.21+layer

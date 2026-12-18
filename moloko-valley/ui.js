@@ -5,7 +5,7 @@ const mediaMotion=matchMedia('(prefers-reduced-motion: reduce)')
 let s=null,currentSlot=-1,historyStack=[],view={id:''},draft=null,pendingFarm=null,noticeTimer=0,activity=null,storeWarning='',currentResult=null
 const fmt=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2})
 const num=n=>fmt.format(n===0?0:n)
-const rub=n=>num(n)+' ₽'
+const rub=n=>num(n)+'\u00a0₽'
 const signed=n=>(n>0?'+':'')+rub(n)
 const escapeValue=str=>String(str??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;")
 const safe=str=>escapeValue(str).replaceAll('\u0451','е').replaceAll('\u0401','Е')
@@ -216,7 +216,8 @@ function voiceKey(id=view.id,ref){
  }
  if(id==='event'&&s?.story)return 'event'+s.story.id
  if(id==='morning'&&[2,3].includes(s?.day))return 'day'+s.day
- if(id==='workshop')return view.curd?'curd':['food'+view.p,'stage','materials','testing','outcome'][view.part]
+ if(id==='workshop')return D.junior(s)?workshopCue(view,voice=>voice):
+  ['testing','stage','materials','testing','outcome'][view.part]
  return ({setup:'welcome',about:'startMenu',guide:'morning',build:'upgrade',upgrades:'upgrade',roadmap:'upgrade',lab:'lab',
   slots:'storage',textFarm:'storage',lineView:'watch',logistics:'watch',cup:'week',weekResult:'week',ride:'watch',eveChoice:'evening',
   cherry:'replay',river:'rain',buy:'ingredients',buyPlan:'planner',negotiate:'trade',loan:'finance',lot:'warehouse'})[id]||id
@@ -226,7 +227,7 @@ function speechButton(){
  return Object.hasOwn(AnyaLines,key)?btn('speak:'+key,icon('sound'),'voice-control',false,'Послушать Аню'):''
 }
 function sheet(title,pic,body,buttons='',caption=''){
- return `<div class="head">${historyStack.length?btn('back',icon('back'),'plain',false,'Назад'):''}${pic?img(pic,'headpic'):''}<div class="flex"><h1 id="title">${title}</h1>${caption?small(caption):''}</div>${speechButton()}${closeSign()}</div><div class="content">${coachCard(view.id)}${body}</div>${buttons?'<div class="bar">'+buttons+'</div>':''}`
+ return `<div class="head">${historyStack.length?btn('back',icon('back'),'plain',false,'Назад'):''}${pic?img(pic,'headpic'):''}<div class="flex"><h1 id="title">${title}</h1>${caption?small(caption):''}<small id="voiceStatus" role="status" hidden></small></div>${speechButton()}${closeSign()}</div><div class="content">${coachCard(view.id)}${body}</div>${buttons?'<div class="bar">'+buttons+'</div>':''}`
 }
 let focusReturn=null
 function render(keep=false){
@@ -243,7 +244,7 @@ function render(keep=false){
  panel.classList.toggle('transit',!keep)
  if(!root.open)root.showModal()
  panel.querySelector('.content').scrollTop=scroll
- if(current)Array.from(panel.querySelectorAll('button[data-act]')).find(b=>b.dataset.act===current)?.focus({preventScroll:true})
+ if(current)restoreControl(current)
  else if(!keep){
   // WebKit draws a focus ring around the close button on touch. Announce
   // the heading instead, keeping the keyboard path through every button.
@@ -268,6 +269,7 @@ function back(){
  view=historyStack.pop();if(s&&!newVisit())audioOn=s.sound;render()
 }
 function closePanel(force=false){
+ if(changingFarm&&!force)return
  if(!force&&['excursion','fieldBook'].includes(view.id))return leavePath()
  stopCompanion()
  if(!force&&s&&newVisit())audioOn=s.sound
@@ -281,7 +283,8 @@ function closePanel(force=false){
  if(!force&&s&&!s.booklet)markMap()
 }
 function persist(replace=false){
- if(!s||currentSlot<0)return
+ if(!s||currentSlot<0||changingFarm)return
+ if(!replace&&JSON.stringify(vault.records[currentSlot]?.state)===JSON.stringify(s))return vault.flush()
  D.collectHonors(s)
  return vault.save(currentSlot,s,replace)
 }
@@ -303,3 +306,74 @@ function jobLink(){
  const j=build&&(!target||target.end>build.end)?{title:'Строим · '+D.buildings[build.id].name,...build}:target
  return line(j.type?'truck':'tools',safe(j.title),j.type?'В пути или на линии':'Стройка','logistics',flag(eta(j.end)))
 }
+
+// Quantity controls keep the same DOM buttons during a long press. Update
+// values and availability in place. Preserve the focus, scroll, open details,
+// animation surfaces and speech session when unrelated values change.
+function restoreControl(name){
+ const buttons=Array.from(panel.querySelectorAll('button[data-act]')).filter(b=>!b.disabled)
+ const fallback=['less','more'].includes(name)?buttons.find(b=>b.dataset.act===(name==='more'?'less':'more')):null
+ const target=buttons.find(b=>b.dataset.act===name)||fallback||panel.querySelector('.bar button:not(:disabled)')||panel.querySelector('#title')
+ if(target){if(target.id==='title')target.tabIndex=-1;target.focus({preventScroll:true})}
+}
+function applyNumbers(current,next){
+ if(current.isEqualNode(next))return
+ if(current.nodeType!==next.nodeType||current.nodeName!==next.nodeName){
+  current.replaceWith(next.cloneNode(true))
+  return
+ }
+ if(current.nodeType===3){current.data=next.data;return}
+ if(current.nodeType!==1)return
+ if(current.matches('.head,canvas'))return
+ for(const name of current.getAttributeNames()){
+  if(name==='open'&&current.tagName==='DETAILS'||name.startsWith('data-stage'))continue
+  if(!next.hasAttribute(name))current.removeAttribute(name)
+ }
+ for(const name of next.getAttributeNames()){
+  const value=next.getAttribute(name)
+  if(current.getAttribute(name)!==value)current.setAttribute(name,value)
+ }
+ while(current.childNodes.length>next.childNodes.length)current.lastChild.remove()
+ next.childNodes.forEach((node,i)=>{
+  if(current.childNodes[i])applyNumbers(current.childNodes[i],node)
+  else current.append(node.cloneNode(true))
+ })
+}
+function changeQuantity(n){
+ if(!Number.isInteger(n)||n<1||n===view.n)return
+ const holder=document.createElement('template')
+ if(!holder.content||!['factory','buy','fair'].includes(view.id))return update({n})
+ const focused=document.activeElement?.dataset?.act
+ const scroll=panel.querySelector('.content').scrollTop
+ view.n=n
+ holder.innerHTML=pages[view.id](view)
+ for(const sel of ['.content','.bar']){
+  const a=panel.querySelector(sel),b=holder.content.querySelector(sel)
+  if(!a||!b)return render(true)
+  applyNumbers(a,b)
+ }
+ panel.querySelector('.content').scrollTop=scroll
+ if(focused&&(!panel.contains(document.activeElement)||document.activeElement.disabled))restoreControl(focused)
+ if(D.junior(s))markSheet(true)
+}
+const quantityHold={timer:0,ignore:null}
+function stopCounting(){
+ clearTimeout(quantityHold.timer)
+ if(quantityHold.ignore)setTimeout(()=>{quantityHold.ignore=null},250)
+}
+root.addEventListener('pointerdown',e=>{
+ const button=e.target.closest?.('.amount button')
+ if(!button||button.disabled||!['more','less'].includes(button.dataset.act)||e.button!==0||e.isPrimary===false)return
+ stopCounting()
+ const page=view
+ const tick=()=>{
+  if(!root.open||page!==view||button.disabled||!button.isConnected)return
+  if(document.activeElement!==button)button.focus({preventScroll:true})
+  quantityHold.ignore=button
+  act(button.dataset.act)
+  quantityHold.timer=setTimeout(tick,110)
+ }
+ quantityHold.timer=setTimeout(tick,420)
+ button.addEventListener('pointerleave',stopCounting,{once:true})
+})
+for(const event of ['pointerup','pointercancel','visibilitychange'])document.addEventListener(event,stopCounting)

@@ -222,6 +222,17 @@ function focusCow(id){
  z=Math.max(z,narrow()?1.68:2.08)
  frame(true)
 }
+function snapshot(){return {z,cx,cy,overview,following,shownPlot}}
+function restore(point){
+ if(!state||!point)return
+ detach()
+ if(shownPlot!==point.shownPlot){
+  shownPlot=point.shownPlot;places=sites(state);controls(state)
+ }
+ if(point.following!=null)focusCow(point.following)
+ z=point.z;cx=point.cx;cy=point.cy;overview=point.overview
+ frame(true)
+}
 function watchJob(id){
  overview=false
  if(!state)return
@@ -455,5 +466,5 @@ function suspend(){
 if(typeof DistrictArt!=='undefined')DistrictArt.ready(()=>{if(state&&graphics&&reduce())paint()})
 document.addEventListener('visibilitychange',animate)
 media.addEventListener?.('change',()=>{if(state&&reduce())frame();else animate()})
-return {render,center,reset,whole,adjust,burst,drive,reduce,paint,focusCow,focusProject,watchJob,suspend,arriving:()=>!!arrival}
+return {render,center,snapshot,restore,reset,whole,adjust,burst,drive,reduce,paint,focusCow,focusProject,watchJob,suspend,arriving:()=>!!arrival}
 })()

@@ -18,19 +18,19 @@ function farm(){
   return btn('cow:'+c.id,pictureCow(c,fed&&!done?'eat':'idle')+'<span class="flex"><b>'+cowName(c)+'</b>'+small(r.name+' · Ур. '+D.cowLevel(c))+heartBar(c.trust)+'</span>'+
     flag(done?c.lastYield+' л':fed?'Подоить':'Покормить',done?'':'yellow')+(D.points(c)>0?'<i class="point">+</i>':''),'cow-line line action')
  }).join('')
- const next=s.cows.find(c=>c.lastMilk!==s.day)||s.cows[0]
+ const next=D.careNext(s)||s.cows[0],care=D.carePlan(s),quick=D.calibration(s)
  return sheet('Коровник','cow',
   metrics(['Стадо',s.cows.length+' из '+D.beds(s)],['Корм',num(s.feed)+' кг'],['Надоили',s.today.litres+' л'])+
   (isFirst()&&s.guide?tip('Загляните к буренке. Погладьте ее и угостите любимым лакомством.'):s.calf?note('Телочка подрастает. С '+s.calf.due+' дня ей понадобится свободное место.'):'')+
-  (a.helper?note('Аня покормит и подоит остальных. Нужно '+a.feed+' кг корма.'+(a.extraL?' Вместе соберем на '+a.extraL+' л больше, чем при обычном общем доении.':'')+' Можно поиграть и с каждой коровой отдельно.'):'')+
+  careSummary(care,a,quick)+lastCowLine()+
   (s.cows.length>2?yardDoor():'')+outingDoor()+list+(s.cows.length<D.beds(s)&&!isFirst()?line('cow','Купить корову','Шесть пород, у каждой свой характер','shop',icon('plus')):'')+
-  (a.feed>s.feed?line('hay','Нужен корм','Не хватает '+(a.feed-s.feed)+' кг','field',flag('За кормом')):'')+
+  (a.feed>s.feed?line('hay','Нужен корм','Не хватает '+(a.feed-s.feed)+' кг',care.action,flag(careLabel(care))):'')+
   (a.free<a.qty?line('milk','Освободите танк','Вмещается еще '+a.free+' л','factory',flag('На розлив')):'')+
   (!a.helper&&s.cows.length>1&&!a.why?small('Общее доение включает кормление. За личный уход коровы дадут больше молока. Израсходуем '+a.feed+' кг корма.'):'')+
   (!isFirst()?(s.cows.length>2?'':yardDoor())+visitDoor():'')+
   group(link('field','Поле'),link('buy:feed','Поставщики'),link('build:barn','Расширить')),
-  s.cows.length===1&&!a.why?mainBtn('cow:'+next.id,kidAction('stroke','К корове · '+cowName(next))):
-   !a.why?mainBtn('herdMilk',kidAction('bucket',(a.helper?'Вместе с Аней':'Подоить стадо')+' · '+a.qty+' л')):milkReady()?mainBtn('watch',kidAction('ride','К молоковозу')):a.qty?mainBtn(a.feed>s.feed?'field':'factory',a.feed>s.feed?kidAction('tractor','Заготовить корм'):kidAction('plant','На завод')):mainBtn(D.raw(s)?'factory':'guide',D.raw(s)?kidAction('plant','На завод'):kidAction('guide','Дальше')),
+  care.kind!=='done'&&(a.why||D.junior(s)&&!a.helper)?careButton(care):s.cows.length===1&&!a.why?mainBtn('cow:'+next.id,kidAction('stroke','К корове · '+cowName(next))):
+   !a.why?mainBtn('herdMilk',kidAction('bucket',(a.helper&&D.junior(s)?'Вместе с Аней':'Подоить стадо')+' · '+a.qty+' л')):milkReady()?mainBtn('watch',kidAction('ride','К молоковозу')):a.qty?mainBtn(a.feed>s.feed?'field':'factory',a.feed>s.feed?kidAction('tractor','Заготовить корм'):kidAction('plant','На завод')):mainBtn(D.raw(s)?'factory':'guide',D.raw(s)?kidAction('plant','На завод'):kidAction('guide','Дальше')),
    'Ферма «'+safe(s.name)+'»')
 }
 const plusPct=x=>(x>0?'+':'')+num(Math.round(x*1000)/10)+'%'
@@ -44,7 +44,7 @@ function cowPage({cowId}){
  const next=fed?'milk':'feed',blocked=!fed&&s.feed<b.feed||fed&&a.why
  const ask=(pic,label)=>D.junior(s)?showPicture(pic,label):label
  const actions=done?(milkReady()?mainBtn('watch','К молоковозу'):mainBtn('farm','К стаду')):
-  blocked?mainBtn(!fed?'field':'factory',!fed?ask('tractor','Заготовить корм'):'Освободить танк'):
+  blocked?careButton(D.carePlan(s)):
    btn('easy:'+next+':'+c.id,'Поручить')+mainBtn('mini:'+next+':'+c.id,fed?ask('bucket','Подоить'):ask('hay','Покормить · '+b.feed+' кг'))
  return sheet(cowName(c),'',
   `<div class="cow-window" style="background-image:url('${asset('barn')}')"><div id="encounter">${pictureCow(c,loved?'happy':fed?'eat':'idle')}</div>${btn((loved?'nuzzle:':'pet:')+c.id,icon('heart')+(loved?'Еще раз':'Погладить'),'coat pet',false,loved?'Погладить еще раз':'Погладить')}</div>`+
@@ -56,7 +56,10 @@ function cowPage({cowId}){
   metrics([done?'Сегодня':'Ожидаем',(done?c.lastYield:r.liters)+' л'],['Удой','×'+num(r.coefficient)],['Доверие',c.trust+' / 100'])+
   (blocked&&!done?whyNote(fed?a.why:'Нужно еще '+(b.feed-s.feed)+' кг корма'):'')+
   (done?outingDoor(c):'')+
-  (c.nextMeal?.day===s.day?small('После прогулки · +'+c.nextMeal.liters+' л · качество +'+c.nextMeal.grade+' · жирность +'+num(c.nextMeal.fat)+'%'):'')+
+  walkRecap(c)+
+  (!fed&&!done?small('Любимое угощение. '+D.snacks[c.favorite]+'. Сегодня просит '+treatCase(D.treatToday(s,c))+'.'):'')+
+  (fed&&!done?milkRoom(c,a):'')+
+  (D.careMastery(s)&&s.cows.length>1?btn('careChoice:'+c.id,D.shift(s).care===c.id?'Убрать из избранных':'Ухаживать лично каждый день'):'')+
   (points?line('star','Новый навык','Распределите очки · '+points,'skills:'+c.id,flag('Развить')):row('<b>Навыки</b>',link('skills:'+c.id,'Открыть')))+
   (!points&&levelEnd?track(c.xp/levelEnd*100)+small(c.xp+' из '+levelEnd+' опыта до следующего уровня'):'')+
   details('Что влияет на удой?',count('Порода',b.yieldL+' л'),count('Доверие',plusPct(r.trust)),count('Самочувствие',plusPct(r.care)),count('Рацион',plusPct(r.food)),
@@ -86,21 +89,22 @@ function renamePage({cowId}){
  return sheet('Новое имя',c?'cow':'shed',fieldInput('newName',c?'Кличка':'Название хозяйства',c?c.name:s.name,c?18:28),mainBtn('rename','Сохранить'))
 }
 function field(){
- const a=D.harvestInfo(s),b=D.harvestInfo(s,100)
+ const a=D.harvestInfo(s),b=D.harvestInfo(s,100),care=D.carePlan(s)
  return sheet(s.buildings.field?'Наше поле':'Общий луг','hay',
   strip('field')+metrics(['Запас',s.feed+' кг'],['Нужно',D.feedNeed(s)+' кг'],['В пути',D.reserved(s,'feed')+' кг'])+
-  feedLesson()+hayWeather(a)+
+  careSummary(care)+feedLesson()+hayWeather(a)+
   (s.today.cut?note('Собрано '+s.today.harvested+' кг. Трава отрастет к утру.'):
    card(row('<b>Заготовить сено</b>',flag((a.qty===b.qty?a.qty:a.qty+'–'+b.qty)+' кг')),small('Получим корм через 22 минуты игрового времени. Сбор доступен раз в день.'),whyNote(a.why)))+
   line('hay','Купить корм','Поставщик выручит, когда одного сбора мало. Сравните цены и сроки.','buy:feed',flag('Купить'))+
   line('mill',s.buildings.mill?'Запустить мельницу':'Построить мельницу',s.buildings.mill?'До '+(b.qty-a.qty)+' кг к урожаю':'Смешивайте корм на своей мельнице','mill')+
   (s.buildings.field<3?link('build:field',s.buildings.field?'Улучшить поле':'Купить поле'):''),
-  s.today.cut?mainBtn('farm','К стаду'):btn('buy:feed','Купить')+mainBtn('harvest',D.junior(s)?showPicture('tractor','Собрать · '+rub(a.cost)):'Собрать · '+rub(a.cost),!!a.why))
+  (s.today.cut||a.why)&&care.shortage?careButton(care):s.today.cut?mainBtn('farm','К стаду'):btn('buy:feed','Купить')+mainBtn('harvest',D.junior(s)?showPicture('tractor','Собрать · '+rub(a.cost)):'Собрать · '+rub(a.cost),!!a.why))
 }
 function millPage(){
  if(!s.buildings.mill)return buildPage({key:'mill'})
  const a=D.harvestInfo(s),b=D.harvestInfo(s,100)
- return sheet('Мельница','mill',hero('mill','Помол · Ур. '+s.buildings.mill,'До '+b.qty+' кг корма',small('Соберите нужные зерна. Чем точнее смесь, тем больше получите сена.'))+
+ return sheet('Мельница','mill',hero('mill','Помол · Ур. '+s.buildings.mill,'До '+b.qty+' кг корма',small('Подстройте крылья и подачу зерна под нужные обороты. Точный помол увеличит запас корма.'))+
+  small('Вместится '+(2400-s.feed-D.reserved(s,'feed'))+' кг. '+(D.feedNeed(s)>s.feed+b.qty?'После лучшего помола понадобится еще '+(D.feedNeed(s)-s.feed-b.qty)+' кг.':D.feedNeed(s)>s.feed+a.qty?'Чтобы хватило стаду, соберите хотя бы '+(D.feedNeed(s)-s.feed)+' кг.':'Даже обычного сбора хватит стаду.'))+
   metrics(['Обычный сбор',a.qty+' кг'],['Бонус','до '+(b.qty-a.qty)+' кг'],['Расходы',rub(a.cost)])+whyNote(a.why)+link('build:mill','Улучшить мельницу'),
   btn('harvest','Обычный сбор','quiet',!!a.why)+mainBtn('mini:mill','Начать помол',!!a.why))
 }
@@ -151,8 +155,8 @@ function coopSizes(p,n,select,a){
  }).join('')
  return '<div class="coop-sizes" role="group" aria-label="Сколько ящиков выпустить">'+choices+'</div>'
 }
-function factory({p=0,n=1,select=false,forOrder}){
- const t=pr(p),a=D.plan(s,p,n,select),raw=D.raw(s),need=a.litres>raw
+function factory({p=0,n=1,select=false,forOrder,fromStudy}){
+ const t=pr(p),prices=D.compareBatch(s,p,n),a=select?prices.special:prices.standard,raw=D.raw(s),need=a.litres>raw
  const stock=D.stock(s,p),pending=a.queue>0,trial=s.orders.find(o=>o.trial&&o.p===p)
  if(simpleVisit()&&p===0&&n===1&&!select&&!a.why&&a.max===1&&!stock&&!pending)return firstFill(a)
  // Keep the letter's action within thumb reach even when the long recipe
@@ -161,7 +165,7 @@ function factory({p=0,n=1,select=false,forOrder}){
  const reason=({recipe:'lab:'+p,limit:'end',space:'warehouse',raw:milkReady()?'watch':D.unmilked(s).length?'farm':'buy:raw',cash:'finance'})[a.reason]||'warehouse'
  const why=a.blocked.map(x=>whyNote(x.text)).join('')+(need&&milkReady()?jobLink():'')
  const fitting=a.max>0&&n>a.max
- const alternative=stock?'orders':reason
+ const alternative=stock&&!forOrder?'orders':reason
  const [picture,caption,cue]=({
   orders:['shop','К заказам','juniorToOrder'],farm:['stroke','К коровам','juniorToFarm'],
   'buy:raw':['bottle','Купить молоко','juniorRaw'],warehouse:['pack','На склад','juniorStoreRoom'],
@@ -181,23 +185,27 @@ function factory({p=0,n=1,select=false,forOrder}){
   ...a.ingredients.map(x=>count(D.materials[x.kind].name,x.qty?'Со склада · '+x.qty:'В цене розлива')),
   (s.buildings.works?'':count('Включена аренда',rub(n*120))),
   count('К оплате сейчас',rub(a.fee)),!need?count('Вместе с сырьем',rub(a.cost)):'',
-  small('Цех сам докупает недостающее. Заранее заказанные материалы снижают плату за розлив.'),
+  small('Своя упаковка уменьшит плату за розлив. Недостающее купит цех.'),
   link('buy:pack','Найти поставщика'))
  return sheet(s.buildings.works?'Молокозавод':'Кооператив','plant',
-  gridDoor(a,p,n,select)+lineWindow(p)+recipeList(p,'makeChoice')+seriesCard(p,!pickup)+
+  (forOrder?ticketForOrder(forOrder,p,n,a,select):'')+expertLetter(forOrder)+
+  (p===9?small('Для игры расход сыворотки пересчитан в 12 л молока на ящик.'):'')+gridDoor(a,p,n,select)+lineWindow(p)+recipeList(p,'makeChoice')+seriesCard(p,!pickup)+
+  (s.debuts?.includes(p)?note('Лавка заберет первый ящик в следующий подходящий день. Новая заявка появится утром.'):'')+
   (trial?line('truck','Один ящик на пробу','«Добрая лавка» заплатит '+rub(trial.unit)+' за ящик. Самовывоз · 0 ₽.','order:'+trial.id,flag('Сегодня','yellow')):'')+
   (isFirst()&&s.guide&&!a.why?tip('Для магазина «У дома» нужен один ящик. Соседи разольют 20 л по бутылкам и довезут до склада.'):'')+
   line('p'+p,article(p),t.pack+' в ящике',s.buildings.lab?'lab:'+p:'',flag('Есть · '+stock))+
-  ticketForOrder(forOrder,p,n,a)+
+  (forOrder?'':ticketForOrder(forOrder,p,n,a,select))+
   (quick?'<div class="card coop-chooser">'+allowance+'</div>':card(allowance))+
   (pending?line('case','Уже в работе · '+plural(a.queue),'На складе к '+eta(a.readyAt)+'. Повторять заказ не нужно.','watch',flag('Следить')):'')+
   (!quick&&(a.max>1||n>1)?picker(n,Math.max(1,a.max)):'')+
-  (!isFirst()?tabs([['ordinary','Обычный'],['premium','Отборный +125 ₽']],select?'premium':'ordinary'):'')+
+  (!isFirst()?tabs([['ordinary','Обычный'],['premium','Отборный +'+rub(prices.extra)]],select?'premium':'ordinary'):'')+
+  (need&&forOrder&&!milkReady()?link('buy:raw','Купить молоко для заказа'):'')+
   (a.why?why:card(count(n+' × '+t.raw+' л',a.litres+' л'),count('В танке останется',a.after+' л'),
    row(flag('Качество '+a.quality),small('Годен '+days(a.life)+' · на складе к '+eta(a.finish))),
    a.busyUntil>D.now(s)?small('Встанет в очередь. Розлив начнется в '+eta(a.busyUntil)+'.'):''))+
   (a.reason==='limit'&&!a.line?(stock?link('orders','Отгрузить готовые ящики'):'')+link('end','Посмотреть итоги и сроки'):'')+
-  (select?small('Дополнительная проверка дает +7 к качеству и еще сутки свежести. Это поможет попасть на полку в кофейне и на ярмарке.'):'')+
+  (!isFirst()?premiumLine(p,n,select,fromStudy,prices):'')+
+  (D.adult(s)&&s.recipes.length>1&&s.recipes.includes(p)?link('splitPage','Выпустить два продукта из одного запаса'):'')+
   info+group(link('build:works',s.buildings.works?'Расширить':'Свой завод'),link('lab','Рецепты'),link('warehouse','Склад')),
   pickup&&a.why&&!fitting&&!pending?btn('orders','К заказам')+mainBtn('sampleOffer:'+p,'Самовывоз'):
   (pickup?btn('sampleOffer:'+p,'Самовывоз'):'')+
@@ -238,7 +246,7 @@ function lotPage({lotId,confirm}){
    l.fat?count('Жирность сырья',num(l.fat)+'%'):'',count('Себестоимость',rub(l.cost)),count('За '+(raw?'литр':'ящик'),rub(l.cost/l.qty)))+
   (l.end===s.day?note('Сегодня последний день. Вечером спишем остаток на сумму до '+rub(l.cost)+'.','warn'):'')+
   (l.sources?.length?note('Откуда молоко · '+l.sources.map(safe).join(', ')):'')+
-  (confirm?whyNote('Потеряем '+rub(l.cost)+'. Восстановить партию после списания нельзя.'):small('Сначала отгружаем подходящие партии с самым коротким сроком хранения.')),
+  (confirm?whyNote('Потеряем '+rub(l.cost)+'. Восстановить партию после списания нельзя.')+riskText(D.previewUse(s,'discard',[l.id]).risks):small('Сначала отгружаем подходящие партии с самым коротким сроком хранения.')),
   confirm?btn('cancelDiscard','Отмена')+mainBtn('discard:'+lotId,'Списать'):btn('askDiscard','Списать')+mainBtn(raw?'factory':'spot:'+l.p,raw?'В цех':'На рынок'))
 }
 const techTitles=['Вкус','Технология','Свежесть']
@@ -262,11 +270,11 @@ function labPage({p,track:tech}){
   tastingDoor(p)+shelf(learnOrder,p,'lab',true)+hero('p'+p,t.brand,t.name,small(t.raw+' л на ящик · '+t.pack))+labInvitation(p)+
   (!unlocked&&t.prev>=0?line('p'+t.prev,'Основа · '+pr(t.prev).name,'Нужна лаборатория ур. '+t.lab,'lab:'+t.prev,flag(s.recipes.includes(t.prev)?'Готово':'Изучить')):'')+
   unlockedInfo+(r?'':metrics(['Образец',a.litres+' л'],['Работа',days(a.days)],['Бюджет',rub(a.fee)])+whyNote(a.why)+
-   (!a.why?details('Быстрый опыт',small('Соберите вкус за четыре шага. В конце спишем молоко и плату за опыт. Отличный образец ускорит долгий проект на день.'),btn('mini:lab','Дегустация · '+rub(a.fee))):'')+
+   (!a.why?small('После запуска останется '+(D.raw(s)-a.litres)+' л и '+rub(s.cash-a.fee)+'. Готово на '+(s.day+a.days)+'-й день.')+details('Смешать вкус',small('Тренировка бесплатна. До оплаты увидите оценку и срок.'),btn('mini:lab','Смешать вкус')):'')+
    (a.litres>D.raw(s)?link('buy:raw','Купить молоко'):''))+
   group(link('build:lab','Здание'),unlocked?link('factory:'+p,'В цех'):link('market:'+p,'Спрос')),
   ready?mainBtn('launch',kidAction('lab','Внедрить')):showBuild?mainBtn('build:lab',kidAction('lab',s.buildings.lab?'Улучшить лабораторию':'Построить')):
-  r?mainBtn('close',kidAction('shed','К карте')):btn('easy:lab','Поручить','quiet',!!a.why)+mainBtn('workshop:'+p,kidAction('lab','Опыт с Аней')),
+  r?mainBtn('close',kidAction('shed','К карте')):btn('easy:lab','Запустить за '+rub(a.fee),'quiet',!!a.why)+mainBtn('workshop:'+p,kidAction('lab','Опыт с Аней')),
   'Открыто '+s.recipes.length+' из '+D.products.length+' рецептов')
 }
 function staffPage(){

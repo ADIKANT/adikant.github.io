@@ -34,7 +34,7 @@ function compareCows(b,coat){
   fields.map(([,key,max,u])=>'<span>'+num(r[key])+u+'<i style="--v:'+Math.round(r[key]/max*100)+'%"></i></span>').join('')+
   '<strong>'+rub(r.cost)+'</strong>','breed-grid'+(b===i?' picked':''),false,r.name+', '+r.yieldL+' л, жирность '+num(r.fat)+'%, корм '+r.feed+' кг, '+rub(r.cost))).join('')+'</div>'+
   small('Показатели за один день в игре. Выберите строку, чтобы познакомиться с породой.')+
-  '<div class="choice-portrait">'+pictureCow(makePortrait(b,coat),'happy')+'<div><b>'+D.breeds[b].name+'</b>'+small(D.breeds[b].about)+btn('coat','Сменить окрас','link')+'</div></div>'+
+  '<div class="choice-portrait">'+pictureCow(makePortrait(b,coat),'happy')+'<div><b>'+D.breeds[b].name+'</b>'+small(D.breeds[b].about+' '+breedAdvice(b))+btn('coat','Сменить окрас','link')+'</div></div>'+
   details('Откуда эта порода?',breedStories[b],small('Удой зависит от ухода, здоровья, питания и погоды. Цифры в таблице относятся к игре.'))
 }
 function yardDoor(){
@@ -90,12 +90,12 @@ function rawDoor(){
  const a=D.rawQuote(s)
  return line('milk','Сыроварня по соседству',a.why||'Заберут до '+a.cap+' л. Расчет сразу, везти не нужно.','surplus',flag(a.why?'Условия':'Продать',a.why?'subtle':''))
 }
-function surplus({n=0}){
- const cap=D.rawQuote(s).cap,qty=Math.max(1,Math.min(n||cap,cap)),a=D.rawQuote(s,qty)
+function surplus({n=0,release=false}){
+ const cap=D.rawQuote(s,1,release).cap,qty=Math.max(1,Math.min(n||cap,cap)),a=D.rawQuote(s,qty,release)
  const control='<div class="amount">'+btn('rawQty:'+(qty-1),icon('minus'),'square',qty<=1,'На литр меньше')+'<b>'+qty+' л</b>'+btn('rawQty:'+(qty+1),icon('plus'),'square',qty>=cap,'На литр больше')+btn('rawQty:'+cap,'Все','link')+'</div>'
  return sheet('Соседняя сыроварня','milk',hero('milk','Молоко без розлива',rub(a.unit)+' за литр',small('Самовывоз. Деньги поступят сразу. Готовая продукция обычно приносит больше.'))+
   metrics(['В танке',a.total+' л'],['Для заказов',Math.min(a.hold,a.total)+' л'],['Можно продать',a.cap+' л'])+
-  (a.hold?note('Сначала оставим '+a.hold+' л для принятых заказов. Уже готовые ящики и партии в цехе учтены.'):'')+
+  (a.hold?note(release?'Включили молоко для заказов. Перед продажей проверим остаток.':'Заказам нужно '+a.hold+' л с учетом готовых ящиков и партий в цехе.')+link('freeStock',release?'Сохранить резерв':'Включить резерв в продажу'):'')+
   (a.why?whyNote(a.why):card(control,'<input id="rawVolume" aria-label="Сколько литров продать" type="range" min="1" max="'+cap+'" value="'+qty+'">',count('После сделки останется',(a.total-qty)+' л'),count('Вы получите',rub(a.value)),count('После вычета затрат',priceText(a.value-a.cost))))+
   small('Сыроварня сегодня берет до '+a.daily+' л. Уже продали '+a.sold+' л. Завтра цена и объем могут измениться.'),
   btn('factory','В цех')+mainBtn(a.why?'warehouse':'sellMilk:'+qty,a.why?'На склад':kidAction('bottle','Продать '+qty+' л · '+rub(a.value))))
@@ -110,7 +110,9 @@ function visitSummary(v){
   raw:['Большая варка сыра','Сегодня возьмем еще до 55 л сверх обычного объема. Сыроварня предложит лучшую цену. Сколько продать, решаете вы.','milk']
  }
  const [title,text,pic]=offers[v.type]
- return {title,text,pic,person}
+ const last=v.lastDeal
+ const recall=last&&({trade:'Помните, как мы меняли сено на молоко?',hay:'В прошлый раз мы договорились о сене.',ride:'В прошлый раз мы договаривались о попутной машине.',raw:'Помните нашу договоренность с сыроварней?'})[last.type]
+ return {title,text:recall?recall+' '+text:text,pic,person}
 }
 function visitDoor(){
  const v=s.visit
@@ -200,7 +202,7 @@ function productionCoach({p=0,n=1,select=false,forOrder}){
 
 // Show a small explanation once per topic. Closing it only changes this farm's tutorial state.
 function coachCard(id){
- if(!s?.guide||s.day<2||s.tips.includes('help:'+id))return ''
+ if(!s?.guide||s.day<2||s.tips.includes('help:'+id)||id==='market'||id==='factory'&&view.forOrder)return ''
  const hints={
   orders:s.day<4?'Свободный заказ можно пропустить. Если пообещали поставку, проверьте срок. За опоздание есть штраф.':'Сначала выполните обещания. Несколько близких заказов можно объединить в один рейс.',
   warehouse:'Сначала отгружаем партии с коротким сроком. Сегодня последний день? Ищите покупателя до закрытия дня.',

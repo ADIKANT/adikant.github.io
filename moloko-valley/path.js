@@ -135,7 +135,9 @@ function orderTask(o){
 function pinOrder(o){
  if(!o||isFirst())return ''
  const on=s.focusOrder===o.id
- return '<div class="pin-order">'+btn('followOrder:'+o.id,icon(on?'check':'center')+(on?'Снять отметку':'Следить за заказом'),'quiet')+small(on?'На карте виден следующий шаг по этой поставке.':'Аня покажет на карте путь от молока до магазина. Это не обещание поставить товар.')+'</div>'
+ const hint=o.accepted?'Заказ принят. Снять подсказку можно, обязательство останется.':
+  on?'На карте виден следующий шаг. Обязательств нет.':'Аня покажет путь от молока до магазина. Следить можно без обязательств.'
+ return '<div class="pin-order">'+btn('followOrder:'+o.id,icon(on?'check':'center')+(on?'Снять подсказку':'Следить за заказом'),'quiet')+small(hint)+'</div>'
 }
 function promiseReserve(p,release=false,fair=false){
  const held=D.stock(s,p,fair?95:0)-D.stock(s,p,fair?95:0,D.keepFor(s,p))
@@ -144,6 +146,7 @@ function promiseReserve(p,release=false,fair=false){
  const names=[...new Set(claims.map(r=>stores(r.o.store).name))].join(', ')
  return '<aside class="keep-stock'+(release?' warning':'')+'">'+row('<b>'+(release?'В продаже и резерв':'Отложено · '+plural(held))+'</b>',link('orders','К заказам'))+
   small((release?'Если продать обещанные ящики, их придется выпустить снова. Возможен штраф. ':'Эти ящики оставим для поставок. ')+names+'.')+
+  (release?'<div data-reserve-warning>'+riskText(D.previewUse(s,fair?'fair':'spot',fair?[p,view.n||1,true]:[p,view.markup||0,true])?.risks||[])+'</div>':'')+
   btn('freeStock',release?'Снова отложить':'Включить резерв в продажу','quiet')+'</aside>'
 }
 function promisedDoor(){
@@ -172,14 +175,25 @@ function orderCover(o,c,a){
   grade?(richer.quality<D.standard(o)?whyNote('Даже отборный продукт получит '+richer.quality+' из нужных '+D.standard(o)+'. Понадобится лучшее сырье.'):small('Выберем отборный розлив для качества от '+D.standard(o)+'.')):'',
   plan&&plan.why&&plan.reason!=='raw'?whyNote(plan.why):'')
 }
-function ticketForOrder(id,p,n,a){
+function ticketForOrder(id,p,n,a,select=false){
  const o=orderFor(id)||followed()
  if(!o||o.p!==p||isFirst())return ''
  const c=D.cover(s,o),left=Math.max(0,c.missing-n)
- const message=a.why?'Для заказа нужно выпустить '+plural(c.missing)+'.':a.quality<D.standard(o)?'Покупатель ждет качество от '+D.standard(o)+'.':
-  left?'После этой партии нужно будет еще '+plural(left)+'.':c.missing<n?'Сверх заказа получится '+plural(n-c.missing)+'.':'Партии хватит для заказа. На складе к '+eta(a.finish)+'.'
- const target=o.trial&&!a.why?small(a.quality>=92?'Качества хватит для золотой отметки.':'До золотой отметки еще '+(92-a.quality)+' п. качества.'):''
- return line('truck',stores(o.store).name+' · '+plural(o.q),message,'order:'+o.id,flag(dayText(o.until)))+target
+ const missing=Math.max(0,a.litres-D.raw(s)),next=missing&&D.afterSupply(s,p,n,select)
+ const supply=s.jobs.filter(j=>j.kind==='raw')
+ const available=next&&!next.why?next:!a.why?a:null
+ const message=!available?'Для заказа нужно выпустить '+plural(c.missing)+'.':available.quality<D.standard(o)?'Покупатель ждет качество от '+D.standard(o)+'.':
+  left?'После этой партии нужно будет еще '+plural(left)+'.':c.missing<n?'Сверх заказа получится '+plural(n-c.missing)+'.':'Партии хватит для заказа.'
+ const target=o.trial&&available?small(available.quality>=92?'Качества хватит для золотой отметки.':'До золотой отметки еще '+(92-available.quality)+' п. качества.'):''
+ const when=c.at?'В работе до '+eta(c.at)+'. ':''
+ const need=missing&&!next?'Не хватает '+missing+' л. ':''
+ const delivery=missing&&supply.length?'В пути '+D.sum(supply,j=>j.qty)+' л. ':''
+ const supplyText=next?next.lack?'После поставки в '+eta(next.at)+' потребуется еще '+next.lack+' л. ':
+   'Молока хватит к '+eta(next.at)+'. ':supply.length&&missing?'Ближайшая машина в '+eta(supply[0].end)+'. ':''
+ const later=s.inbound.filter(a=>a.kind==='raw').sort((a,b)=>a.day-b.day)[0]
+ const booked=missing&&later?'Оплачено '+later.qty+' л, поставка на '+later.day+'-й день. '+(later.day>o.until?'Это позже срока заказа. ':!later.late&&D.sellers[later.i].risk?'Возможна задержка. ':''):''
+ const ready=available?(next?'Если начать сразу после поставки, ящики будут на складе к ':'На складе к ')+eta(available.finish)+'. ':''
+ return line('truck',stores(o.store).name+', '+plural(o.q)+' до 22:00',when+need+delivery+supplyText+booked+ready+message,'order:'+o.id,flag(dayText(o.until)))+target
 }
 
 // A weekly goal uses existing production, wholesale and fair controls. The

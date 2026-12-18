@@ -113,7 +113,7 @@ const DairyStrategy=D=>{
    let plan=D.plan(s,o.p,n),select=plan.quality<grade
    if(select)plan=D.plan(s,o.p,n,true)
    if(plan.why||plan.quality<grade||plan.fee>spendable(s))continue
-   if(D.produce(s,o.p,n,select))break
+   if(D.protects(s,o.p,n,select)&&D.produce(s,o.p,n,select))break
   }
  }
  function shiftReason(s){

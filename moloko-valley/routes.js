@@ -2,7 +2,10 @@
 // Never make a production or purchasing decision from the pre-arrival inventory.
 const Routes=(D=>{
  'use strict'
- const copy=s=>JSON.parse(JSON.stringify({...s,log:[],journal:[],history:[]}))
+ // A sibling route starts from precisely the same farm. Serialize that
+ // shared input once, then parse an independent working copy per route.
+ const snapshot=s=>JSON.stringify({...s,log:[],journal:[],history:[],receipts:[]})
+ const copy=s=>JSON.parse(snapshot(s))
  function record(s,moves,action,params){
   const start=D.now(s),spent=s.today.out,received=s.today.in,head=s.log[0]
   if(!D[action](s,...params))return false
@@ -10,8 +13,8 @@ const Routes=(D=>{
   moves.push({action,params,start,end:D.now(s),cost:s.today.out-spent,paid:s.today.in-received,entries})
   return true
  }
- function attempt(state,id,buy=false,quick=false,pair=null){
-  const s=copy(state),moves=[]
+ function attempt(state,id,buy=false,quick=false,pair=null,source=null){
+  const s=source?JSON.parse(source.data):copy(state),moves=[]
   const o=s.orders.find(o=>o.id===id)
   if(!o)return {why:'Заказ уже отправлен'}
   const b=D.shops[o.store],t=D.products[o.p],standard=o.standard??b.standard
@@ -94,22 +97,41 @@ const Routes=(D=>{
   const done=s.today.done.find(a=>a.id===id)
   if(done)info={...info,mode:done.mode,freight:done.freight,net:done.net}
   const other=s.today.done.slice(state.today.done.length).filter(d=>d.id!==id)
-  return {s,item:{o,moves,info,other,floor,later:s.due.slice(state.due.length),until:D.now(s),out:s.today.out-state.today.out,in:s.today.in-state.today.in,cash:s.cash}}
+  const risks=D.regressions(source?.claims||D.coverage(state),D.coverage(s))
+  return {s,item:{o,moves,info,other,risks,floor,later:s.due.slice(state.due.length),until:D.now(s),out:s.today.out-state.today.out,in:s.today.in-state.today.in,cash:s.cash}}
  }
- function suggest(s,allowBuy=false){
-  const start=D.forecast(s),initial={state:copy(s),orders:[],f:start}
+ const objective=s=>s.league&&s.planning?.week===s.league.start?s.planning.goal:'earn'
+ function chooseGoal(s,goal){
+  if(!s.league||!Object.hasOwn(D.shiftGoals,goal))return false
+  s.planning={week:s.league.start,goal}
+  return true
+ }
+ // Retain a complete path without purchasing. A larger beam of candidates
+ // must not evict this fallback before the last stop has been evaluated.
+ function planRank(a,b,goal){
+  return a.f.fines-b.f.fines||a.risks-b.risks||
+   (goal==='cash'?b.state.cash-a.state.cash:goal==='cup'?b.points-a.points:goal==='signed'?a.signed-b.signed:0)||
+   b.f.profit-a.f.profit||b.state.cash-a.state.cash||a.state.today.minutes-b.state.today.minutes
+ }
+ function search(s,allowBuy,goal,start){
+  function candidate(state,orders,f){
+   return {state,orders,f,risks:D.sum(orders,x=>x.risks.length),signed:state.orders.filter(o=>o.accepted).length,
+    points:state.league?state.market[state.league.p].filled:0}
+  }
+  const initial=candidate(copy(s),[],start)
   let best=initial,frontier=[initial]
-  const rank=(a,b)=>a.f.fines-b.f.fines||b.f.profit-a.f.profit||a.state.today.minutes-b.state.today.minutes
+  const rank=(a,b)=>planRank(a,b,goal)
   for(let k=0;k<s.orders.length&&frontier.length;k++){
    const group=new Map()
    for(const a of frontier){
-    const options=a.state.orders.map(({id,accepted})=>({id,accepted}))
+    const options=a.state.orders.filter(o=>goal!=='signed'||o.accepted).map(({id,accepted})=>({id,accepted}))
     const pair=D.suggestedTour(a.state)
-    if(pair)options.push({id:pair.ids[0],pair})
+    if(pair&&(goal!=='signed'||pair.ids.every(id=>options.some(o=>o.id===id))))options.push({id:pair.ids[0],pair})
+    const source={data:snapshot(a.state),claims:D.coverage(a.state)}
     for(const o of options){
-     const item=attempt(a.state,o.id,allowBuy,o.accepted&&a.state.today.minutes>730,o.pair)
+     const item=attempt(a.state,o.id,allowBuy,o.accepted&&a.state.today.minutes>730,o.pair,source)
      if(!item.item)continue
-     const node={state:item.s,orders:a.orders.concat(item.item),f:D.forecast(item.s)}
+     const node=candidate(item.s,a.orders.concat(item.item),D.forecast(item.s))
      const key=node.state.orders.map(o=>o.id).join('.')+'/'+item.s.today.used
      if(!group.has(key)||rank(node,group.get(key))<0)group.set(key,node)
      if(rank(node,best)<0)best=node
@@ -117,8 +139,17 @@ const Routes=(D=>{
    }
    frontier=[...group.values()].sort(rank).slice(0,5)
   }
+  return best
+ }
+ function suggest(s,allowBuy=false){
+  const start=D.forecast(s),goal=objective(s)
+  const own=search(s,false,goal,start)
+  const shopping=allowBuy&&s.orders.length?search(s,true,goal,start):null
+  const best=shopping&&planRank(shopping,own,goal)<0?shopping:own
   const t=best.state
-  return {orders:best.orders,open:D.missingOrders(t),profit:best.f.profit,delta:best.f.profit-start.profit,
+  return {goal,buy:best.orders.some(i=>i.moves.some(m=>m.action==='buy')),until:D.now(t),fines:best.f.fines,
+   raw:D.raw(t),stock:D.boxes(t),place:D.standings(t,true)?.rank||0,points:best.points,
+   orders:best.orders,open:D.missingOrders(t),profit:best.f.profit,delta:best.f.profit-start.profit,
    revenue:t.today.rev-s.today.rev,cash:t.cash-s.cash,freight:t.today.freight-s.today.freight,cogs:t.today.cogs-s.today.cogs,
    savedWaste:start.waste-best.f.waste,savedFines:start.fines-best.f.fines,due:t.due.slice(s.due.length)}
  }
@@ -266,6 +297,6 @@ const Routes=(D=>{
   }
   return farm
  }
- return {suggest,attempt,cupIdeas,complete}
+ return {suggest,attempt,cupIdeas,complete,objective,chooseGoal}
 })(typeof module==='undefined'?Dairy:require('./sim.js'))
 if(typeof module!=='undefined')module.exports=Routes

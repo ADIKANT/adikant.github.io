@@ -30,7 +30,7 @@ const DairyVillage=E=>{
   E.book(s,-a.cost,title,'asset')
   s.village??={levels:[0,0,0,0],active:null}
   s.village.active={id,done:0,day:s.day,last:0}
-  E.note(s,'Начали проект «'+title+'»',projects[id].pic)
+  E.note(s,'Начали проект «'+title+'»',projects[id].pic,{project:id})
   return true
  }
  function milestone(s,j){
@@ -45,7 +45,7 @@ const DairyVillage=E=>{
    a.id===3&&j.mode==='stall'?1:0
   if(!step)return
   a.done=Math.min(limit,a.done+step);a.last=s.day
-  if(a.done===limit)E.note(s,'«'+x.name+'» откроется завтра.','trophy')
+  if(a.done===limit)E.note(s,'«'+x.name+'» откроется завтра.','trophy',{project:a.id})
  }
  function villageMorning(s){
   const a=s.village?.active
@@ -54,7 +54,8 @@ const DairyVillage=E=>{
    if(a.done>=x.target[l]){
     s.village.levels[a.id]++;s.village.active=null
     s.xp+=85
-    E.note(s,'Открытие · '+x.name+'. '+x.benefit(l+1),'trophy')
+    E.inviteMaster(s)
+    E.note(s,'Открытие · '+x.name+'. '+x.benefit(l+1),'trophy',{project:a.id})
    }
   }
   const fruit=s.supplies.fruit

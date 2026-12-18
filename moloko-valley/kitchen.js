@@ -63,30 +63,62 @@ function DairyKitchen(D){
   s.editions[p].enabled=active
   return true
  }
- function seriesOffer(s,p,code){
+ // The first letter teaches mixing. Keep existing notes editable, even
+ // after upgrading an old farm or changing the mode in the middle of a day.
+ // Compare the same one-case production plan with the normal recipe.
+ // If a recipe is about to be funded, consume its actual FEFO milk in the
+ // preview first. The next lot may have a very different quality.
+ function blendPlan(s,p,code,request=s.day,litres=0){
+  if(!D.products[p]||!validBlend(code))return null
+  const v={...s,editions:{...s.editions}}
+  delete v.editions[p]
+  if(litres){
+   v.lots=s.lots.map(l=>({...l}))
+   D.take(v,-1,litres,true)
+  }
+  const base=D.plan(v,p)
+  v.editions[p]={enabled:true,first:s.day,request,code}
+  const q=D.plan(v,p)
+  return {code,fee:q.fee,life:q.life,quality:q.quality,missing:q.litres>D.raw(v),regular:base.fee,
+   qualityGain:q.quality-base.quality,lifeGain:q.life-base.life}
+ }
+ function kitchenPair(s,p){
+  if(!D.expert(s)||!D.products[p]||!Object.keys(s.editions||{}).length||recipeNotes(s,p).length)return null
+  const {aim,target}=shopBrief(s,p)
+  const codes=[target,mixPart(target,2,aim===2?0:2)]
+  if(D.roll(s.seed,s.day,p,8121)<.5)codes.reverse()
+  const offers=codes.map(code=>blendPlan(s,p,code))
+  const [a,b]=offers,criterion=aim===2||a.fee===b.fee?'life':'cost'
+  const best=criterion==='life'?Number(b.life>a.life):Number(b.fee<a.fee)
+  const brief=aim===2?'До лавки далеко. Какой ящик дольше сохранит свежесть?':
+   'Оба ящика продадим сегодня. Какой обойдется дешевле? При равной цене возьмем тот, что дольше хранится.'
+  return {aim,codes,offers,criterion,best,brief}
+ }
+ function seriesOffer(s,p,code,release=false,argument){
   const b=blendStats(s,p,code)
   if(!b||!Number.isInteger(p)||s.booklet)return {why:'Выберите образец'}
   const t=D.products[p],open=s.recipes.includes(p),record=recipeNotes(s,p)
-  const a=D.project(s,p,-1)
+  const a=D.project(s,p,-1),pair=kitchenPair(s,p)
   const fee=open?120+t.lab*60:a.fee,litres=open?2+t.lab:a.litres
   const time=open?0:Math.max(1,a.days-1)
   const reserve=D.rawHold(s)
-  const why=!record.includes(code)?'Сначала сохраните образец':
-   D.expert(s)&&record.length<2?'Сравните два разных образца':
-   !b.acceptable?'Магазин просит изменить рецепт':
+  const why=pair&&(pair.codes[pair.best]!==code||argument!==pair.criterion)?'Сравните срок хранения и плату за розлив по условию письма':
+   !pair&&!record.includes(code)?'Сначала сохраните образец':
+   !pair&&D.expert(s)&&record.length<2?'Сравните два разных образца':
+   !pair&&!b.acceptable?'Магазин просит изменить рецепт':
    edition(s,p)?.current?'Такая серия уже идет':
    !open?a.why:s.research?'Лаборатория занята':
    s.buildings.lab<Math.max(1,t.lab)?'Нужна лаборатория уровня '+Math.max(1,t.lab):
    s.cash<fee?'Не хватает '+(fee-s.cash)+' ₽':
    D.raw(s)<litres?'Для пробы нужно '+litres+' л молока':''
-  return {...b,open,fee,litres,time,bid:briefPrice(s,p),why:why||(D.raw(s)-litres<reserve?'Оставьте '+reserve+' л для заказов. Купите молоко или сначала подготовьте ящики.':'')}
+  return {...b,open,fee,litres,time,bid:briefPrice(s,p),why:why||(!release&&D.raw(s)-litres<reserve?'Оставьте '+reserve+' л для заказов. Купите молоко или сначала подготовьте ящики.':'')}
  }
  function addEdition(s,p,pilot){
   ;(s.editions??={})[p]={...pilot,first:s.day,enabled:true,made:0}
   D.note(s,'Новая серия · '+D.products[p].name+'. Четыре дня можно выпускать по своему рецепту.','p'+p)
  }
- function fundBlend(s,p,code){
-  const a=seriesOffer(s,p,code)
+ function fundBlend(s,p,code,release=false,argument){
+  const a=seriesOffer(s,p,code,release,argument)
   if(a.why)return false
   const pilot={code,request:s.day,bid:a.bid}
   if(!a.open){
@@ -98,7 +130,7 @@ function DairyKitchen(D){
    s.today.extra+=cost+a.fee
    addEdition(s,p,pilot)
   }
-  delete s.bench[p]
+  if(s.bench)delete s.bench[p]
   return true
  }
  function tasteSeries(s,p,batch){
@@ -113,6 +145,6 @@ function DairyKitchen(D){
   e.review={day:s.day,quality,boost}
   D.note(s,'Пробная кухня · '+D.products[p].name+'. '+(a.exact?'Вкус точно по заказу! ':'Удачная проба. ')+(boost?'Интерес +'+boost+' п.':'Интерес уже на высоте.'),'p'+p)
  }
- return {briefShops,briefPrice,validBlend,blendParts,mixPart,shopBrief,blendStats,recipeNotes,saveSample,edition,activeBlend,chooseSeries,seriesOffer,addEdition,fundBlend,tasteSeries}
+ return {briefShops,briefPrice,validBlend,blendParts,mixPart,shopBrief,blendStats,recipeNotes,saveSample,edition,activeBlend,chooseSeries,blendPlan,kitchenPair,seriesOffer,addEdition,fundBlend,tasteSeries}
 }
 if(typeof module!=='undefined')module.exports=DairyKitchen

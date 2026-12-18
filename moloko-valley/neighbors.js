@@ -23,6 +23,35 @@ const DairyNeighbors=D=>{
  }
  // A launch always gets its own optional tasting. A missed debut, the base
  // milk and a low-scoring recipe can also be presented through the album.
+ function firstPickup(s,p,grade=0){
+  const now=D.now(s),end=s.day*840
+  const item={id:-1,p,store:1,trial:true,q:1,unit:1,until:s.day,standard:grade}
+  const travel=D.freight(s,item).minutes
+  const cover=D.cover(s,item)
+  let ready=cover.ready?now:cover.waiting?cover.at:Infinity
+  if(!Number.isFinite(ready)){
+   const a=D.plan(s,p,1)
+   if(a.line<1||a.room<1||!s.recipes.includes(p))return {why:'Нет места для выпуска и самовывоза сегодня'}
+   let supply=now
+   if(a.after<0){
+    // Only count a supplier that can actually deliver before closing.
+    const trucks=s.jobs.filter(j=>j.kind==='raw')
+    let litres=D.raw(s)
+    supply=Infinity
+    for(const j of trucks){
+     litres+=j.qty
+     if(litres>=a.litres){supply=j.end;break}
+    }
+    const own=D.milkInfo(s)
+    if(!own.why&&own.qty>=-a.after)supply=Math.min(supply,now+14)
+    const offer=D.buyInfo(s,0,'raw',Math.ceil(-a.after/D.materials.raw.step))
+    if(!offer.why&&s.cash>=offer.cost+a.fee)supply=Math.min(supply,now+15)
+   }
+   if(s.cash<a.fee)return {why:'На розлив пока не хватает денег'}
+   ready=Math.max(a.busyUntil,supply)+a.minutes+10
+  }
+  return {ready,finish:ready+travel,why:ready+travel>=end?'Лавка уже не успеет забрать ящик сегодня':''}
+ }
  function tastingInfo(s,p){
   if(!Number.isInteger(p)||!products[p])return {why:'Выберите продукт'}
   const review=s.reviews?.[p],pending=s.orders.find(o=>o.p===p&&o.trial)
@@ -34,12 +63,24 @@ const DairyNeighbors=D=>{
    s.day<5?'Лавка начнет принимать заявки с пятого дня':s.day<next?'Повторим пробу в день '+next:
    s.tastingDay===s.day?'Сегодня вы уже пригласили лавку. Новая заявка завтра.':
    s.orders.some(o=>o.trial)?'Сначала отправьте другой пробный ящик':
-   s.today.minutes+21>=840?'Забрать сегодня уже не успеют, попробуйте утром':''
+   firstPickup(s,p,standard).why
   return {why,unit,standard,pending,road,review}
  }
  function sample(s,p,repeat=false){
   const a=tastingInfo(s,p)
   if(!a.unit||a.pending||a.road||repeat&&a.why)return false
+  if(!repeat&&(firstPickup(s,p).why||s.orders.some(o=>o.trial))){
+   const debut=s.debuts??=[]
+   if(!debut.includes(p)){
+    debut.push(p)
+    D.note(s,'Первый ящик оставим на завтра. Лавка дождется выпуска.','p'+p)
+   }
+   return false
+  }
+  if(s.debuts){
+   s.debuts=s.debuts.filter(i=>i!==p)
+   if(!s.debuts.length)delete s.debuts
+  }
   const o={id:s.seq++,store:1,p,q:1,unit:a.unit,trial:true,accepted:false,until:s.day,lag:0}
   if(repeat){
    s.tastingDay=s.day
@@ -50,14 +91,23 @@ const DairyNeighbors=D=>{
   return true
  }
  function inviteTasting(s,p){return sample(s,p,true)}
+ function queuedTasting(s){
+  if(!s.debuts?.length||s.orders.some(o=>o.trial))return
+  const p=s.debuts.find(p=>!firstPickup(s,p).why)
+  if(p!==undefined)sample(s,p)
+ }
  function served(s,o,batch){
   const a=customer(s,o.store)
+  D.courseService(s,o,batch)
   const same=a.last===s.day
   const points=(same?1:4)+(batch.quality>=95?2:0)+(o.trial?4:0)+(o.shelf?3:0)
   const before=relation(s,o.store).level
   a.trust=clamp(a.trust+points,0,100)
   a.grade=batch.quality;a.last=s.day;a.delivered+=o.q
   a.stock[o.p]=min(60,a.stock[o.p]+o.q)
+  ;(a.bought??={})[o.p]=s.day
+  ;(s.service??=[]).unshift({day:s.day,store:o.store,p:o.p,q:o.q,quality:batch.quality})
+  if(s.service.length>40)s.service.pop()
   if(o.trial){
    const before=s.taste[o.p]
    const prior=s.reviews?.[o.p]
@@ -176,6 +226,6 @@ const DairyNeighbors=D=>{
   const need=max(0,byVolume[0]-now[0]+1),medal=max(now[0]?0:1,byVolume[2]-now[0])
   return {points,now,sold,need,medal,leader:now.indexOf(byVolume[0],1),coming}
  }
- return {client,standard,payment,relation,storeTerms,sample,tastingInfo,inviteTasting,served,clientsNight,shelfLevels,pitches,currentShelf,shelfStores,sealCount,shelfBid,bookShelf,addShelfOrder,salesPace}
+ return {client,standard,payment,relation,storeTerms,sample,firstPickup,queuedTasting,tastingInfo,inviteTasting,served,clientsNight,shelfLevels,pitches,currentShelf,shelfStores,sealCount,shelfBid,bookShelf,addShelfOrder,salesPace}
 }
 if(typeof module!=='undefined')module.exports=DairyNeighbors

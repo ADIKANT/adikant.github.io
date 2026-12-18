@@ -99,6 +99,24 @@ const DairyFleet=D=>{
   }
   return best
  }
+ // Use one parcel per shop. Temperature icons are puzzle labels, not
+ // real storage specifications. Both chambers have room for two groups.
+ function loadingTask(s,ids,route){
+  const a=tourInfo(s,ids,route)
+  if(a.why||ids.some(id=>s.today.load[id]!==undefined))return null
+  const groups=a.stops.map(({o},i)=>({id:o.id,stop:i+1,buyer:D.shops[o.store].name,
+   product:D.products[o.p].name,qty:o.q,temp:D.standard(o)>=90||D.products[o.p].family==='rich'?2:5}))
+  for(const temp of [2,5]){
+   const extras=groups.filter(g=>g.temp===temp).slice(2)
+   for(const box of extras)box.temp=temp===2?5:2
+  }
+  return {ids:ids.slice(),route,groups,freight:a.freight,minutes:a.minutes}
+ }
+ function prepareTour(s,ids,route,score){
+  if(!D.validScore(score)||!loadingTask(s,ids,route))return false
+  for(const id of ids)D.prepare(s,id,'load',score,route)
+  return true
+ }
  function departTour(s,ids,route='short'){
   const a=tourInfo(s,ids,route)
   if(a.why)return false
@@ -127,6 +145,6 @@ const DairyFleet=D=>{
   s.xp+=10*t.stores.length
   D.note(s,'Развозка завершена · '+t.km+' км. '+(t.saved>0?'Сэкономили '+t.saved+' ₽ на рейсах.':'Все магазины получили заказы.'),'van')
  }
- return {depot,roadLeg,drops,runOrders,readyToLoad,tourInfo,bestTour,suggestedTour,departTour,tourArrived}
+ return {loadingTask,prepareTour,depot,roadLeg,drops,runOrders,readyToLoad,tourInfo,bestTour,suggestedTour,departTour,tourArrived}
 }
 if(typeof module!=='undefined')module.exports=DairyFleet

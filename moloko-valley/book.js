@@ -37,13 +37,34 @@ function bookHead(title,voice,tag,prev=''){
  const count=Math.min(littleCards.length,D.sum(s.booklet.delivered,n=>n))
  return '<div class="head">'+(prev?btn(prev,icon('back'),'plain',false,'Назад'):
   btn('stickers',img('journal','')+'<b>'+count+'</b>','album-cover',false,'Наклейки · '+count))+
-  '<div class="flex"><h1 id="title">'+title+'</h1>'+small(tag)+'</div>'+
+  '<div class="flex"><h1 id="title">'+title+'</h1>'+small(tag)+'<small id="voiceStatus" role="status" hidden></small></div>'+
   btn('speak:'+voice,icon('sound'),'voice-control',false,'Послушать Аню')+
   btn('parents',icon('settings'),'plain',false,'Для взрослых')+'</div>'
+}
+// On some evenings the shopkeeper asks for a matching cup. This optional
+// picture game never changes deliveries, postcards, choices or sticker days.
+function giftAction(id,p){
+ if(view.id!=='book'||s.booklet?.page!=='star'||s.day%3)return
+ const target=s.booklet.p
+ if(id==='serveGift')return update({gift:true,mistake:false},false)
+ if(!view.gift||!D.tinyTracks.includes(p))return
+ if(p===target){sound('chime');return update({gift:false,shared:true},false)}
+ sound('try');update({mistake:true},false)
+}
+function showGifts(a){
+ const key=view.mistake?'guessAgain':'shapeGame'
+ const other=D.tinyTracks[(D.tinyTracks.indexOf(a.p)+1+s.day/3%3)%4]
+ const pair=D.roll(s.seed,s.day,849)<.5?[a.p,other]:[other,a.p]
+ return bookHead('Угости хозяйку',key,'В магазине','returnBook')+
+  '<div class="content puzzle-page"><div class="clue-stage">'+tinyVessel(a.p,'wanted',true)+'</div>'+
+  '<div class="tale-text">'+friendPortrait()+'<p role="status">'+AnyaLines[key]+'</p></div>'+
+  '<div class="toy-box">'+pair.map(p=>btn('giftPick:'+p,tinyVessel(p,'give'+p,true),'play-object',false,pr(p).name)).join('')+'</div></div>'+
+  '<div class="bar">'+btn('returnBook',sticker('stroke')+'К наклейке')+mainBtn('touch:star:star',sticker('star')+'Дальше')+'</div>'
 }
 function book(){
  if(s.booklet.page==='star'||s.booklet.page==='recipe')previewArt('opening')
  const a=s.booklet,{page,key,title,voice,phase}=bookCard(s)
+ if(page==='star'&&view.gift)return showGifts(a)
  const choose=(id,label,inside='',extra='')=>btn('touch:'+page+':'+id,inside||sticker(id),'play-object '+extra+
   (D.pointsOut(s)&&id===key?' pick-this':''),false,label||pantryCards[id][1])
  const album=littleCards[s.day-1]
@@ -64,10 +85,11 @@ function book(){
    return done?'<span class="play-object collected'+(milk?' milk-drop':'')+'">'+content+'<b>'+icon('check')+'</b></span>':choose(id,label+' '+(n+1),content,milk?'milk-drop':'to-fill')
   }).join('')
  }else if(page==='star'){
-  stage=(a.p?onCounter(a.p):'<div class="tale-frame tale-2"><div class="tale-art"></div></div>')+
+  stage=(a.p||s.day>=3?onCounter(a.p):'<div class="tale-frame tale-2"><div class="tale-art"></div></div>')+
    (album?btn('stickers:'+(s.day-1),sticker(album[0]),'won-sticker',false,'Посмотреть наклейку'):
     btn('stickers',img('journal','cartoon'),'won-sticker',false,'Открыть альбом'))+
-   (D.littleWish(s)===a.p?'<span class="wish-met" aria-hidden="true">'+icon('heart')+'</span>':'')
+   (!view.shared&&s.day%3===0?btn('serveGift',tinyVessel(a.p,'gift',true)+'Угости','gift-start',false,'Угостить хозяйку'):'')+
+   (D.littleWish(s)===a.p||view.shared?'<span class="wish-met" aria-hidden="true">'+icon('heart')+'</span>':'')
   play=choose('star','Играть дальше')
  }else if(page==='wash'){
   stage=cleanHands()
@@ -88,7 +110,7 @@ function book(){
    '<div aria-hidden="true" class="book-road">'+path+'</div>'+
    '<div class="book-scene">'+stage+(page==='stroke'&&D.pointsOut(s)?'<span class="stroke-demo" aria-hidden="true">'+icon('heart')+'</span>':'')+'</div>'+
    '<div class="tale-text">'+btn('helpBook',img('guide',''),'book-friend',false,'Аня, подскажи!')+'<p role="status">'+hint+'</p></div>'+
-   '<div class="toy-box">'+(page==='star'?puzzleDoor()+(s.day>1?btn('pathsAlbum',pathPortrait(D.pathToday(s))+img('journal','invite-stamp'),'path-to-book',false,'Приключения'):''):'')+play+'</div></div>'
+   (page==='recipe'?reunionDoor():'')+'<div class="toy-box">'+(page==='star'?puzzleDoor()+(s.day>1?btn('pathsAlbum',pathPortrait(D.pathToday(s))+img('journal','invite-stamp'),'path-to-book',false,'Приключения'):''):'')+play+'</div></div>'
 }
 function bookScene(){
  const {page}=bookCard(s),host=$('#bookCloseup'),a=s.booklet
@@ -133,6 +155,7 @@ function bookTouch(page,name,prior=[]){
  }
  const effect=({stroke:'moo',hay:'chew',treat:'chew',wash:'wash',milk:'milk',berry:'pop',fill:'bottle',pack:'crate',ride:'drive',shop:'shop',star:'chime',recipe:'page'})[page]
  sound(effect,s.cows[0].id)
+ if(page==='star'){delete view.gift;delete view.shared;delete view.mistake}
  if(page==='milk'||page==='fill')sound('count',s.booklet.n||3)
  persist()
  if(page==='stroke'&&s.day>=2&&s.pathsBook?.lastDay!==s.day)return showPath(D.pathToday(s),'book')
@@ -177,7 +200,7 @@ function parents(){
 function returnToBook(){
  if(!s?.booklet)return
  historyStack=[]
- if(view.id==='book')return show('parents',{},true)
+ if(view.id==='book'&&!view.gift)return show('parents',{},true)
  show('book',{},true)
 }
 function openAlbum(index){

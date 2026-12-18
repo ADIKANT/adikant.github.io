@@ -661,19 +661,32 @@ function surroundings(g,s,v,season){
 }
 // Cache the illustrated ground separately. Only the small live layer needs
 // a frame, and the dialog closes its loop on every exit or view change.
+let postcardBase=null
 function postcard(el,s,c,still=false,kind='morning',moment){
  if(!el)return
  const g=el.getContext('2d')
  if(!g)return
- const ground=document.createElement('canvas')
- ground.width=el.width;ground.height=el.height
- const ctx=ground.getContext('2d'),season=c.season
+ // Never rasterize a 1110-pixel-wide scene on a narrow, low-DPI display.
+ // Retain the most recent static backdrop across openings on this farm.
+ if(el.clientWidth){
+  const width=Math.ceil(el.clientWidth*Math.min(2,window.devicePixelRatio||1))
+  if(width<el.width){el.height=Math.ceil(el.height*width/el.width);el.width=width}
+ }
+ const season=c.season
+ const baseKey=[season,el.width,...Object.keys(plots).map(k=>s.buildings[k]),!!s.building,
+  !!s.total?.ship||!!s.jobs?.some(j=>j.route==='fast'),!!s.jobs?.some(j=>j.origin==='field')].join(',')
+ if(postcardBase?.key!==baseKey){
+  if(postcardBase)postcardBase.ground.width=postcardBase.ground.height=0
+  const ground=document.createElement('canvas')
+  ground.width=el.width;ground.height=Math.ceil(820*el.width/W)
+  postcardBase={key:baseKey,ground,version:-1}
+ }
+ const base=postcardBase,ground=base.ground,ctx=ground.getContext('2d')
  const scene=typeof Landscape==='undefined'?null:Landscape.morningScene()
  const box={left:0,top:0,right:W,bottom:820,pixelWidth:el.width}
  const rim=typeof Outskirts!=='undefined'?Outskirts:null
  const view={...box,top:-447}
  const scale=el.width/W
- ground.height=Math.ceil(820*scale)
  const started=performance.now()
  const copy={...s,today:{...s.today}}
  // A preview uses its own time of day. Orders and animal state stay exactly
@@ -695,7 +708,7 @@ function postcard(el,s,c,still=false,kind='morning',moment){
   return a
  }
  const backdrop=document.querySelector('#valley')
- let closed=false,frameId=0,prior=-500,baked=-1,inView=true,observer
+ let closed=false,frameId=0,prior=-500,inView=true,observer
  const queue=()=>{if(!closed&&inView&&!frameId&&!document.hidden)frameId=requestAnimationFrame(render)}
  const bake=()=>{
   const source=getImage(seasons[season])||(backdrop?.complete&&backdrop.naturalWidth&&backdrop.dataset.season===String(season)?backdrop:null)
@@ -704,7 +717,7 @@ function postcard(el,s,c,still=false,kind='morning',moment){
   ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high'
   ctx.drawImage(source,0,0,W,H)
   surroundings(ctx,s,box,season)
-  baked=revision
+  base.version=revision
   return true
  }
  function render(ms){
@@ -712,7 +725,7 @@ function postcard(el,s,c,still=false,kind='morning',moment){
   if(closed||document.hidden||!el.isConnected)return
   if(!still)queue()
   if(ms-prior<70&&!still)return
-  if(baked!==revision&&!bake())return
+  if(base!==postcardBase||base.version!==revision&&!bake())return
   prior=ms
   // The first RAF timestamp can predate the click that opened this card
   // when the landscape finishes decoding between two tasks in one frame.
@@ -724,7 +737,10 @@ function postcard(el,s,c,still=false,kind='morning',moment){
   if(scene)scene(g,s,climate,t,still)
   if(kind==='end'&&climate.night>.98&&frameId){cancelAnimationFrame(frameId);frameId=0}
  }
- render(performance.now())
+ getImage(seasons[season])
+ // Give priority to the text and live controls. Until the initial frame
+ // the canvas shows its seasonal CSS image. Closing cancels pending work.
+ queue()
  if(typeof IntersectionObserver!=='undefined'&&!still){
   observer=new IntersectionObserver(([entry])=>{
    inView=!!entry?.isIntersecting
@@ -744,7 +760,6 @@ function postcard(el,s,c,still=false,kind='morning',moment){
   if(frameId)cancelAnimationFrame(frameId)
   for(const image of images)image.removeEventListener?.('load',queue)
   document.removeEventListener('visibilitychange',queue)
-  ground.width=ground.height=0
  }
 }
 function paint(s,v){
@@ -1081,6 +1096,8 @@ function ambient(g,s,t,now,c){
  }
 }
 function suspend(){
+ if(postcardBase)postcardBase.ground.width=postcardBase.ground.height=0
+ postcardBase=null
  needed=[];last='';visible=null
  for(const tile of tiles.values())tile.width=tile.height=0
  tiles.clear();images.clear();downloads.clear()

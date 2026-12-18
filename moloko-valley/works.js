@@ -18,12 +18,14 @@ const DairyWorks=E=>{
  function take(s,p,qty,consume=false,min=0,keep,day=0){
   const lots=s.lots.filter(l=>l.p===p&&l.quality>=min&&!(l.end<day)&&unlocked(l,keep)>0).sort((a,b)=>a.end-b.end||a.id-b.id)
   let left=qty,cost=0,q=0,fat=0,edition=0,seriesQty=0,seriesPoints=0
-  const origin=[],sources=[]
+  const origin=[],sources=[],ids=new Set(),parts=[]
   for(const l of lots){
    if(left<=0)break
    const n=Math.min(unlocked(l,keep),left),value=Math.round(l.cost*n/l.qty)
    cost+=value;q+=l.quality*n;fat+=(l.fat||0)*n;origin.push(l.id)
+   if(consume&&p>=0)parts.push({id:l.id,q:n,day:l.day,grade:l.quality})
    sources.push(...(l.sources||[]))
+   for(const id of l.cowIds||[])ids.add(id)
    // Mixed loads retain their contract grade. A recipe review only
    // measures boxes from the latest trial in that load.
    if(l.edition&&l.edition>=edition){
@@ -35,7 +37,7 @@ const DairyWorks=E=>{
   }
   if(consume)s.lots=s.lots.filter(l=>l.qty>0)
   const used=Math.max(1,qty-left)
-  return {cost,quality:Math.round(q/used),fat:Math.round(fat*10/used)/10,missing:left,origin,...(edition?{edition,seriesQty,seriesGrade:Math.round(seriesPoints/seriesQty)}:{}),sources:[...new Set(sources)].slice(0,20)}
+  return {cost,quality:Math.round(q/used),fat:Math.round(fat*10/used)/10,missing:left,origin,...(parts.length?{parts}:{}),...(edition?{edition,seriesQty,seriesGrade:Math.round(seriesPoints/seriesQty)}:{}),sources:[...new Set(sources)].slice(0,20),...(ids.size?{cowIds:[...ids].slice(0,24)}:{})}
  }
  // Suppliers sell from a daily allocation. The morning's weather and
  // commitments are deterministic. Multiple smaller calls cannot restock it.
@@ -103,7 +105,7 @@ const DairyWorks=E=>{
   }
   else if(j.kind==='raw'){
    const sources=j.lots?.map(x=>E.cow(s,x.id)?.name).filter(Boolean)||[j.origin]
-   s.lots.push({p:-1,id:j.id,qty:j.qty,quality:j.quality,cost:j.cost,day:s.day,end:s.day+1,fat:j.fat,sources})
+   s.lots.push({p:-1,id:j.id,qty:j.qty,quality:j.quality,cost:j.cost,day:s.day,end:s.day+1,fat:j.fat,sources,...(j.lots?{cowIds:j.lots.map(l=>l.id)}:{})})
   }else{
    const item=s.supplies[j.kind];item.qty+=j.qty;item.cost+=j.cost
   }
@@ -119,7 +121,7 @@ const DairyWorks=E=>{
    const a=s.supplies[kind],qty=Math.min(n,a.qty)
    return {kind,qty,cost:Math.round(a.cost*qty/Math.max(a.qty,1)),saved:materials[kind].credit*qty}
   })
-  const grid=E.expert(s)?E.tariffInfo(s,s.today.grid||'flat',p,n,select):null
+  const grid=E.expert(s)||s.today.made&&s.today.agreement?E.tariffInfo(s,s.today.grid||s.today.agreement?.grid||'flat',p,n,select):null
   const fee=grid?.fee??Math.max(n*35,unitCost(s,p,select)*n-sum(ingredients,x=>x.saved))
   return {ingredients,fee,cost:fee+sum(ingredients,x=>x.cost),...(grid?{grid}:{})}
  }
@@ -151,14 +153,32 @@ const DairyWorks=E=>{
   return {...r,...(blend?{blend}:{}),litres,quality,life,minutes,fat:inlet.fat,max:s.recipes.includes(p)?max:0,why,cost:inlet.cost+r.cost,line,room,blocked,reason:blocked[0]?.code||'',
     queue,readyAt,busyUntil,total,commit,available,after:available-litres,finish:busyUntil+minutes+10}
  }
+ // Forecast only the trucks that actually arrive before closing. The
+ // driver, hired hands and other jobs can change the tank or queue first.
+ function afterSupply(s,p,n,select=false){
+  const times=[...new Set(s.jobs.filter(j=>j.kind==='raw'&&j.end<s.day*840).map(j=>j.end))].sort((a,b)=>a-b)
+  if(!times.length)return null
+  const copy=JSON.parse(JSON.stringify(s))
+  let offer=null
+  for(const at of times){
+   if(!E.advance(copy,at-E.now(copy)))continue
+   const a=plan(copy,p,n,select)
+   offer={at,finish:a.finish,reason:a.reason,why:a.why,quality:a.quality,lack:Math.max(0,-a.after)}
+   if(!offer.lack)break
+  }
+  return offer
+ }
  function produce(s,p,n,select=false){
   const a=plan(s,p,n,select)
   if(a.why)return false
   const base=take(s,-1,a.litres,true)
   for(const x of a.ingredients){const m=s.supplies[x.kind];m.qty-=x.qty;m.cost-=x.cost}
   book(s,-a.fee,'Розлив · '+products[p].name)
-  if(a.grid)s.today.energyDelta=(s.today.energyDelta||0)+a.grid.delta
-  const lot={p,qty:n,cost:a.cost,quality:a.quality,fat:a.fat,life:a.life,origin:base.origin,sources:base.sources}
+  // A tariff chosen but never used may be recalled until the first standard batch.
+  if(s.today.agreement&&!s.today.made&&!a.grid)s.today.agreement.grid='flat'
+  if(a.grid&&s.today.agreement)s.today.agreement.delta+=a.grid.delta
+  else if(a.grid)s.today.energyDelta=(s.today.energyDelta||0)+a.grid.delta
+  const lot={p,qty:n,cost:a.cost,quality:a.quality,fat:a.fat,life:a.life,origin:base.origin,sources:base.sources,...(base.cowIds?{cowIds:base.cowIds}:{})}
   if(a.blend){lot.edition=s.editions[p].first;lot.blendCode=s.editions[p].code;s.editions[p].made+=n}
   const start=s.jobs.filter(j=>j.type==='make').reduce((b,j)=>Math.max(j.end,b),E.now(s))
   E.job(s,'make',products[p].name+' · '+n+' ящ.',a.minutes,{kind:'boxes',qty:n,lot},start)
@@ -202,31 +222,30 @@ const DairyWorks=E=>{
    const planQuality=clamp((q.blend?.quality||0)+average+s.tech[p][0]*3+(t.family==='rich'&&milk.fat>=4.4?5:0)+s.buildings.lab*2+(select?7:0)+(mods(s).quality||0),0,100)
    return {select,cost:q.cost+add,quality:approximate?planQuality:q.quality,life:q.life}
   })
-  const brief=Math.floor(E.roll(s.seed,s.day,p,track+2,8152)*3)
-  const aim=brief===0?'cost':brief===1&&samples[0].quality!==samples[1].quality?'quality':'life'
-  const difference=samples[1][aim]-samples[0][aim]
-  const expected=difference===0?-1:Number(aim==='cost'?difference<0:difference>0)
+  const question=E.problem(s,p,track,samples)
   const quantity=Math.max(0,E.compete(s,p).buyers)
-  return {a,samples,aim,expected,approximate,quantity,quote:E.quote(s,p)}
+  return {a,samples,...question,approximate,quantity,quote:E.quote(s,p)}
  }
  function research(s,p,track=-1,score=0,sample){
   const a=project(s,p,track)
   if(a.why||!E.validScore(score)||sample!==undefined&&![0,1].includes(sample))return false
+  const result=E.studyResult(s,p,track,score)
+  if(sample!==undefined){const q=prototypes(s,p,track);E.finishLesson(s,p,q.aim,q)}
   const cost=take(s,-1,a.litres,true).cost
   book(s,-a.fee,'Исследование · '+products[p].name)
   s.today.extra+=cost+a.fee
-  s.research={p,track,start:s.day,ready:s.day+Math.max(1,a.days-(score>=75?1:0)),score}
+  s.research={p,track,start:s.day,ready:result.ready,score}
   if(sample!==undefined)s.research.sample=sample
   return true
  }
  function launch(s){
   const a=s.research
   if(!a||a.ready>s.day)return false
-  if(a.track<0){s.recipes.push(a.p);s.taste[a.p]=a.score>=70?1.15:1.03;E.sample(s,a.p)}
+  if(a.track<0){s.recipes.push(a.p);(s.launched??={})[a.p]=s.day;s.taste[a.p]=a.score>=70?1.15:1.03;E.sample(s,a.p)}
   else s.tech[a.p][a.track]++
   if(a.pilot)E.addEdition(s,a.p,a.pilot)
   s.research=null;s.xp+=45;s.total.research++;return true
  }
- return {unlocked,stock,raw,boxes,tank,space,seats,trips,capacity,reserved,take,supply,buyInfo,buy,suppliesMorning,receive,unitCost,recipe,plan,produce,pack,discard,project,prototypes,research,launch}
+ return {unlocked,stock,raw,boxes,tank,space,seats,trips,capacity,reserved,take,supply,buyInfo,buy,suppliesMorning,receive,unitCost,recipe,plan,afterSupply,produce,pack,discard,project,prototypes,research,launch}
 }
 if(typeof module!=='undefined')module.exports=DairyWorks

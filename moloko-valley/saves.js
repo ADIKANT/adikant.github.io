@@ -72,7 +72,66 @@ function validate(s){
  ensure(num(s.today.minutes,0,839)&&[0,1,3].includes(s.speed)&&range(s.feedIdx,.3,2)&&range(s.rawIdx,.3,2))
  ensure(num(s.budget,0,20000)&&num(s.seasonGoal,1)&&num(s.base,-1e12)&&num(s.streak)&&num(s.bestStreak))
  ensure(D.pathValid(s))
+ if(s.masterDay!==undefined)ensure(num(s.masterDay,1,s.day))
+ const storeId=i=>num(i,0,D.shops.length-1)
+ const cowIds=ids=>arr(ids,24)&&unique(ids)&&ids.every(n=>num(n,1,s.nextCow-1))
+ const validParts=(parts,q)=>parts===undefined||arr(parts,60)&&parts.every(l=>l&&num(l.id,1,s.seq-1)&&num(l.q,1,60)&&num(l.day,1,s.day)&&num(l.grade,0,100))&&D.sum(parts,l=>l.q)===q
+ if(s.resumeSpeed!==undefined)ensure([1,3].includes(s.resumeSpeed))
+ if(s.familiar!==undefined)ensure(s.familiar&&num(s.familiar.id,1,s.nextCow-1)&&num(s.familiar.day,1,s.day))
+ if(s.receipts!==undefined){
+  ensure(arr(s.receipts,24))
+  for(const r of s.receipts){
+   ensure(r&&num(r.id,1,s.seq-1)&&num(r.day,1,s.day)&&storeId(r.store)&&pid(r.p)&&num(r.qty,1,60))
+   ensure(num(r.value)&&num(r.cost)&&num(r.freight)&&num(r.lag,0,5)&&num(r.grade,0,100)&&num(r.loss,0,8))
+   ensure(arr(r.lots,60)&&r.lots.every(id=>num(id,1,s.seq-1))&&arr(r.names,24)&&r.names.every(n=>str(n))&&cowIds(r.cows)&&validParts(r.parts,r.qty))
+  }
+  ensure(unique(s.receipts.map(r=>r.id)))
+ }
+ const score=v=>v&&num(v.rank,0,5)&&num(v.profit,-1e12)&&num(v.qty)
+ for(const key of ['bonusGoal','nextBonus'])if(s[key]!==undefined)ensure(Object.hasOwn(D.stretch,s[key]))
+ if(s.seasonResult!==undefined){
+  const a=s.seasonResult
+  ensure(a&&num(a.start,1,s.day)&&num(a.sent)&&num(a.goal,1)&&num(a.next,1)&&num(a.base)&&num(a.extra)&&num(a.grade)&&num(a.fineCases)&&num(a.growth))
+  ensure(a.choice===''||Object.hasOwn(D.stretch,a.choice))
+  if(a.key!==undefined)ensure(Object.hasOwn(D.courses,a.key)&&num(a.count,0,D.courses[a.key].goal)&&typeof a.won==='boolean')
+ }
+ if(s.direction!==undefined){
+  const a=s.direction
+  ensure(a&&Object.hasOwn(D.courses,a.key)&&num(a.joined,1,s.day)&&num(a.start,1,s.day+14)&&a.until===a.start+13&&a.until>=s.day)
+  ensure(typeof a.failed==='boolean'&&arr(a.marks,D.courses[a.key].goal)&&unique(a.marks)&&a.marks.every(i=>a.key==='north'?num(i,a.start,s.day):storeId(i)))
+ }
+ if(s.distinctions!==undefined)ensure(s.distinctions&&Object.entries(s.distinctions).every(([key,n])=>Object.hasOwn(D.courses,key)&&num(n,1)))
+ if(s.invitation!==undefined){
+  const a=s.invitation
+  ensure(a&&num(a.day,1,s.day)&&num(a.until,s.day,s.day+6)&&storeId(a.store)&&pid(a.p)&&num(a.q,1,3)&&num(a.unit,1,1e6))
+ }
+ if(s.souvenir!==undefined){
+  const a=s.souvenir
+  ensure(a&&num(a.day,1,s.day)&&storeId(a.store)&&pid(a.p)&&num(a.q,1,60)&&num(a.grade,0,100)&&num(a.count,1))
+ }
+ if(s.rematch!==undefined){
+  const a=s.rematch
+  ensure(a&&num(a.day,8,s.day)&&pid(a.p)&&num(a.qty)&&num(a.profit,-1e12)&&score(a.target))
+  ensure(a.day+7<=s.day?score(a.result):a.result===undefined)
+ }
  if(s.play!==undefined)ensure(D.styles.includes(s.play))
+ if(s.startGoal!==undefined)ensure(D.adult(s)&&['cream','delivery'].includes(s.startGoal))
+ if(s.planning!==undefined)ensure(s.planning&&num(s.planning.week,1,s.day)&&['cash','cup','signed','earn'].includes(s.planning.goal))
+ if(s.today.newRequests!==undefined)ensure(num(s.today.newRequests,0,100))
+ if(s.practice!==undefined){
+  const a=s.practice
+  if(a?.recent!==undefined)ensure(arr(a.recent,3)&&unique(a.recent)&&a.recent.every(v=>D.exercises.includes(v)))
+  if(a?.step!==undefined)ensure(num(a.step,0,4))
+  if(a?.places!==undefined)ensure(arr(a.places,2)&&a.places.every(v=>num(v,0,2)))
+  if(a?.keys!==undefined)ensure(arr(a.keys,3)&&a.keys.every(v=>num(v,0,3)))
+  ensure(a&&exact(a.visits,size)&&a.visits.every(v=>num(v,0,9999999))&&arr(a.topics,2)&&a.topics.every(t=>D.problemIds.includes(t))&&arr(a.tastes,4)&&a.tastes.every(v=>num(v,0,14)))
+ }
+ if(s.challenge!==undefined)ensure(D.adult(s)&&s.challenge&&typeof s.challenge==='object'&&!Array.isArray(s.challenge)&&
+  Object.entries(s.challenge).every(([key,value])=>['milk','questions'].includes(key)&&D.challengeLevels.includes(value)))
+ if(s.today.agreement!==undefined){
+  const a=s.today.agreement,valid=k=>D.tariffs.includes(k)&&(k!=='roof'||s.buildings.works>0)
+  ensure(D.style(s)==='classic'&&a&&valid(a.grid)&&num(a.delta,-1000000,1000000)&&(a.next===undefined||valid(a.next)))
+ }
  if(s.discovery!==undefined)ensure(D.junior(s)&&exact(s.discovery,7)&&s.discovery.every(x=>num(x,0,s.day)))
  for(const key of ['narrate','spotlight'])if(s[key]!==undefined)ensure(typeof s[key]==='boolean')
  for(const grid of [s.today.grid,s.nextGrid])if(grid!==undefined)
@@ -82,6 +141,7 @@ function validate(s){
   const a=s.booklet
   ensure(a&&typeof a==='object'&&!Array.isArray(a)&&D.tinyPages.includes(a.page)&&D.tinyRecipes(s).includes(a.p))
   ensure(num(a.n,0,['milk','fill'].includes(a.page)?2:0)&&s.today.minutes===D.tinyTimes[D.tinyPages.indexOf(a.page)])
+  if(a.puzzles!==undefined)ensure(a.page==='star'&&num(a.puzzles,0,99999999))
   if(a.road!==undefined)ensure(num(a.road,0,2))
   ensure(a.n===0?a.touched===undefined:num(a.touched,1,6)&&[1,2,4].filter(v=>v&a.touched).length===a.n)
   ensure(a.page!=='berry'||a.p!==0)
@@ -117,6 +177,8 @@ function validate(s){
  for(const [id,v] of Object.entries(s.today.load))ensure(num(Number(id),1,s.seq-1)&&num(v,0,100))
  for(const [id,v] of Object.entries(s.today.drive))ensure(num(Number(id),1,s.seq-1)&&num(v.score,0,100)&&Object.hasOwn(D.paths,v.route))
  if(s.today.fair)ensure(pid(s.today.fair.p)&&num(s.today.fair.n,1,200))
+ if(s.lastBuyer!==undefined)ensure(num(s.lastBuyer,0,D.shops.length-1))
+ if(s.today.bid?.reason!==undefined)ensure(str(s.today.bid.reason,250)&&typeof s.today.bid.open==='boolean')
  if(s.today.bid){const b=s.today.bid;ensure(pid(b.p)&&num(b.qty,0,100)&&num(b.unit)&&num(b.store,0,D.shops.length-1)&&num(b.rival,0,D.rivals.length-1)&&typeof b.won==='boolean'&&num(b.score,0,100))}
  for(const k of ['minutes','used','made','fed','litres','in','out','rev','cogs','freight','extra','waste','bonus','sent'])ensure(num(s.today[k]))
  ensure(exact(s.staff,4)&&s.staff.every(x=>typeof x==='boolean')&&exact(s.loyalty,D.sellers.length)&&s.loyalty.every(x=>num(x)))
@@ -143,6 +205,10 @@ function validate(s){
   ensure(a.day===undefined||num(a.day,1,s.day))
   ensure(D.cow(s,a.id)&&s.cows.length>1&&num(a.price,1,7850)&&num(a.who,0,D.locals.length-1)&&a.back===a.price+150)
  }
+ const met=a=>a&&num(a.day,1,s.day)&&D.visitTypes.includes(a.type)
+ if(s.lastGuest!==undefined)ensure(num(s.lastGuest,0,D.locals.length-1))
+ if(s.met!==undefined)ensure(s.met&&Object.entries(s.met).every(([k,v])=>num(+k,0,D.locals.length-1)&&met(v)))
+ if(s.visit?.lastDeal!==undefined)ensure(met(s.visit.lastDeal))
  if(s.lastVisit!==undefined)ensure(D.visitTypes.includes(s.lastVisit))
  if(s.nextVisit!==undefined)ensure(num(s.nextVisit,4,s.day+5))
  if(s.today.rawSold!==undefined)ensure(num(s.today.rawSold,0,105))
@@ -224,6 +290,15 @@ function validate(s){
    for(const a of r.sales)ensure(exact(a,5)&&a.every(q=>num(q,0,10000)))
   }
  }
+ const dates=a=>a&&Object.entries(a).every(([p,u])=>pid(+p)&&num(u,1,s.day))
+ if(s.launched!==undefined)ensure(dates(s.launched))
+ for(const c of s.clients||[])if(c.bought!==undefined)ensure(dates(c.bought))
+ if(s.service!==undefined)ensure(arr(s.service,40)&&s.service.every(a=>a&&num(a.day,1,s.day)&&num(a.store,0,D.shops.length-1)&&pid(a.p)&&num(a.q,1,60)&&num(a.quality,0,100)))
+ if(s.recentRequests!==undefined)ensure(arr(s.recentRequests,2)&&s.recentRequests.every(a=>arr(a,6)&&a.every(x=>num(x,0,D.shops.length*size-1))))
+ if(s.previewBrand!==undefined){
+  const a=s.previewBrand
+  ensure(a&&pid(a.p)&&num(a.foe,0,3)&&num(a.day,8,s.day+6)&&(a.day>s.day? a.delta===undefined&&a.qty===undefined : num(a.delta)&&num(a.qty,1,160)))
+ }
  if(s.today.pursuit!==undefined){
   const a=s.today.pursuit
   ensure(a&&s.league&&num(a.foe,0,3)&&a.p===s.league.p&&num(a.until,s.day,s.league.until)&&
@@ -231,14 +306,16 @@ function validate(s){
  }
  ensure(exact(s.rivals,4))
  for(const [i,a] of s.rivals.entries()){
+  if(a.delivery!==undefined)ensure(a.delivery&&pid(a.delivery.p)&&num(a.delivery.q,1,60)&&num(a.delivery.ready,0,60))
   ensure(i===a.id&&num(a.size,1,100)&&num(a.quality,0,100)&&num(a.reliability,0,100)&&num(a.wallet,-1e12))
   ensure(num(a.won)&&exact(a.rates,size)&&a.rates.every(v=>range(v,.2,3)))
   for(const x of [a.stock,a.sold])ensure(exact(x,size)&&x.every(v=>num(v,0,10000)))
  }
- const lot=l=>ensure((l.edition===undefined||l.p>=0&&num(l.edition,1,s.day))&&
+ const lot=l=>ensure((l.cowIds===undefined||cowIds(l.cowIds))&&(l.edition===undefined||l.p>=0&&num(l.edition,1,s.day))&&
   (l.blendCode===undefined||l.edition&&D.validBlend(l.blendCode))&&num(l.p,-1,size-1)&&num(l.qty,1,2400)&&num(l.cost)&&num(l.quality,0,100)&&range(l.fat,0,12)&&arr(l.sources,24)&&l.sources.every(x=>str(x)))
  const order=o=>{
   ensure(num(o.id,1,s.seq-1)&&pid(o.p)&&num(o.q,1,60)&&num(o.store,0,D.shops.length-1)&&num(o.unit,1,1e6)&&typeof o.accepted==='boolean'&&num(o.until,1))
+  for(const k of ['personal','special'])if(o[k]!==undefined)ensure(o[k]===true)
   ensure(o.lag===undefined||num(o.lag,0,2))
   ensure(o.standard===undefined||num(o.standard,0,100))
   ensure(o.grade===undefined||num(o.grade,0,100))
@@ -254,6 +331,7 @@ function validate(s){
  for(const x of s.due)ensure(num(x.value)&&num(x.day,s.day)&&str(x.name))
  if(s.contract){const a=s.contract;ensure(pid(a.p)&&num(a.store,0,D.shops.length-1)&&num(a.q,1,30)&&num(a.unit,1)&&num(a.start)&&a.end===a.start+2)}
  if(s.tastingDay!==undefined)ensure(num(s.tastingDay,5,s.day))
+ if(s.debuts!==undefined)ensure(arr(s.debuts,size)&&unique(s.debuts)&&s.debuts.every(p=>pid(p)&&s.recipes.includes(p)&&!s.orders.some(o=>o.p===p&&o.trial)))
  if(s.reviews!==undefined){
   ensure(s.reviews&&typeof s.reviews==='object'&&!Array.isArray(s.reviews))
   for(const [i,r] of Object.entries(s.reviews))ensure(pid(Number(i))&&String(Number(i))===i&&s.recipes.includes(Number(i))&&num(r.day,1,s.day)&&num(r.quality,0,100)&&num(r.boost,0,9))
@@ -320,6 +398,7 @@ function validate(s){
   }else if(['order','sale'].includes(j.type)){
    if(j.type==='order'){order(j.order);ensure(j.order.q===j.qty&&j.p===j.order.p&&j.value===j.order.q*j.order.unit)}
    ensure(['own','hire','pool','stall','pickup'].includes(j.mode)&&num(j.batch.quality,0,100)&&j.batch.missing===0)
+   ensure((j.batch.cowIds===undefined||cowIds(j.batch.cowIds))&&validParts(j.batch.parts,j.qty))
    ensure(j.batch.edition===undefined||num(j.batch.edition,1,s.day))
    if(j.batch.seriesQty!==undefined||j.batch.seriesGrade!==undefined)
     ensure(j.batch.edition&&num(j.batch.seriesQty,1,j.qty)&&num(j.batch.seriesGrade,0,100))
@@ -337,8 +416,14 @@ function validate(s){
  ensure(arr(s.log,240)&&arr(s.history,30)&&arr(s.journal,70))
  for(const a of s.log)ensure(num(a.amount,-1e12)&&str(a.name)&&num(a.day,1))
  for(const r of s.history)if(r.power!==undefined)ensure(r.power&&D.tariffs.includes(r.power.grid)&&num(r.power.delta,-1000000,1000000))
- for(const r of s.history)ensure((r.rainEnd===undefined||range(r.rainEnd,0,1))&&num(r.day,1)&&num(r.profit,-1e12)&&arr(r.quotes,size)&&r.quotes.every(x=>num(x)))
- for(const a of s.journal)ensure(str(a.text,300)&&str(a.pic)&&/^[\w-]+$/.test(a.pic)&&num(a.day,1))
+ for(const r of s.history)ensure((r.fineCases===undefined||num(r.fineCases))&&(r.rainEnd===undefined||range(r.rainEnd,0,1))&&num(r.day,1)&&num(r.profit,-1e12)&&arr(r.quotes,size)&&r.quotes.every(x=>num(x)))
+ for(const a of s.journal){
+  ensure(str(a.text,300)&&str(a.pic)&&/^[\w-]+$/.test(a.pic)&&num(a.day,1))
+  if(a.target!==undefined){
+   const r=a.target
+   ensure(r&&Object.keys(r).length===1&&(num(r.cow,1,s.nextCow-1)||num(r.receipt,1,s.seq-1)||num(r.project,0,D.projects.length-1)||str(r.building)&&Object.hasOwn(D.buildings,r.building)))
+  }
+ }
  const t=s.today
  ensure(Number.isSafeInteger(D.forecast(s,false).profit))
  ensure(D.assetValue(s)-s.base===s.total.profit+t.rev+t.bonus-t.cogs-t.freight-t.waste-t.extra)
@@ -351,6 +436,30 @@ function read(text){
  ensure(file?.game==='moloko-valley'&&[1,2,3].includes(file.version)&&file.version===file.state?.v)
  return validate(file.state)
 }
-return {validate,migrate,pack,read}
+// Keep two detached start states in slot metadata, never inside a game.
+ // The rolling one becomes a replay only after its seventh real evening.
+ function weekHistory(old,state){
+  if(!D.adult(state)||state.day<8)return
+  const prior=old?.weeks||{}
+  const start=state.league?.start??(state.day-(state.day-1)%7)
+  if(start!==state.day||prior.open?.day===state.day)return old?.weeks
+  const weeks={open:state}
+  if(prior.open?.day===state.day-7&&prior.open.seed===state.seed){
+   weeks.last={state:prior.open,score:D.weekStats(D.weekBase(prior.open),state)}
+  }else if(prior.last)weeks.last=prior.last
+  return weeks
+ }
+ function checkWeeks(a,state){
+  for(const start of [a.open,a.last?.state].filter(Boolean)){
+   ensure(start.day<=state.day&&start.seed===state.seed&&start.day>=8&&D.adult(start))
+   validate(start)
+  }
+  if(a.last){
+   const {state:old,score:v}=a.last
+   ensure(old.day+7<=state.day&&num(v.qty)&&num(v.profit,-1e12)&&num(v.rank,0,5))
+  }
+  return a
+ }
+ return {validate,migrate,pack,read,weekHistory,checkWeeks}
 })(typeof module==='undefined'?Dairy:require('./sim.js'))
 if(typeof module!=='undefined')module.exports=ValleySaves

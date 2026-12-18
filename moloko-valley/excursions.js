@@ -23,13 +23,19 @@ function pathHeader(title,key,tag){
   (view.id==='excursion'?btn('pathsAlbum',img('journal',''),'plain paths-tiny-book',false,'Все приключения'):
    btn('pathsExit',icon('close'),'plain',false,'Закрыть'))+'</div>'
 }
+function reunionDoor(){
+ const i=D.reunion(s)
+ if(i===null)return ''
+ const skilled=D.pathAlbum(s).skill[i]>=2
+ return pathSideDoor(i,'free',D.pathNames[i],skilled?'Попробуй задание посложнее':'Помоги другу еще раз')
+}
 function pathLetter(s,detail=false){
  if(!D.young(s)||!detail&&s.day<2)return ''
  const done=s.pathsBook?.lastDay===s.day,i=D.pathToday(s)
  const talk=done?'Играть еще':'Письмо дня'
  return btn(done?'pathsAlbum':'pathOpen:'+i+':morning',
   pathPortrait(i)+'<span><b>'+D.pathNames[i]+'</b>'+small(done?'Открытка в альбоме':pathFriends[i]+' · '+talk)+'</span>'+
-   (done?img('journal','paper'):pathToy('mail')),'today-letter'+(done?' done':''))
+   (done?img('journal','paper'):pathToy('mail')),'today-letter'+(done?' done':''))+(detail?'':reunionDoor())
 }
 function pathSideDoor(i,origin,title,detail){
  return btn('pathOpen:'+i+':'+origin,pathPortrait(i)+'<span><b>'+title+'</b>'+small(detail)+'</span>'+icon('play'),'today-letter side-letter')
@@ -37,7 +43,7 @@ function pathSideDoor(i,origin,title,detail){
 function pathAlbumDoor(){
  if(!D.young(s))return ''
  const n=D.pathAlbum(s).visits.filter(Boolean).length
- return btn('pathsAlbum',img('journal','paper')+'<span>Приключения</span><b>'+n+' / '+D.pathNames.length+'</b>','paths-door')
+ return btn('pathsAlbum',img('journal','paper')+'<span>Встречи с друзьями</span><b>'+n+' / '+D.pathNames.length+'</b>','paths-door')
 }
 function pathChoiceName(i){
  return ['Провести корову','Помочь с цветами','Сыграть мелодию','Накормить стадо','Разобрать урожай','Продолжить узор',
@@ -58,13 +64,13 @@ function pathBookPage(){
  const courier=deck.pop()
  const say=n===0?'pathFree':'pathAlbum'
  const preview=inSampler()
- return pathHeader('Приключения'+(preview?' '+samplerAge+'+':''),say,preview?'Проба без сохранения':n+' из '+D.pathNames.length+' открыток')+
+ return pathHeader('Приключения'+(preview?' '+samplerAge+'+':''),say,preview?'Проба без сохранения':'Знакомые друзья. '+n+' из '+D.pathNames.length)+
  '<div class="content path-collection">'+
  '<div class="paths-driving">'+courier+'<div class="paths-intro"><h2>Дороги долины</h2><p>Загрузи ящики и найди лавки по вывескам.</p>'+
  '<div class="way-stars">'+['Сад','Мост','Город'].map((k,i)=>'<span class="'+(a.roads[i]?'seen':'')+'">'+(a.roads[i]?icon('check'):'')+k+'</span>').join('')+'</div></div></div>'+
  '<div class="path-grid">'+deck.join('')+'</div>'+songDoor()+
  small(preview?'Можно попробовать любую игру. Здесь открытки и музыка останутся до обновления страницы. На своей ферме можно сохранить все приключения.':'Можно играть в любом порядке. Открытки остаются у тебя, даже если нужна подсказка.')+'</div>'+
- '<div class="bar path-nav">'+(n?btn('pathsCards',img('journal','')+'Открытки','quiet path-hint'):'')+mainBtn('pathsExit',pathToy('star')+(preview?' На ферму':' К игре'))+'</div>'
+ '<div class="bar path-nav">'+(n?btn('pathsCards',img('journal','')+'Открытки','quiet path-hint'):'')+mainBtn('pathsExit',sticker('stroke')+(preview?' На ферму':' К игре'))+'</div>'
 }
 function storyIntro(p,r){
  if(r.origin==='order')return 'pathPractice'
@@ -170,6 +176,25 @@ function pathHeadTag(p,r){
   r.stage==='roads'?'Выбери дорогу':['deliver','roadside'].includes(p.steps[r.i].type)?
   'Лавка '+(p.steps[r.i].stop+1)+' из '+p.stops.length:'Шаг '+(r.i+1)+' из '+p.steps.length
 }
+function practicedTrip(r){
+ if(r.origin!=='order'||r.stage!=='done'||!orderFor(r.ref))return null
+ const o=orderFor(r.ref),q=D.delivery(s,o)
+ const load={...s.today.load}
+ delete load[r.ref]
+ const old=D.freight({...s,today:{...s.today,load}},o,q.mode,q.route)
+ return {o,q,saved:old.freight-q.freight}
+}
+function sendPracticed(r){
+ const job=practicedTrip(r)
+ if(!job||job.q.why)return
+ const {q,o}=job
+ if(!D.pathExit(s))return
+ historyStack=historyStack.filter(v=>v.orderId!==o.id)
+ if(success(D.ship(s,o.id,q.mode,q.route),'Машина прибудет в '+eta(q.end),'truck')){
+  Valley.watchJob(s.jobs.find(j=>j.order?.id===o.id)?.id)
+  sound('drive')
+ }
+}
 function excursion(){
  if(view.band)return songRoom()
  const r=s.pathsBook.run,p=D.pathPlan(s,r),q=p.steps[r.i],key=pathVoice(p,r),type=q?.type||'end'
@@ -184,13 +209,17 @@ function excursion(){
   '<div class="'+card+'">'+body+'</div>'
  const showAgain=more&&r.origin!=='dock'&&r.origin!=='order'
  const over=more?(r.origin==='dock'?'К наклейкам':r.origin==='order'?'К заказу':'Дальше'):'Пропустить'
- const back=more?mainBtn('pathsExit',pathToy('star')+over):btn('pathsExit',pathToy('star')+over,'quiet path-out')
+ const trip=practicedTrip(r)
+ const back=trip&&!trip.q.why?mainBtn('sendPracticed','Отправить заказ за '+rub(trip.q.freight)):
+  more?mainBtn('pathsExit',(r.origin==='free'?icon('back'):pathToy('star'))+over):btn('pathsExit',(s.booklet?sticker('stroke'):sticker('shed'))+over,'quiet path-out')
  let extra=''
  if(help)extra=btn('pathHint',pathToy('opt')+'Подсказка','quiet path-hint')
  if(more)extra=showAgain?btn('pathReplay',pathPortrait(r.id)+'Еще раз','quiet path-hint'):btn('pathOutside',img('guide','')+'Для дома','quiet path-hint')
+ if(trip)extra=btn('pathsExit','К заказу','quiet path-out')
  const intro=r.stage==='intro'
  const transcript=AnyaLines[key]||''
- const alongside=more&&view.outside?'Игра без экрана':intro&&r.origin==='order'?'Тренировка · скидка за погрузку':''
+ const alongside=trip?stores(trip.o.store).name+'. До 22:00, '+dayText(trip.o.until).toLowerCase()+'. Экономия '+rub(trip.saved)+'. '+(trip.q.why||'Приедем к '+eta(trip.q.end)+'.'):
+  more&&r.id===12&&r.origin==='free'?'Это тренировка. Заказы на ферме остались на месте.':more&&view.outside?'Игра без экрана':intro&&r.origin==='order'?'Тренировка · скидка за погрузку':''
  return pathHeader(caption,key,stepText)+
   '<div class="content path-scene mode-'+r.stage+' game-'+type+'">'+
    '<div class="path-theatre">'+photo+
@@ -264,6 +293,7 @@ function pathAction(id,a,b){
  if(view.band)return songAction(id,a)
  const r=playingPath()
  if(!r||!root.open)return
+ if(id==='sendPracticed')return sendPracticed(r)
  if(id==='pathCount'&&r.id===3&&r.stage==='play'&&!D.junior(s)){
   const cow=panel.querySelectorAll('.count-touch')[Number(a)]
   if(!cow||cow.classList.contains('chosen'))return
@@ -297,7 +327,7 @@ function pathAction(id,a,b){
  if(id==='pathHear'&&r.stage==='look'&&r.id===2){
   stopCompanion();GameAudio.stopVoice();playEcho();return
  }
- const which={pathBegin:'begin',pathReady:'ready',pathArrive:'arrive',pathRoad:'route',pathPick:'answer',pathHint:'hint'}[id]
+ const which={pathEvening:'dusk',pathBegin:'begin',pathReady:'ready',pathArrive:'arrive',pathRoad:'route',pathPick:'answer',pathHint:'hint'}[id]
  if(!which||id==='pathPick'&&Number(a)!==r.i)return
  const q=D.pathPlan(s,r).steps[r.i],outcome=D.pathStep(s,which,which==='route'?Number(a):b)
  if(!outcome)return
@@ -560,7 +590,7 @@ function postcards(){
   const n=book.seasons.filter(v=>v&1<<i).length
   return btn('pathsSeason:'+i,pathToy(['ruby-heart','star','leaf','snow'][i])+'<b>'+name+'</b>','post-season'+(i===season?' chosen':''),!n,name+' · '+n+' открыток')
  }).join('')
- return pathHeader('Мои открытки','pathBuddyShelf',D.seasons[season]+' · '+ids.length)+
+ return pathHeader('Мои открытки','pathBuddyShelf',D.seasons[season]+'. '+ids.length+' из 13. За все сезоны '+D.cardCounts(s,season).total+' из 52')+
   '<div class="content post-wall"><div class="post-periods">'+tabs+'</div>'+
   '<div class="post-grid">'+ids.map(i=>btn('pathsShow:'+i,albumPrint(i,season,true)+'<b>'+D.pathNames[i]+'</b>','post-thumb')).join('')+'</div></div>'+
   '<div class="bar path-nav">'+mainBtn('pathsExit',icon('back')+' К приключениям')+'</div>'

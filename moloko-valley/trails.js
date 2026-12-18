@@ -28,6 +28,20 @@ function DairyTrails(D){
   skill:numbers(13).fill(0),roads:[0,0,0],lastDay:0})
  const pathAlbum=s=>s.pathsBook||emptyBook()
  const nextLevel=(a,i)=>a.skill[i]>1?1:0
+ // Optional reunion beside today's letter. Never displace an unvisited friend.
+ function reunion(s){
+  if(!D.young(s)||s.day<7)return null
+  const a=pathAlbum(s)
+  const options=numbers(12).filter(i=>i!==pathToday(s)&&a.visits[i])
+   .sort((i,j)=>Number(a.skill[j]===1)-Number(a.skill[i]===1)||a.visits[i]-a.visits[j]||i-j)
+  if(!options.length)return null
+  // Invite the same friend again until there is a chance to try the new task.
+  return options.find(i=>a.visits[i]===2&&a.skill[i]===2)??options[0]
+ }
+ function cardCounts(s,period=D.seasonFor(s.day)){
+  const a=pathAlbum(s),seasons=numbers(4).map(i=>a.seasons.filter(mask=>mask&(1<<i)).length)
+  return {seasons,total:D.sum(seasons,n=>n),current:seasons[period],friends:a.visits.filter(Boolean).length}
+ }
  const cards=['apple','cherry','peach','carrot','strawberry','pear','cucumber','pumpkin','bottle','bucket','mill','tractor','ride','shop','shed','hay']
  const destinations=['apple','cherry','star','heart','wash','tree','bottle','strawberry']
  const colors=['ruby','gold','blue'],flowers=['sun','heart','leaf'],notes=['do','mi','sol','la']
@@ -76,7 +90,7 @@ function DairyTrails(D){
  function makePath(s,id,origin='free'){
   const a=pathAlbum(s)
   return {id,origin,day:s.day,minute:s.today.minutes,rank:nextLevel(a,id),visit:a.visits[id],i:0,stage:'intro',
-   route:-1,miss:0,help:false,guided:false}
+   route:-1,miss:0,help:false,guided:false,slips:0,asked:false}
  }
  // The little seed, deal number and salts define every picture, including
  // distractors. Mistakes, hints, and resuming the farm do not reshuffle.
@@ -88,7 +102,7 @@ function DairyTrails(D){
   const one=(a,k)=>pick(a,k)[0]
   const rnd=(n,k)=>Math.floor(D.roll(...z,k)*n)
   const steps=[]
-  const weather=D.climate(s,r.minute,r.day)
+  const weather=D.climate(s,r.dusk?645:r.minute,r.day)
   const width=level?3:2
   const plan={id,steps,weather,title:pathNames[id],intro:requests[id][0],reward:requests[id][1],outside:requests[id][2]}
   const ask=(type,voice,key,others,attrs={})=>{
@@ -248,7 +262,7 @@ function DairyTrails(D){
    }
    const lane=Math.max(0,r.route),stops=pick(numbers(load),58)
    const local=[['gate','hay','ducks'],['bridge','ducks','bell'],['bell','gate','ducks']][lane]
-   const climate=weather.snow?'snow':weather.rain?'drops':weather.night>.33||weather.fog?'night':null
+   const climate=r.dusk?'night':weather.snow?'snow':weather.rain?'drops':weather.night>.33||weather.fog?'night':null
    const events=pick(local,56+lane*3)
    if(climate)events.unshift(climate)
    const count=older&&(rank||climate)?2:1
@@ -308,6 +322,10 @@ function DairyTrails(D){
    r.stage=r.id===12?'roads':nextPhase(p,r)
    return true
   }
+  if(action==='dusk'&&r.stage==='roads'&&r.id===12&&r.origin!=='order'&&p.weather.season===3){
+   r.dusk=!r.dusk
+   return true
+  }
   if(action==='route'&&r.stage==='roads'&&range(arg,2)){
    r.route=arg;r.stage='play'
    return true
@@ -320,15 +338,16 @@ function DairyTrails(D){
   }
   if(r.stage!=='play')return false
   if(action==='hint'){
-   r.guided=r.help=true
+   r.asked=r.guided=r.help=true
    if(q.type==='memory'||q.type==='echo')r.stage='look'
    return true
   }
   if(action!=='answer'||!q.opts.includes(arg))return false
   if(arg!==q.key){
    r.miss=Math.min(2,r.miss+1)
+   r.slips=Math.min(2,(r.slips??Number(r.guided))+1)
    r.guided=true
-   if(D.pointsOut(s)&&(r.miss>=2||!D.junior(s)))r.help=true
+   if(D.pointsOut(s)&&r.miss>=2)r.help=true
    return 'retry'
   }
   r.i++;r.miss=0;r.help=false
@@ -343,7 +362,10 @@ function DairyTrails(D){
   a.seasons[id]|=1<<p.weather.season
   a.prints??=numbers(52).fill(null)
   a.prints[id*4+p.weather.season]??=pathStamp(p,r)
-  a.skill[id]=Math.max(0,Math.min(3,a.skill[id]+(r.guided?-1:1)))
+  // Older suspended runs only have the guided boolean. Keep their
+  // existing rule, and distinguish a single self-correction from help.
+  const change=r.asked||r.slips>=2||r.guided&&r.slips===undefined?-1:r.slips===1?0:1
+  a.skill[id]=Math.max(0,Math.min(3,a.skill[id]+change))
   // Only a live order opened from its order sheet can use the loading
   // practice. D.prepare owns the once-only discount. Never ship on a quiz.
   if(r.origin==='order')D.prepare(s,r.ref,'load',100,p.route)
@@ -386,6 +408,8 @@ function DairyTrails(D){
   if(!r||Array.isArray(r)||!range(r.id,12)||!range(r.i,9)||!range(r.miss,2)||!range(r.minute,839)||!range(r.visit,99999999)||
     !range(r.rank,1)||!(r.route===-1||range(r.route,2))||r.day!==s.day||typeof r.help!=='boolean'||
     typeof r.guided!=='boolean'||!['intro','roads','look','drive','play','done'].includes(r.stage))return false
+  if(r.slips!==undefined&&(!range(r.slips,2)||r.slips<r.miss)||r.asked!==undefined&&typeof r.asked!=='boolean')return false
+  if(r.dusk!==undefined&&(typeof r.dusk!=='boolean'||r.id!==12||r.origin==='order'||D.seasonFor(s.day)!==3))return false
   if(s.booklet?!['book','dock','free'].includes(r.origin):!['morning','free','walk','order'].includes(r.origin))return false
   if(r.origin==='dock'&&(r.id!==12||s.booklet.page!=='ride')||r.origin==='book'&&s.booklet.page!=='hay'||
     r.origin==='order'&&r.id!==12||r.origin==='walk'&&r.id!==0)return false
@@ -402,6 +426,6 @@ function DairyTrails(D){
   if(['intro','roads'].includes(r.stage)&&r.i)return false
   return a.visits[r.id]===Math.min(99999999,r.visit+Number(r.stage==='done'))
  }
- return {tune,friendCycle,pathStamp,pastCard,pathNames,pathWays,pathToday,pathAlbum,pathPlan,pathStart,pathStep,pathExit,pathValid,makePath}
+ return {tune,friendCycle,reunion,cardCounts,pathStamp,pastCard,pathNames,pathWays,pathToday,pathAlbum,pathPlan,pathStart,pathStep,pathExit,pathValid,makePath}
 }
 if(typeof module!=='undefined')module.exports=DairyTrails

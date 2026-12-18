@@ -64,6 +64,20 @@ const DairyMarket=E=>{
   const price=a.id===0||a.id===3
   return {foe:a.id,p:l.p,until,discount:price?6:3,weight:price?1.38:1.74,cost:80+a.size*(price?8:5)}
  }
+ // A launch is booked once, from this neighbor's real budget. The extra
+ // recipe shares their existing capacity and never unlocks ours.
+ const archive=s=>!!s.replay&&s.replay.week===s.league?.start&&s.day<=s.replay.week+6
+ function openShowcase(s){
+  if(s.previewBrand||s.day<8||archive(s)||!active(s)||!E.adult(s))return
+  const eligible=products.filter(t=>!s.recipes.includes(t.id)&&s.recipes.includes(t.prev)&&t.lab<=max(1,s.buildings.lab+1))
+  if(!eligible.length)return
+  const item=eligible[floor(roll(s.seed,33241)*eligible.length)]
+  const a=s.rivals.filter(x=>x.wallet>=400).sort((x,y)=>Number(rivals[y.id].family===item.family)-Number(rivals[x.id].family===item.family)||y.wallet-x.wallet)[0]
+  if(!a)return
+  a.wallet-=400
+  s.previewBrand={p:item.id,foe:a.id,day:s.day+max(4,item.lab+2)}
+  E.note(s,'Ферма '+rivals[a.id].name+' готовит продукт '+item.name+'. Начало продаж в день '+s.previewBrand.day+'.','p'+item.id)
+ }
  function rivalPlan(s,a){
   const brand=rivals[a.id],sales=sum(a.sold,n=>n),left=sum(a.stock,n=>n)
   // Rivals pay for operating their depots and carrying yesterday's stock.
@@ -78,17 +92,24 @@ const DairyMarket=E=>{
    s.today.pursuit=push
   }
   const noise=products.map(()=>[rand(s,'rivals'),rand(s,'rivals')])
-  const weights=s.recipes.map(p=>{
+  const launch=s.previewBrand
+  const leading=launch&&launch.foe===a.id&&s.day>=launch.day
+  const range=leading&&!s.recipes.includes(launch.p)?s.recipes.concat(launch.p):s.recipes
+  const weights=range.map(p=>{
    const showcase=E.currentShelf(s)
    const target=showcase&&showcase.p===p&&showcase.foe===a.id
    const preference=(brand.family===products[p].family?2.85:1)*(target?(showcase.won?1.35:1.9):1)*(push?.p===p?push.weight:1)
    const trend=(a.sold[p]+1)/(a.sold[p]+a.stock[p]+2)
-   return {id:p,qty:120,weight:preference*demand(s,p)*(.5+trend)*(.8+.4*noise[p][0])}
+   const debut=leading&&p===launch.p&&s.day<launch.day+3
+   return {id:p,qty:120,weight:(debut?2.5:1)*preference*demand(s,p)*(.5+trend)*(.8+.4*noise[p][0])}
   })
   const output=round(a.size*(1+.16*(s.recipes.length-1)))
   // A limited daily output is shared among lines, instead of granting a
   // full factory to each recipe. A fraction of yesterday's stock spoils.
-  const schedule=allocate(weights,output,s.day,a.id)
+  const due=a.delivery
+  // Future cases won at yesterday's tender consume today's output first.
+  const booked=due?min(output,due.q):0
+  const schedule=allocate(weights,output-booked,s.day,a.id)
   const e=s.story?.id
   for(const t of products){
    const p=t.id,goal=schedule.find(x=>x.id===p)?.sold||0
@@ -101,6 +122,11 @@ const DairyMarket=E=>{
    a.rates[p]=push?.p===p?max(.72,normal*(1-push.discount/100)):normal
   }
   a.sold.fill(0)
+  if(due){
+   a.sold[due.p]=due.ready+booked
+   if(booked<due.q)a.reliability=max(55,a.reliability-6)
+   delete a.delivery
+  }
  }
  function sharesFor(totals){
   // Round a 5-way split once, including deterministic tie breaking, so
@@ -122,6 +148,7 @@ const DairyMarket=E=>{
   delete s.today.pursuit
   const drift=(x,sigma,shift=0)=>clamp(1+.69*(x-1)+(rand(s,'market')-.5)*sigma+shift,.72,1.36)
   s.feedIdx=drift(s.feedIdx,.22);s.rawIdx=drift(s.rawIdx,.16,(s.feedIdx-1)*.16)
+  openShowcase(s)
   if(active(s))for(const a of s.rivals)rivalPlan(s,a)
   s.market.forEach((m,p)=>{
    const supply=sum(s.rivals,a=>active(s)?a.stock[p]:0)
@@ -131,7 +158,20 @@ const DairyMarket=E=>{
    m.shelf=clamp(m.shelf+m.filled-bought,0,16)
    const pressure=min(.19,(t.openVolume[p]||0)*.018)
    const scarcity=clamp((m.buyers-m.filled-supply-m.shelf)/max(1,m.buyers)*.039,-.045,.045)
-   s.indices[p]=clamp(drift(s.indices[p],.135,scarcity)*(1-pressure),.68,1.36)
+   const newIndex=drift(s.indices[p],.135,scarcity)*(1-pressure)
+   s.indices[p]=clamp(newIndex,.68,1.36)
+   const release=s.previewBrand
+   if(release&&p===release.p&&s.day===release.day){
+    const qty=s.rivals[release.foe].stock[p]
+    if(!qty)release.day++
+    else{
+     const base=quote(s,p)
+     s.indices[p]=clamp(newIndex-.055,.68,1.36)
+     release.delta=base-quote(s,p)
+     release.qty=qty
+     E.note(s,'Ферма '+rivals[release.foe].name+' выпустила продукт '+products[p].name+'. На рынке еще '+qty+' ящ. '+(release.delta?'Цена ниже на '+release.delta+' ₽ за ящик.':'Цена уже у нижней границы.'),'p'+p)
+    }
+   }
    m.buyers=max(3,round((7+s.rep*.052+(active(s)?8:0))*m.loyal*(.91+rand(s,'market')*.18)))
    m.lastSold=m.filled;m.filled=0
    s.taste[p]=1+(s.taste[p]-1)*.82
@@ -162,6 +202,25 @@ const DairyMarket=E=>{
   const limit=max(1,round(regular*local*demand(s,p))-shared)
   return {left,limit,room:max(0,limit-left),shared,foe:shared?rival.id:null}
  }
+ // Keep the first outlet for plain milk. Others reorder based on what
+ // actually sold there. A short launch window is followed by normal demand.
+ function request(s,b,pool,list,slot){
+  const choices=pool.filter(p=>!list.some(o=>o.p===p&&o.store===b.id)&&replenishment(s,b.id,p).room>0)
+  if(choices.length<=1)return choices[0]
+  const client=E.client(s,b.id)
+  const weights=choices.map(p=>{
+   const age=s.day-(s.launched?.[p]??-8)
+   const ago=s.day-(client.bought?.[p]??-8)
+   const recent=(s.recentRequests||[]).findIndex(row=>row.includes(b.id*products.length+p))
+   const room=replenishment(s,b.id,p)
+   const space=Number.isFinite(room.limit)?room.room/room.limit:1
+   const fresh=age<=2&&age>=0
+   const turn=fresh?5:recent===0?.05:recent===1?.48:1
+   return {p,w:turn*demand(s,p)*space*(.23+.77*min(1,ago/4))}
+  })
+  let pick=roll(s.seed,s.day,b.id,slot,34007)*sum(weights,a=>a.w)
+  return (weights.find(a=>(pick-=a.w)<0)||weights.at(-1)).p
+ }
  function orders(s){
   if(s.day===1)return [offer(s,0,1,0,{unit:1520,lesson:true})]
   const count=s.cows.length,limit=min(E.capacity(s),max(1,round(count*1.06)))
@@ -171,7 +230,9 @@ const DairyMarket=E=>{
   for(let i=0;i<n;i++){
    const b=i===0?shops[1]:choose(stores)
    const matching=s.recipes.filter(p=>b.id===4?[0,4].includes(p):b.id===5?[1,7,10,3].includes(p):true)
-   const p=i===0?s.recipes.at(-1):choose(matching.length?matching:s.recipes)
+   const pool=matching.length?matching:s.recipes
+   const p=s.recipes.length===1||archive(s)?(i===0?s.recipes.at(-1):choose(pool)):request(s,b,pool,list,i)
+   if(p===undefined)continue
    if(list.some(o=>o.store===b.id&&o.p===p))continue
    const size=min(14,max(1,ceil((.25+.65*rand(s,'orders'))*limit*demand(s,p))))
    list.push(offer(s,p,size,b.id,{unit:round(quote(s,p)*b.rate*(1+rand(s,'orders')*.06)/10)*10}))
@@ -179,11 +240,16 @@ const DairyMarket=E=>{
   const a=s.contract
   if(a&&s.day>a.end)s.contract=null
   else if(a&&a.start<=s.day)list.unshift(offer(s,a.p,a.q,a.store,{series:true,unit:a.unit,accepted:true,until:s.day}))
-  return list.flatMap(o=>{
+  const result=list.flatMap(o=>{
    if(o.accepted||o.trial||o.series||o.shelf||o.lesson)return [o]
    const {room}=replenishment(s,o.store,o.p)
    return room>0?[{...o,q:min(o.q,room)}]:[]
   })
+  if(!archive(s)&&s.recipes.length>1){
+   ;(s.recentRequests??=[]).unshift(result.filter(o=>!o.accepted).map(o=>o.store*products.length+o.p))
+   if(s.recentRequests.length>2)s.recentRequests.pop()
+  }
+  return result
  }
  function accept(s,id){
   const o=s.orders.find(a=>a.id===id)
@@ -199,13 +265,13 @@ const DairyMarket=E=>{
   if(s.contract||!s.recipes.includes(p)||s.total.ship<3)return false
   s.contract=tender(s,p);return true
  }
- function bidInfo(s,p){
+ function historicBid(s,p){
   const b=shops[s.rep>=70?5:s.rep>=60?2:1],q=min(E.capacity(s),max(1,ceil(s.cows.length*1.2))),price=round(quote(s,p)*b.rate*1.06*(mods(s).tender||1))
   return {store:b.id,q,price,minUnit:ceil(price*.95),maxUnit:floor(price*1.1)}
  }
- function negotiate(s,p,unit,qty,score){
+ function historicNegotiation(s,p,unit,qty,score){
   if(!s.recipes.includes(p)||s.today.bid||s.total.ship<2||!E.validScore(score))return false
-  const a=bidInfo(s,p)
+  const a=historicBid(s,p)
   if(!Number.isInteger(qty)||qty<0||qty>a.q||!Number.isInteger(unit)||qty&&(unit<a.minUnit||unit>a.maxUnit))return false
   const b=shops[a.store],ch=b.priority
   const us=customerScore(ch,unit/a.price,91+s.buildings.lab*2,s.rep,qty)*(1+score*.009)
@@ -216,6 +282,6 @@ const DairyMarket=E=>{
   else if(qty){other.r.won++;other.r.stock[p]=max(0,other.r.stock[p]-qty);other.r.sold[p]+=qty}
   return true
  }
- return {active,quote,demand,initRivals,compete,sharesFor,marketResults,nextMarket,outlook,replenishment,orders,accept,tender,sign,bidInfo,negotiate}
+ return {active,quote,demand,initRivals,compete,sharesFor,marketResults,nextMarket,outlook,replenishment,orders,accept,tender,sign,archive,offer,historicBid,historicNegotiation}
 }
 if(typeof module!=='undefined')module.exports=DairyMarket

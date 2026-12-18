@@ -68,6 +68,7 @@ function leagueMorning(s){
    cups[rank-1]++
    const points=[100,60,35][rank-1]
    s.xp+=points
+   D.inviteMaster(s)
    D.note(s,'Кубок долины · '+D.products[l.p].name+'. Место '+rank+'! Получено '+points+' опыта.','trophy')
   }
  }

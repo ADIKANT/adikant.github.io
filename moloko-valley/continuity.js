@@ -1,0 +1,140 @@
+// Farm rules, activity preferences and save recovery are separate choices.
+const levelNames={milk:['Спокойно','Обычно','Сложнее'],questions:['Знакомство','Практика','Задачи']}
+const playName=v=>D.expert(v)?'Эксперт':plays[D.style(v)].age
+const farmLabel=v=>safe(v.name)+', день '+v.day+', '+playName(v)
+const levelLabel=(v,key)=>levelNames[key][D.challengeLevels.indexOf(D.difficulty(v,key))]
+let changingFarm=false
+function progressText(i){
+ const t=vault.status(i)
+ if(t.reason==='conflict')return 'Копия только в этой вкладке. Другая вкладка уже записала изменения.'
+ if(t.reason==='write'&&!t.dirty)return 'Запись не удалась. Прежняя ферма сохранилась. Повторите попытку.'
+ if(t.reason)return 'Копия только в этой вкладке. Скачайте файл до выхода.'
+ if(t.saving)return 'Сохраняем…'
+ const stamp=t.at?new Date(t.at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):''
+ const done=stamp?'Сохранено в '+stamp:'Автосохранение включено'
+ return demo?'Демо. '+done+' только в этой вкладке.':vault.fallback?'Основное хранилище недоступно. '+done+' в запасном хранилище браузера.':done+'.'
+}
+function updateSaveIndicator(i=currentSlot){
+ if(i<0)return
+ const t=vault.status(i),text=progressText(i)
+ if(i===currentSlot){
+  const el=$('#gear')
+  el.dataset.save=t.reason?'error':t.saving?'pending':vault.fallback?'local':'ok'
+  el.setAttribute('aria-label','Настройки. '+text)
+  el.title=text
+  const banner=$('#saveWarning')
+  banner.hidden=!t.reason&&!vault.fallback
+  banner.textContent=t.reason?t.dirty?'Копия только в этой вкладке':'Проверьте сохранение':'Запасное хранилище'
+ }
+ for(const target of document.querySelectorAll('[data-save-status="'+i+'"]')){
+  target.textContent=text
+  target.classList.toggle('save-error',!!t.reason)
+ }
+}
+const statusLine=i=>'<small role="status" data-save-status="'+i+'" class="'+(vault.blocked(i)?'save-error':'')+'">'+progressText(i)+'</small>'
+function recoveryTools(i){
+ const t=vault.status(i),free=vault.records.findIndex(v=>!v)
+ return statusLine(i)+(t.reason?
+  group(t.reason==='conflict'?btn('reloadSlot:'+i,'Открыть записанную версию'):t.reason==='write'?btn('retrySave:'+i,t.dirty?'Повторить запись':'Вернуться к выбору'):'',
+   btn('download:'+i,'Скачать мою копию'))+(free>=0&&(t.dirty||t.reason==='conflict')&&vault.records[i]?.state?btn('keepBoth:'+i,'Сохранить отдельно в месте № '+(free+1)):''):'')
+}
+function branchList(i){
+ const variants=vault.branches[i]
+ if(!variants)return ''
+ return card('<h3>В месте № '+(i+1)+' две копии</h3>',small('Выберите ферму. Изменения останутся в ее хранилище. Вторая копия сохранится.'),
+  variants.map((v,k)=>{
+   const title=k?'Запасное хранилище':'Основное хранилище'
+   return '<b>'+title+'</b>'+small(v.item.state?farmLabel(v.item.state)+', '+rub(v.item.state.cash):'Файл не читается')+
+    group(v.item.state?btn('branch:'+i+':'+v.source,'Открыть'):'',btn('branchFile:'+i+':'+k,v.item.state?'Скачать ферму':'Скачать исходные данные'))
+  }).join(''))
+}
+function difficultyPage(){
+ const labels={milk:'Дойка',questions:'Вопросы и дегустация'}
+ return sheet('Сложность занятий','tools',
+  '<h2>Режим хозяйства. '+playName(s)+'</h2>'+small('Каждая настройка действует со следующего занятия. Время на ферме стоит, пока открыто это окно.')+
+  Object.keys(labels).map(key=>card('<h3>'+labels[key]+'</h3>',
+   '<div class="activity-levels">'+D.challengeLevels.map((k,i)=>btn('challenge:'+key+':'+k,levelNames[key][i],D.difficulty(s,key)===k?'primary':'',false,labels[key]+'. '+levelNames[key][i]+(D.difficulty(s,key)===k?'. Выбрано':''))).join('')+'</div>',
+   small(({milk:{easy:'Капли без таймера.',normal:'Мишени меняются от дойки к дойке.',hard:'Меняются старт, интервалы и темп. Можно отключить таймер.'},
+    questions:{easy:'Знакомство с продуктом по картинкам.',normal:'Выбор по условиям магазина.',hard:'Сравнение затрат, качества и срока поставки.'}})[key][D.difficulty(s,key)]) )).join('')+
+  card(toggleRow('guide','Советы Ани',s.guide),toggleRow('spotlight','Подсвечивать шаги',D.pointsOut(s)),toggleRow('narrate','Читать вслух',D.narrates(s)))+
+  btn('changeMode','Сравнить режимы фермы'),mainBtn('back','Готово'))
+}
+function changeMode(){
+ const mode=D.expert(s)?'classic':'expert',next=D.changeStyle(s,mode),free=vault.records.findIndex(v=>!v)
+ const locked=vault.blocked(currentSlot),name=playName(next)
+ return sheet(mode==='expert'?'Перейти в режим "Эксперт"?':'Вернуться в режим 12+?','shed',
+  (view.saveProblem&&!locked?note(safe(view.saveProblem),'warn'):'')+
+  hero('cow',farmLabel(s),plural(s.cows.length,'корова','коровы','коров')+', '+rub(s.cash),plural(s.orders.length,'заказ','заказа','заказов')+'. '+plural(s.recipes.length,'рецепт','рецепта','рецептов')+'.')+
+  note('Стадо, постройки, запасы, деньги, опыт, заказы и работы сохранятся. День и время останутся прежними.')+
+  card('<h3>Что изменится</h3>',small(mode==='expert'?'Вы выбираете тариф и время розлива. На кухне сравните две пробы и объясните свой выбор.':'Для новых смен действует обычная цена. На кухне достаточно одной подходящей пробы.'),
+   small('Дойка "'+levelLabel(next,'milk')+'", вопросы "'+levelLabel(next,'questions')+'". Оба уровня можно менять отдельно.'),
+   s.today.made?small('Сегодняшний тариф закреплен до вечера. Оплаченные партии сохранят свою цену.'):'',
+   mode==='classic'&&s.nextGrid?small('Завтра действует обычная цена. Если вернетесь в режим Эксперт сегодня, вернем выбранный тариф на завтра.'):'')+
+  (free>=0?btn('moveMode:copy:'+mode,'Начать на копии в месте № '+(free+1)):note('Все места заняты. Скачайте текущую ферму или смените режим здесь. Другие хозяйства останутся на месте.','warn'))+
+  (locked?recoveryTools(currentSlot):small(vault.records[currentSlot]?.returnPoint?'В точке возврата останется день '+vault.records[currentSlot].returnPoint.day+', до первой смены режима. Ежедневный резерв сохранится.':'Перед первой сменой режима сохраним точку возврата в разделе "Мои хозяйства". Ежедневный резерв останется.'))+
+  (locked?'':btn('download:'+currentSlot,'Скачать ферму до перехода')),
+  btn('back','Отмена')+mainBtn('moveMode:here:'+mode,'Сменить здесь',locked||changingFarm))
+}
+async function applyMode(where,mode){
+ if(changingFarm||view.id!=='changeMode'||!s||currentSlot<0)return
+ const original=s,from=currentSlot,i=where==='copy'?vault.records.findIndex(v=>!v):from
+ const next=D.changeStyle(s,mode)
+ if(i<0||!next||vault.blocked(i))return
+ changingFarm=true
+ try{
+  ValleySaves.validate(next)
+  await vault.flush()
+  if(original!==s||view.id!=='changeMode')return
+  // Snapshot the farm including any unsaved simulation minutes. A failure
+  // may not replace the active state with a partially converted one.
+  if(!vault.blocked(from)&&!await vault.save(from,s))return
+  if(!await vault.save(i,next,false,true))return
+  storeWarning=''
+  if(i!==from)enterFarm(i)
+  else{s=next;hud();updateSaveIndicator(i)}
+  historyStack=[]
+  show('settings',{},true)
+  toast('Режим хозяйства изменен. '+playName(next)+'. День '+next.day+'.','shed')
+ }catch{toast('Не удалось проверить ферму. Режим остался прежним.','journal',true)}
+ finally{
+  changingFarm=false
+  if(view.id==='changeMode')render(true)
+ }
+}
+function sessionSummary(v){
+ const promise=v.orders.filter(o=>o.accepted).sort((a,b)=>a.until-b.until)[0]
+ const job=v.jobs[0],research=v.research
+ return (promise?'Заказ для магазина '+stores(promise.store).name+' до 22:00, день '+promise.until+'. ':'Обязательных заказов нет. ')+
+  (job?safe(job.title)+' к '+formatTime(job.end)+', день '+(1+Math.floor(job.end/840))+'. ':v.building?'Идет стройка. ':'')+
+  (research?'Рецепт '+pr(research.p).name+(research.ready<=v.day?' готов к запуску.':' будет готов на '+research.ready+'-й день.'):'')
+}
+function resumeCard(){
+ return card('<h3>Где остановились</h3>',small(sessionSummary(s)),btn(guideStep().action,guideStep().title),
+  s.jobs.length?link('logistics','Все дела в пути'):'')
+}
+async function continuityAction(id,a,b){
+ const i=Number(a)
+ if(id==='challenge'&&s&&D.setDifficulty(s,a,b))return refresh()
+ if(id==='moveMode')return applyMode(a,b)
+ if(id==='returnPoint'){
+  pendingFarm=vault.records[i]?.returnPoint
+  if(pendingFarm)return show('restore',{slot:i})
+ }
+ if(id==='branchFile'){
+  const v=vault.branches[i]?.[Number(b)]
+  if(v)return downloadFarm(i,v.item.state?'branch':'raw',v.item.state||v.raw)
+ }
+ if(id==='branch'&&await vault.select(i,b)){storeWarning='';return enterFarm(i)}
+ if(id==='retrySave'&&await vault.retry(i)){storeWarning='';delete view.saveProblem;return render(true)}
+ if(id==='reloadSlot')return show('reloadNotice',{slot:i})
+ if(id==='openLatest'&&await vault.latest(i)){storeWarning='';return enterFarm(i)}
+ if(id==='keepBoth'){
+  const free=vault.records.findIndex(o=>!o)
+  if(free>=0&&vault.records[i]?.state&&await vault.save(free,vault.records[i].state,false,true))return enterFarm(free)
+ }
+ if(root.open)render(true)
+}
+function reloadNotice({slot}){
+ return sheet('Открыть записанную версию?','journal',note('Изменения этой вкладки пропадут. Сохраните свою копию, если хотите продолжить обе фермы.','warn')+btn('download:'+slot,'Скачать мою копию'),
+  btn('back','Отмена')+mainBtn('openLatest:'+slot,'Открыть'))
+}

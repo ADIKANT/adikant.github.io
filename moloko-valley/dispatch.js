@@ -118,6 +118,7 @@ const DairyDispatch=E=>{
   s.total.qty+=qty;s.total.ship++;s.xp+=18+min(12,qty)
   if(!s.total.brands.includes(p))s.total.brands.push(p)
   if(o){
+   E.traceDelivery(s,j)
    E.served(s,o,batch)
    if(j.tour)E.tourArrived(s,j)
    t.done.push({...o,mode:j.mode,grade:batch.quality,freight,net:value-freight-batch.cost})
@@ -126,7 +127,7 @@ const DairyDispatch=E=>{
   }
   if(batch.edition)E.tasteSeries(s,p,batch)
   s.market[p].filled+=qty
-  E.note(s,name+' · '+(lag?'получим '+value+' ₽ в день '+(s.day+lag):'получено '+value+' ₽'),'coin')
+  E.note(s,name+' · '+(lag?'получим '+value+' ₽ в день '+(s.day+lag):'получено '+value+' ₽'),'coin',o?{receipt:o.id}:null)
  }
  // Purchasers see the oldest available lot. Their ceiling is stable for
  // this product and day. Visiting a shop never draws another random number.
@@ -224,7 +225,8 @@ const DairyDispatch=E=>{
  const penalty=o=>round(o.unit*o.q*.12)
  function closeCompetition(s){
   if(!E.active(s))return
-  for(const p of s.recipes){
+  const items=s.previewBrand?.day<=s.day&&!s.recipes.includes(s.previewBrand.p)?s.recipes.concat(s.previewBrand.p):s.recipes
+  for(const p of items){
    const market=s.market[p]
    const comparison=E.compete(s,p,0,89,0,true)
    for(const a of comparison.split){

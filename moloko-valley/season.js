@@ -233,7 +233,7 @@ function hungryHerd(end){
 // completed steps, never the queue or a promise to spend after restoring.
 let journey=null
 function prepareRoute(buy,only=0){
- if(!only)return Routes.suggest(s,buy).orders
+ if(!only)return routePlan(buy).orders
  const a=Routes.attempt(s,only,buy,!!orderFor(only)?.accepted&&s.today.minutes>730)
  return a.item?[a.item]:[]
 }
@@ -247,7 +247,7 @@ function paymentDates(list){
  return [...amounts].sort(([a],[b])=>a-b).map(([day,value])=>num(value)+'\u00a0₽ в день\u00a0'+day).join(', ')
 }
 function planTicket(items){
- return JSON.stringify([s.cash,items.map(t=>[t.moves,t.later,t.cash])])
+ return JSON.stringify([s.cash,items.map(t=>[t.moves,t.later,t.cash,t.risks])])
 }
 function reviewPlan({buy,only=0,instant=false,fromCup=false}){
  const items=prepareRoute(buy,only)
@@ -259,12 +259,12 @@ function reviewPlan({buy,only=0,instant=false,fromCup=false}){
  const floor=Math.min(...items.map(t=>t.floor))
  const duration=Math.ceil(.4*D.sum(moves,m=>m.action==='fast'?(reduced()?1:s.speed===3?3:6):1))
  const countOrders=items.length+D.sum(items,x=>x.other.length)
- const extra=items.some(t=>t.moves.some(m=>m.action==='buy'))
+ const extra=items.some(t=>t.moves.some(m=>m.action==='buy')),risks=items.flatMap(i=>i.risks)
  const steps=items.map(({o,moves,info,other})=>card(line('p'+o.p,stores(o.store).name,plural(o.q)+' · '+pr(o.p).name+(info.lag?' · оплата в день '+(Math.floor(info.end/840)+1+info.lag):''),'',flag(eta(info.end))),
    ...moves.map(stepRows),otherRoutes(other))).join('')
  return sheet(countOrders>1?'План поставок':'Путь партии','truck',roadView(items[0])+
   metrics(['Потратим',rub(D.sum(moves,m=>m.cost))],[later?'Сегодня':'Поступит',rub(D.sum(moves,m=>m.paid))],['Останется',rub(items.at(-1).cash)])+
-  (later?note('Оплата позже · '+later+'. В кассе этих денег пока нет.'):'')+
+  riskText(risks)+(later?note('Оплата позже · '+later+'. В кассе этих денег пока нет.'):'')+
   row('<b>'+formatTime(s.today.minutes)+' → '+eta(to)+'</b>',flag(extra?'С закупками':'Свои запасы',extra?'yellow':''))+
   (fromCup?small('После рейса вернемся к продажам на кубок. Для них понадобится отдельное подтверждение.'):'')+
   card(row('<b>Как выполнить?</b>',flag(plural(countOrders,'заказ','заказа','заказов'))),
@@ -274,7 +274,7 @@ function reviewPlan({buy,only=0,instant=false,fromCup=false}){
   (D.shift(s).milk&&moves.some(m=>m.action==='produce')?note('Розлив по вашему поручению может использовать молоко, которое оставил Лев.'):'')+
   steps+(floor<D.reserve(s)?whyNote('Касса снизится до '+rub(floor)+'. '+(s.staff.some(Boolean)?'Поручение игрока может использовать резерв команды.':'К вечеру понадобится '+rub(D.reserve(s))+' на содержание фермы и проценты.')):'')+
   small('План учитывает текущую очередь, поступления и работу помощников до указанного времени.'+(instant?'':' При остановке на карте начатые дела сохранятся.')),
-  btn('nextMove:'+Number(buy)+':'+only,'Первый шаг')+mainBtn('runPlan',instant?'Выполнить сразу':'Выполнить план'),cashCaption())
+  btn('nextMove:'+Number(buy)+':'+only,'Первый шаг')+mainBtn('runPlan',risks.length?'Выполнить с расходом резерва':instant?'Выполнить сразу':'Выполнить план'),cashCaption())
 }
 function nextMove(buy,only){
  const item=prepareRoute(buy,only)[0],m=item?.moves[0]
@@ -454,7 +454,7 @@ function ride({job:j,hold}){
   (done&&onward?note('Разгрузились в «'+safe(destination)+'». До магазина «'+safe(onward.name)+'» еще '+(onward.end-onward.start)+' мин. Второй раз за дорогу платить не нужно.'):'')+
   runMap(j,done)+
   (money?card(money,j.batch?count('Качество у получателя',j.batch.quality+(j.batch.loss?' · потеря в пути '+j.batch.loss:'')):''):'')+
-  (done?'':link('watch:'+j.id,'Показать на карте')),
+  (done?j.order&&receiptAction(j.order.id)?link(receiptAction(j.order.id),'Откуда партия и сколько принесла'):'':link('watch:'+j.id,'Показать на карте')),
   done?onward?btn('close','Карта')+mainBtn('seeRide:'+onward.id,kidAction('ride','Следующая точка · '+safe(onward.name))):
     guided?btn('finance','Итоги рейса')+mainBtn('close',showPicture('shed','На карту')):
     (next?btn((next.type==='make'?'seeLine:':'seeRide:')+next.id,'Дальше'):btn('close','Карта'))+
@@ -482,7 +482,7 @@ function capacityDiary(offer=null){
   '<div class="load-diary">'+tags+'</div>',pressure)
 }
 function upcoming(end){
- const a=D.prepareTomorrow(s,end)
+ const a=forecastFor('tomorrow',()=>D.prepareTomorrow(s,end))
  if(!a)return ''
  const names=[...new Set(a.list.map(v=>stores(v.store).name))].join(', ')
  if(!a.make)return line('case','Завтра · '+plural(a.qty),names+' · есть на складе или в пути','orders',flag('В запасе'))
@@ -506,7 +506,7 @@ function tomorrowAction(buy){
 function protectOrders(end,fines){
  const items=D.missingOrders(end)
  const lines=items.map(o=>{
-  const pass=orderFor(o.id)&&Routes.attempt(s,o.id,true,!!orderFor(o.id).accepted&&s.today.minutes>730)
+  const pass=orderFor(o.id)&&previewDelivery(o.id,true,!!orderFor(o.id).accepted&&s.today.minutes>730)
   const ready=pass?.item
   const help=ready?'Успеем к '+eta(ready.info.end)+'. Проверить план':pass?.why||'Проверьте работу смены'
   return line('p'+o.p,stores(o.store).name+' · '+plural(o.q),help,ready?'reviewPlan:1:'+o.id:orderFor(o.id)?'order:'+o.id:'planner',

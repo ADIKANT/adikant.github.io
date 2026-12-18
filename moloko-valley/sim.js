@@ -3,8 +3,8 @@ const Dairy=(()=>{
 'use strict'
 const server=typeof module!=='undefined'&&module.exports
 const data=server?require('./content.js'):MilkBook
-const mixins=server?['calendar','herd','works','market','dispatch','fleet','village','awards','neighbors','strategy','homestead','modes','trails','power','kitchen'].map(name=>require('./'+name+'.js')):
- [DairyCalendar,DairyHerd,DairyWorks,DairyMarket,DairyDispatch,DairyFleet,DairyVillage,DairyAwards,DairyNeighbors,DairyStrategy,DairyHome,DairyModes,DairyTrails,DairyPower,DairyKitchen]
+const mixins=server?['calendar','herd','works','market','dispatch','fleet','village','awards','neighbors','strategy','homestead','modes','trails','power','kitchen','inquiry','commitments','bids','goals','recap'].map(name=>require('./'+name+'.js')):
+ [DairyCalendar,DairyHerd,DairyWorks,DairyMarket,DairyDispatch,DairyFleet,DairyVillage,DairyAwards,DairyNeighbors,DairyStrategy,DairyHome,DairyModes,DairyTrails,DairyPower,DairyKitchen,DairyInquiry,DairyCommitments,DairyBids,DairyGoals,DairyRecap]
 const {products,buildings,staff,levels}=data
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x))
 const sum=(a,f)=>a.reduce((r,x)=>r+f(x),0)
@@ -28,11 +28,11 @@ function book(s,amount,name,kind='trade'){
  if(amount>0)s.today.in+=amount
  else s.today.out-=amount
 }
-function note(s,text,pic='list'){
- s.journal.unshift({id:s.seq++,text,pic,day:s.day,time:s.today.minutes})
+function note(s,text,pic='list',target){
+ s.journal.unshift({id:s.seq++,text,pic,day:s.day,time:s.today.minutes,...(target?{target}:{})})
  if(s.journal.length>70)s.journal.pop()
 }
-function prize(s,n,name){s.today.bonus+=n;book(s,n,name);note(s,name+' · '+n+' ₽','trophy')}
+function prize(s,n,name,target){s.today.bonus+=n;book(s,n,name);note(s,name+' · '+n+' ₽','trophy',target)}
 function job(s,type,title,minutes,extras={},start=now(s)){
  s.jobs.push({id:s.seq++,type,title,start,end:start+minutes,route:'short',...extras})
  s.jobs.sort((a,b)=>a.end-b.end||a.id-b.id)
@@ -57,6 +57,7 @@ function create(seed=Date.now(),options={}){
  if(options.build&&options.play!=='little'){s.buildings.barn=0;D.build(s,'barn')}
  s.orders=D.orders(s);s.nextStory=D.schedule(s,4+Math.floor(rand(s,'story')*3))
  D.preparePlay(s,options.play)
+ if(D.adult(s)&&['cream','delivery'].includes(options.startGoal))s.startGoal=options.startGoal
  if(typeof options.narrate==='boolean')s.narrate=options.narrate
  s.base=assetValue(s);return s
 }
@@ -70,16 +71,17 @@ function overhead(s){
  const upkeep=78+42*s.cows.length+48*b.works+32*b.cold+34*b.garage+24*b.lab+10*b.mill
  return (D.junior(s)&&s.day<=7?upkeep/2:upkeep)+D.wages(s)
 }
+function creditQuote(s,pay=false){
+ const available=Math.max(0,30000-s.loan)
+ const amount=pay?Math.max(0,Math.min(s.loan,s.cash)):Math.min(5000,available)
+ const delta=pay?-amount:amount
+ const debt=s.loan+delta
+ return {amount,delta,debt,cash:s.cash+delta,available:Math.max(0,30000-debt),interest:Math.round(Math.min(debt,30000)*.006)}
+}
 function credit(s,pay=false){
- if(pay){
-  const v=Math.min(s.loan,s.cash)
-  if(v<=0)return false
-  s.loan-=v;book(s,-v,'Погашение займа','debt')
- }else{
-  if(s.loan>=30000)return false
-  const v=Math.min(5000,30000-s.loan)
-  s.loan+=v;book(s,v,'Заем кооператива','debt')
- }
+ const q=creditQuote(s,pay)
+ if(!q.amount)return false
+ s.loan=q.debt;book(s,q.delta,pay?'Погашение займа':'Заем кооператива','debt')
  return true
 }
 function employ(s,i){
@@ -151,12 +153,15 @@ function closeDay(s){
  if(a.interest)book(s,-a.interest,'Проценты')
  book(s,-a.overhead,'Содержание и зарплаты')
  D.collectHonors(s)
+ if(s.direction?.key==='north'&&s.direction.start<=s.day&&D.missingOrders(s).some(o=>o.store===3))s.direction.failed=true
+ const season=s.day%14===0?D.finishSeason(s):null
  D.herdNight(s);D.closeCompetition(s);D.clientsNight(s)
  s.lots=s.lots.filter(l=>l.end>s.day);s.total.profit+=a.profit;s.total.waste+=a.waste
  s.streak=t.done.length&&!a.fines?s.streak+1:0;s.bestStreak=Math.max(s.streak,s.bestStreak)
  const record={...a,rainEnd:D.climate(s,839).rain,expire:a.expire.length,day:s.day,quotes:products.map((_,i)=>D.quote(s,i)),event:s.story?.id??-1,
-  sent:t.sent,litres:t.litres,made:t.made,cash:s.cash}
- if(D.expert(s))record.power={grid:t.grid||'flat',delta:t.energyDelta||0}
+  sent:t.sent,litres:t.litres,made:t.made,cash:s.cash,fineCases:D.premiumCases(t)}
+ if(t.agreement)record.power={grid:t.agreement.grid,delta:t.agreement.delta}
+ else if(D.expert(s))record.power={grid:t.grid||'flat',delta:t.energyDelta||0}
  s.history.unshift(record);s.history.length=Math.min(30,s.history.length)
  if(s.pathsBook)delete s.pathsBook.run
  s.day++;s.today=today()
@@ -167,20 +172,24 @@ function closeDay(s){
  }
  s.due=s.due.filter(d=>d.day>s.day)
  D.suppliesMorning(s);D.villageMorning(s);D.leagueMorning(s)
- s.orders=s.orders.filter(o=>o.accepted&&o.until>=s.day).concat(D.orders(s))
+ if(s.invitation&&s.invitation.until<s.day)delete s.invitation
+ D.finishRematch(s)
+ const carried=s.orders.filter(o=>o.accepted&&o.until>=s.day)
+ s.orders=carried.concat(D.orders(s))
+ D.addCourseOrder(s)
+ s.today.newRequests=s.orders.filter(o=>!o.accepted).length
  D.addShelfOrder(s)
  if(s.focusOrder&&!s.orders.some(o=>o.id===s.focusOrder))delete s.focusOrder
  while(s.jobs.length&&s.jobs[0].end<=now(s))process(s,s.jobs.shift())
  D.finishBuild(s)
- if((s.day-1)%14===0){
-  const volume=sum(s.history.slice(0,14),r=>r.sent)
-  if(volume>=s.seasonGoal&&s.seasonGoal>0)prize(s,1200+20*volume,'Успешный сезон')
-  s.seasonGoal=Math.max(28,Math.round(volume*1.16))
+ if(season){
+  D.awardSeason(s,season)
+  if(season.base)D.inviteMaster(s)
  }
- debtRescue(s);auto(s);D.collectHonors(s)
+ debtRescue(s);auto(s);D.queuedTasting(s);D.collectHonors(s)
  return record
 }
-Object.assign(D,{create,assetValue,overhead,credit,employ,auto,advance,fast,nextAt,forecast,closeDay})
+Object.assign(D,{create,assetValue,overhead,creditQuote,credit,employ,auto,advance,fast,nextAt,forecast,closeDay})
 return D
 })()
 if(typeof module!=='undefined')module.exports=Dairy

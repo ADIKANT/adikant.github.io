@@ -6,9 +6,13 @@ function activeJobs(){
  return list.sort((a,b)=>a.end-b.end)
 }
 function guideStep(){
- const c=D.unmilked(s)[0],first=s.day===1&&s.guide,j=activeJobs()[0],busy=j&&j.end<s.day*840
+ const c=D.careNext(s),first=s.day===1&&s.guide,j=activeJobs()[0],busy=j&&j.end<s.day*840
  const step=(title,action,site='',i=0)=>({title,action,site,i,training:first})
- const arrive=()=>!j.type&&j.id!=='barn'?step('Стройка · '+D.buildings[j.id].name,'fast',atSite[j.id]):step(j.type==='order'?'Везем заказ':j.type==='milk'?'Ждем молоко':j.type==='make'?'Идет розлив':j.type==='boxes'?'На склад':j.type?'Ждем груз':'Строим коровник','fast',j.type==='order'?'orders':j.type==='make'?'factory':j.type==='boxes'?'warehouse':'farm',j.type==='order'?5:j.type==='milk'?2:j.type==='make'||j.type==='boxes'?3:0)
+ const arrive=()=>first&&j.type==='make'?step('Розлив до '+eta(j.end),'fast','factory',3):
+  first&&j.type==='boxes'?step('На склад к '+eta(j.end),'fast','warehouse',3):
+  first&&j.type==='order'?step('В магазин к '+eta(j.end),'fast','orders',5):
+  first&&j.type==='milk'?step('Молоко к '+eta(j.end),'fast','farm',2):
+  !j.type&&j.id!=='barn'?step('Стройка · '+D.buildings[j.id].name,'fast',atSite[j.id]):step(j.type==='order'?'Везем заказ':j.type==='milk'?'Ждем молоко':j.type==='make'?'Идет розлив':j.type==='boxes'?'На склад':j.type?'Ждем груз':'Строим коровник','fast',j.type==='order'?'orders':j.type==='make'?'factory':j.type==='boxes'?'warehouse':'farm',j.type==='order'?5:j.type==='milk'?2:j.type==='make'||j.type==='boxes'?3:0)
  if(s.story?.chosen===null)return step(D.events[s.story.id].name,'event')
  if(s.research?.ready<=s.day)return step('Внедрить рецепт','lab','lab')
  if(busy&&(first||!s.buildings.barn))return arrive()
@@ -16,6 +20,8 @@ function guideStep(){
  if(!s.buildings.barn)return step('Поставить коровник','build:barn','farm')
  const selected=!first&&followed()
  if(selected)return orderTask(selected)
+ if(!first&&D.adult(s)&&s.league&&!chosenWeek()&&!s.tips.includes('week:'+s.league.start)&&s.guide)
+  return {...step('Выбрать цель недели','planner','orders'),askWeek:true}
  const pair=!first&&!busy&&D.suggestedTour(s)
  if(pair&&!s.orders.some(o=>o.accepted&&!pair.ids.includes(o.id)))return step('Развезти за один рейс','tour','orders',4)
  const priority=bestReady()
@@ -23,14 +29,23 @@ function guideStep(){
  if(j&&busy)return arrive()
  const shelf=!first&&s.orders.find(o=>o.shelf)
  if(shelf&&Routes.attempt(s,shelf.id,true).item)return step('Привоз на витрину','reviewPlan:1:'+shelf.id,'orders',4)
- if(s.guide&&s.day===2&&s.total.ship>=1&&s.cows.length===1&&s.cash>=D.breeds[0].cost+980&&!s.tips.includes('shop'))return step('Вторая буренка','shop','farm')
+ if(!first&&s.guide&&s.startGoal&&s.day<=4&&!s.tips.includes('start:'+s.day)){
+  const choice=earlyHint()
+  if(choice)return {...step(choice[0],choice[2],s.startGoal==='cream'?'lab':'orders'),early:true}
+ }
+ if(s.guide&&s.startGoal!=='cream'&&s.day===2&&s.total.ship>=1&&s.cows.length===1&&s.cash>=D.breeds[0].cost+980&&!s.tips.includes('shop'))return step('Вторая буренка','shop','farm')
  if(!first&&s.guide&&!s.buildings.works&&!D.buildInfo(s,'works').why&&!D.workingCapital(s,'works').gap&&s.cash>=D.buildInfo(s,'works').cost+360&&!s.tips.includes('plant'))return step('Своя линия','build:works','factory')
- if(c&&D.feedNeed(s)>s.feed&&!s.today.cut&&!D.harvestInfo(s).why)return step('Заготовить сено','field','field')
+ const care=D.carePlan(s)
+ if(care.kind==='harvest')return step('Заготовить сено','field','field')
+ if(care.kind==='buy')return step('Купить '+care.offer.qty+' кг за '+rub(care.offer.cost),care.action,'field')
+ if(care.kind==='wait')return step('Дождаться корма',care.action,'field')
  if(c&&!D.milkInfo(s,c.id).why){
   if(s.cows.length===1)return step(c.lastFeed===s.day?'Подоить корову':'Покормить корову','cow:'+c.id,'farm',c.lastFeed===s.day?2:1)
   return step('Утро на ферме','farm','farm',1)
  }
  const urgent=D.missingOrders(s).length>0
+ const offer=!first&&!urgent&&s.guide&&gridOrder()
+ if(offer)return step('Сравнить тарифы. '+plural(D.cover(s,offer).missing),'tryGrid:'+offer.id,'factory')
  if(!first&&!urgent&&s.guide&&s.day>=5&&!s.research&&s.buildings.lab&&!s.tips.includes('study:'+s.day)&&(s.recipes.length===1||s.day%3===0)){
   const reserve=D.overhead(s)+580,loose=D.raw(s)-D.rawHold(s)
   const p=learnOrder.find(i=>{
@@ -60,7 +75,7 @@ function guideStep(){
  if(left!==undefined)return step('Продать остатки','spot:'+left,'warehouse',4)
  if(c&&s.feed<D.feedNeed(s)&&s.cash>=D.buyInfo(s,0,'feed').cost)return step('Заказать корм','buy:feed','field')
  if(c&&s.cash<420&&!s.today.sent&&!D.boxes(s))return step('Взять аванс','loan')
- if(s.guide&&s.day>2&&s.total.ship>=1&&s.cows.length===1&&s.cash>=2820&&!s.tips.includes('shop'))return step('Вторая буренка','shop','farm')
+ if(s.guide&&(s.startGoal!=='cream'||s.day>5)&&s.day>2&&s.total.ship>=1&&s.cows.length===1&&s.cash>=2820&&!s.tips.includes('shop'))return step('Вторая буренка','shop','farm')
  if(s.guide&&s.total.ship>=5&&!s.buildings.lab&&!D.buildInfo(s,'lab').why&&s.cash>=5400&&!s.tips.includes('lab'))return step('Открыть лабораторию','build:lab','lab')
  if(!first&&s.cash<D.overhead(s)+360&&!s.tips.includes('reserve:'+s.day))return step('Оставить на завтра','finance')
  const upgrade=growthTip()
@@ -78,7 +93,7 @@ function guideStep(){
  return step('Подвести итоги','end','',6)
 }
 const lessons=[
- [1,'Первые шаги','Нажимайте на карточку Ани на карте. Она подскажет следующее действие. В окнах время останавливается. Вживую можно наблюдать за розливом и поездками.','farm','cow'],
+ [1,'Первые шаги','Нажимайте на карточку Ани на карте. Она подскажет следующее действие. В окнах часы стоят. Когда смотрите розлив или рейс, нажмите "Пауза", чтобы остановить время.','farm','cow'],
  [2,'Новые соседи','Для двух ящиков соберите 40 л. Если молока мало, поможет вторая корова. В кооперативе нажмите «2 ящика» перед розливом. Два близких заказа можно отправить вместе.','shop','cow'],
  [3,'Пора строить','После трех поставок открывается завод. Сначала оставьте деньги на корм и перевозку. Одновременно можно строить одно здание.','upgrades','tools'],
  [4,'Цены завтрашнего дня','На оптовом рынке двигайте ползунок. Более низкая цена может принести больше, если вырастет объем продажи.','market','market'],
@@ -106,15 +121,16 @@ function weatherAdvice(){
  if(w.temp>22&&s.day>=7)return 'В жару долгий путь может снизить качество. На шоссе есть охлаждение.'
  return 'Сегодня грунтовка проходима без погодной наценки. Сумерки начнутся около '+formatTime(Math.round((w.sunset-8)*60))+'.'
 }
-function weatherPage(){
+function weatherPage({until}={}){
  const c=D.climate(s)
  const outlook=[0,240,540,720].map(m=>{
-  const w=D.climate(s,m),ahead=m>s.today.minutes
-  return `<div class="weather-row ${w.slot===c.slot?'active':''}">${weatherIcon(w)}<div class="flex"><b>${w.phase} · ${formatTime(m)}</b>${small(w.name+' · '+w.temp+'°C')}</div>${ahead?btn('skip:'+m,'Перейти'):w.slot===c.slot?flag('Сейчас'):''}</div>`
+  const w=D.climate(s,m),ahead=m>s.today.minutes,changes=ahead?D.skipPreview(s,m):null
+  return `<div class="weather-row ${w.slot===c.slot?'active':''}">${weatherIcon(w)}<div class="flex"><b>${w.phase} · ${formatTime(m)}</b>${small(w.name+' · '+w.temp+'°C')}</div>${ahead?btn('skip:'+m,until===m&&changes.risk.length?'Все равно перейти':'Перейти'):w.slot===c.slot?flag('Сейчас'):''}</div>`+
+   (changes?'<div class="clock-summary">'+waitSummary(changes)+'</div>':'')
  }).join('')
- return sheet('Время и погода','sun',skyPanel(c)+tip(weatherAdvice())+outlook+small('Кнопка «Перейти» промотает часы. За это время завершатся начатые работы и поездки.')+
+ return sheet('Время и погода','sun',skyPanel(c)+tip(weatherAdvice())+outlook+small('Кнопка "Перейти" переведет часы. Помощники тоже продолжат работу.')+
   tabs([['speed:0','Пауза'],['speed:1','Обычно'],['speed:3','Быстро']],'speed:'+s.speed)+
-  small('Время идет на карте до 21:59. На скрытой вкладке и в окнах время стоит. Исключения — просмотр работающей линии и рейса. В первый день часы идут только во время работы и поездок.')+
+  small('На карте время идет до 21:59. В первый день часы идут, только пока есть работа или рейс. В окнах и на скрытой вкладке часы стоят. У работающей линии и рейса есть своя пауза.')+
   (s.story?line('journal',D.events[s.story.id].name,'Событие долины','event'):s.nextStory.day===s.day+1?note('Завтра · '+D.events[s.nextStory.id].name):'')+
   note('Завтра днем · '+D.climate(s,360,s.day+1).name+' · '+D.climate(s,360,s.day+1).temp+'°C'),
   btn('close','На карту')+mainBtn('end','Итоги дня'),D.seasons[c.season]+' · День '+s.day+' · '+formatTime(s.today.minutes))
@@ -176,7 +192,7 @@ function eveChoice(){
   btn('event','Выбрать решение')+mainBtn('skipDecision',kidAction('star','Оставить и начать день '+(s.day+1))))
 }
 function endPage(){
- const end=D.dayEnd(s),summary=D.calendar(s,end),a=summary.f,first=isFirst()&&!s.jobs.some(j=>j.type==='order'&&j.end<s.day*840)
+ const {end,summary}=closingPreview(),a=summary.f,first=isFirst()&&!s.jobs.some(j=>j.type==='order'&&j.end<s.day*840)
  if(earlyExit()||D.junior(s)&&s.guide&&s.day===1&&s.total.ship&&!view.full&&!s.jobs.length&&!a.expire.length&&!a.fines)return firstEvening(a)
  const unsettled=s.jobs.some(j=>j.end>=s.day*840)
  const unfed=end.cows.filter(c=>c.lastFeed!==end.day)
@@ -184,7 +200,7 @@ function endPage(){
  return sheet('Вечер на ферме','sun',morningArt(D.climate(s))+
   (s.day===1&&a.rev?hero('trophy',s.today.rev?'Магазин получил молоко':'Машина привезет молоко до закрытия','Первая поставка!',small('Теперь можно расширять хозяйство и выбирать заказы на каждый день.')):'')+
   metrics(['Поступления',rub(a.receipts)],['После закрытия',rub(a.cash)],['Прибыль',signed(a.profit)])+
-  gridReceipt()+medalNews()+
+  gridReceipt()+medalNews()+(s.day%14===0&&D.adult(s)?seasonDoor(true):'')+
   (s.league?.until===s.day?cupLink():'')+
   (first?whyNote('Магазин ждет первый заказ. Можно вернуться и привезти молоко сегодня.'):'')+
   (a.fines?protectOrders(end,a.fines):'')+
@@ -200,34 +216,38 @@ function endPage(){
 function morning(){
  const y=s.history[0],hint=lessons.find(a=>a[0]===s.day),c=D.climate(s),suggest=s.guide&&districtSuggestion()
  return sheet('День '+s.day+' · '+D.seasons[c.season],'sun',
-  pathLetter(s)+morningArt(c)+discoveryDoor()+visitDoor()+row('<b>'+c.name+' · '+c.temp+'°C</b>',link('weather','Погода по часам'))+small(weatherAdvice())+
+  dueFirst()+(s.league&&s.league.start===s.day?weeklyChoice():'')+expertLetter()+seasonNews()+rivalNews()+
+  pathLetter(s)+morningArt(c)+walkRecap()+(s.debuts?.length?line('lab','Лавка ждет первый ящик',pr(s.debuts[0]).name+'. Проверьте линию, склад и сырье.','tasting:'+s.debuts[0]):'')+discoveryDoor()+visitDoor()+row('<b>'+c.name+' · '+c.temp+'°C</b>',link('weather','Погода по часам'))+small(weatherAdvice())+
   (s.story?.chosen===null?line('journal',D.events[s.story.id].name,'Нужно ваше решение','event',flag('Новость','yellow')):'')+
   (s.research?.ready<=s.day?line('lab','Образец готов','Запустим новую технологию','lab'):'')+
-  (hint&&s.guide?tip(s.day===2&&!s.total.ship?'Первая поставка еще впереди. Покормите корову и соберите молоко, затем загляните в кооператив.':hint[2]+link(hint[3],hint[1])):'')+
-  (suggest?line('trophy','Общая стройка · '+suggest.name,suggest.benefit(D.district(s,suggest.id)+1),'village:'+suggest.id,flag('Посмотреть')):'')+
+  morningLesson(hint)+
+  (s.day===15?districtReminder():suggest?line('trophy','Общая стройка · '+suggest.name,suggest.benefit(D.district(s,suggest.id)+1),'village:'+suggest.id,flag('Посмотреть')):s.day>15&&s.day%3===0?districtReminder():'')+
   (s.guide&&s.day>=4&&!hint&&!s.visit&&!suggest&&!s.story?nextChapter():'')+
-  (s.day===29?revengeDoor():'')+leagueMorningCard()+
-  (s.journal.some(j=>j.day===s.day&&j.text?.includes('Успешный сезон'))||s.log.some(l=>l.day===s.day&&l.name==='Успешный сезон')?hero('trophy','Сезон завершен','План выполнен',signed(s.log.find(l=>l.day===s.day&&l.name==='Успешный сезон')?.amount||s.today.bonus)):'')+
-  metrics(['За вчера',signed(y.profit)],['Новых заявок',s.orders.length],['В кассе',rub(s.cash)])+
+  (s.day===29?revengeDoor():'')+(s.league?.start===s.day&&D.adult(s)?details('Кубок и витрина недели',leagueMorningCard()):leagueMorningCard())+
+  (!D.adult(s)&&(s.journal.some(j=>j.day===s.day&&j.text?.includes('Успешный сезон'))||s.log.some(l=>l.day===s.day&&l.name==='Успешный сезон'))?hero('trophy','Сезон завершен','План выполнен',signed(s.log.find(l=>l.day===s.day&&l.name==='Успешный сезон')?.amount||s.today.bonus)):'')+
+  metrics(['За вчера',signed(y.profit)],['Новых заявок',s.today.newRequests??s.orders.filter(o=>!o.accepted&&!o.trial).length],['В кассе',rub(s.cash)])+
   (s.journal.filter(j=>j.day===s.day).length?link('journal','События утра'):''),
   btn('close','К карте')+(s.story?.chosen===null?mainBtn('event',kidAction('journal','Что случилось?')):mainBtn('guide',D.junior(s)?showPicture('star','Начать день'):'Начать день')))
 }
 function finance(){
- const summary=D.calendar(s),a=summary.f
+ const {summary,end}=closingPreview(),a=summary.f
  return sheet('Финансы','coin',hero('coin','Доступно сейчас',rub(s.cash),small('Прибыль закрытых дней · '+signed(s.total.profit)))+
   row('<b>Прогноз до вечера</b>',priceText(a.profit))+
   (a.cash<360?whyNote('К утру после расходов останется '+rub(a.cash)+'. До 360 ₽ на новый розлив не хватает '+rub(360-a.cash)+'. Проверьте товары для продажи или аванс.')+link('warehouse','На склад'):'')+
-  moneyStrip(summary,true)+shiftDoor()+breakdown(a)+
+  moneyStrip(summary,true)+shiftDoor()+breakdown(a,end)+
   details('Движение денег',...s.log.slice(0,40).map(r=>count(safe(r.name)+' · '+r.day,priceText(r.amount))),!s.log.length?small('Пока операций нет.'):'')+
   details('Последние 30 дней',...s.history.map(y=>count('День '+y.day+' · '+plural(y.sent||0),priceText(y.profit))),!s.history.length?small('Итоги появятся вечером.'):'')+
   line('journal','Заем кооператива',s.loan?'К возврату '+rub(s.loan):'На расширение хозяйства','loan'),
   btn('planner','План поставок')+mainBtn('end',kidAction('star','К итогам')))
 }
 function loan(){
+ const next=D.creditQuote(s),pay=D.creditQuote(s,true)
  return sheet('Заем кооператива','coin',metrics(['На счету',rub(s.cash)],['Долг',rub(s.loan)],['Проценты',rub(D.forecast(s).interest)])+
   note('Выдаем по 5 000 ₽ до 30 000 ₽. Каждый вечер начисляем 0,6% от непогашенной суммы в пределах лимита. После зачета платежей проценты уменьшатся.')+
-  small('Если ферма останется без денег и поставок, утром придет возвратный аванс. Он тоже войдет в долг.'),
-  btn('pay','Погасить · '+rub(Math.max(0,Math.min(s.cash,s.loan))),'quiet',s.cash<=0||!s.loan)+mainBtn('borrow','Взять 5 000 ₽',s.loan>=30000))
+  small('При нехватке денег кооператив может дать возвратный аванс. Сумма аванса входит в долг.')+
+  (next.amount?card('<b>Получите '+rub(next.amount)+'.</b> '+(next.available?'Потом сможете занять еще '+rub(next.available)+'.':'Лимит будет исчерпан.'),
+   count('В кассе после займа',rub(next.cash)),count('Долг после займа',rub(next.debt)),count('Проценты к вечеру',rub(next.interest))):note('Лимит исчерпан. Сначала погасите часть долга.','warn')),
+  btn('pay',pay.amount?'Погасить '+rub(pay.amount):'Погасить','quiet',!pay.amount)+mainBtn('borrow',next.amount?'Взять '+rub(next.amount):'Лимит исчерпан',!next.amount))
 }
 
 const achievements=D.achievements
@@ -241,16 +261,16 @@ function profile(){
   row('<b>Уровень '+e.level+'</b>',link('renameCow:0','Изменить название'))+track(e.progress)+
   small(e.next?num(s.xp)+' из '+num(e.next)+' опыта':'Мастер долины · '+num(s.xp)+' опыта')+
   metrics(['Коровы',s.cows.length],['Поставки',s.total.ship],['Репутация',s.rep])+
-  card(row('<b>'+D.seasons[c.season]+' · день '+(1+(s.day-1)%14)+' из 14</b>',flag(countSeason+' / '+s.seasonGoal)),track(countSeason*100/s.seasonGoal),
-   small('Поставьте '+plural(s.seasonGoal)+' за сезон. Кооператив выплатит 1 200 ₽ и еще 20 ₽ за каждый проданный ящик.'))+
-  discoveryDoor(true)+pathAlbumDoor()+revengeDoor()+awardLine()+cupLink()+tastingDoor()+villageDoor()+row('<h3>Достижения</h3>',flag(Object.keys(s.honors||{}).length+' / '+achievements.length))+achievements.map(([pic,title,hint,limit,fn],i)=>{
+  (D.adult(s)?seasonDoor()+inviteDoor()+weekComparison()+repeatDoor():card(row('<b>'+D.seasons[c.season]+' · день '+(1+(s.day-1)%14)+' из 14</b>',flag(countSeason+' / '+s.seasonGoal)),track(countSeason*100/s.seasonGoal),
+   small('Поставьте '+plural(s.seasonGoal)+' за сезон. Кооператив выплатит 1 200 ₽ и еще 20 ₽ за каждый проданный ящик.')))+
+  resumeCard()+discoveryDoor(true)+pathAlbumDoor()+revengeDoor()+awardLine()+cupLink()+tastingDoor()+villageDoor()+row('<h3>Достижения</h3>',flag(Object.keys(s.honors||{}).length+' / '+achievements.length))+achievements.map(([pic,title,hint,limit,fn],i)=>{
    const current=Math.min(limit,fn(s)),day=s.honors?.[i]
    return line(pic,title,day?hint+' · День '+day:hint,'',day||current===limit?flag(icon('check')):small(num(current)+' / '+num(limit)))
   }).join(''),
   btn('journal','Дневник')+mainBtn('slots','Мои хозяйства'))
 }
 function journal(){
- const items=s.journal.map(j=>line(j.pic,safe(j.text),'День '+j.day+' · '+formatTime(j.time||0))).join('')
+ const items=s.journal.map(newsLine).join('')
  return sheet('Дневник фермы','journal',pathAlbumDoor()+nextChapter()+
   (s.story?line('sun',D.events[s.story.id].name,'Сейчас в долине','event'):'')+
   (s.storyLog.length?details('История событий',...s.storyLog.map(e=>count(D.events[e.id].name+' · '+e.day,e.chosen===null?'В процессе':e.chosen?D.events[e.id].choice:'Без участия'))):'')+
@@ -271,7 +291,7 @@ function manual(){
   details('Моя смена',small('Наймите помощника, а затем откройте «План смены». Решите, стоит ли гнаться за прибылью, быстрыми деньгами или кубком. Можно оставить помощникам только принятые заказы. Выберите сумму на вечер, молоко для опытов и буренку, за которой будете ухаживать сами.'))+
   details('Прогулка с буренкой',small('С четвертого дня после дойки можно пригласить одну буренку на прогулку. Луг добавит литров к завтрашнему удою, в саду молоко станет жирнее, а во дворе улучшится здоровье. Погода и характер влияют на результат.'))+
   details('Кубок и витрина',small('С пятнадцатого дня после трех поставок начинается кубок. Раз в неделю подайте заявку на витрину. Победитель обязуется выполнить три поставки в указанные дни. За все три получите знак магазина. У постоянных покупателей выгоднее цены, а партнеры раньше платят по новым заявкам.'))+
-  details('Карта и время',small('Перетаскивайте карту, используйте колесо или два пальца для приближения. Значок с горами показывает всю долину, глаз прячет кнопки. На компьютере двойной щелчок по свободному месту приближает его. Клавиши +, − и 0 меняют масштаб. Пробел переключает скорость. В окнах время стоит, за исключением живых сцен розлива и поездки. Там есть своя пауза.'))+
+  details('Карта и время',small('Перетаскивайте карту, используйте колесо или два пальца для приближения. Значок с горами показывает всю долину, глаз прячет кнопки. На компьютере двойной щелчок по свободному месту приближает его. Клавиши +, − и 0 меняют масштаб. Пробел ставит время на паузу и запускает снова. Скорость можно выбрать по нажатию на часы. В окнах время стоит, за исключением живых сцен розлива и поездки. Там есть своя пауза.'))+
   details('Сохранение',small('Игра хранится в трех ячейках этого браузера. При недоступности скачивания перенесите «Текст копии» и вставьте его в «Моих хозяйствах». Скачайте файл из «Моих хозяйств», если меняете устройство, чистите браузер или переходите на другой адрес.'))+
   details('Как посчитана прибыль',small('Учитываем стоимость проданного сырья и упаковки по партиям. Из выручки вычитаем себестоимость, перевозку, списания, содержание, зарплаты, проценты, штрафы и дополнительные расходы. Покупка запаса или здания меняет кассу, прибыль отразится при продаже.'))+
   link('about','Об игре'),mainBtn('close','Понятно'))
@@ -282,10 +302,10 @@ function toggleRow(k,text,on){
 function settings(){
  return sheet('Настройки','tools',
   line('shed',safe(s.name),'День '+s.day+' · Хозяйство '+(currentSlot+1),'profile')+
-  (storeWarning?whyNote(safe(storeWarning)):small('Включено автосохранение. Резервная копия обновляется при переходе на следующий день.'))+
+  recoveryTools(currentSlot)+styleSettings()+
   line('journal','Мои хозяйства','Перенос, резервная копия и другие фермы','slots')+
   card(toggleRow('sound','Звук',s.sound),toggleRow('ambient','Звуки природы',s.ambient),toggleRow('motion','Анимация',!reduced()),toggleRow('guide','Советы Ани',s.guide))+
-  styleSettings()+speakerOptions()+group(link('manual','Как играть'),link('about','Об игре')),
+  speakerOptions()+group(link('manual','Как играть'),link('about','Об игре')),
   btn('home','Главное меню')+mainBtn('close','К игре'))
 }
 function directory(){
@@ -397,7 +417,7 @@ function cup(){
  }).join('')
  return sheet('Кубок долины','trophy',
   hero('p'+l.p,'Дни '+l.start+'–'+l.until,article(l.p),small('Кто продаст больше ящиков за неделю?'))+
-  cupDoor()+pursuitNotice(l.p)+standingsPlot()+displayDoor()+
+  cupDoor()+repeatDoor()+pursuitNotice(l.p)+standingsPlot()+displayDoor()+
   card(row('<b>Сейчас в лиге</b>',flag(table.rank?table.rank+' место':'Без продаж')),ranking)+
   (s.staff.some(Boolean)?line('journal','Сыграть на кубок','Задайте команде приоритет товара недели','team',flag(D.shiftGoals[D.shift(s).goal])):'')+
   small('Считаем только доставленное. Соседи завершают торги при закрытии дня. При равном счете делим место. Пропускать неделю можно без штрафа.')+

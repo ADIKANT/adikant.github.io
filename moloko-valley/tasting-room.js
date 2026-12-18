@@ -1,17 +1,17 @@
 // The tasting counter, from the daily brief to the receipt. All prices and
 // scores on these screens come from the kitchen and the live production plan.
 const flavors=[
- ['Жирность','Вкус молока','Сливки делают вкус молока насыщеннее. Сравни легкий и сливочный варианты.'],
- ['Густота','Клубника','Пюре меняет и вкус, и цвет. Попробуй подобрать клубнику так, чтобы чувствовался йогурт.'],
- ['Густота','Кислинка','Закваска меняет вкус молока. Подбери баланс мягкой основы и кислинки.'],
+ ['Жирность','Вкус молока','Сливки делают вкус молока насыщеннее. Легкий и сливочный варианты различаются жирностью.'],
+ ['Густота','Клубника','Пюре меняет и вкус, и цвет. Клубника не должна заглушать вкус йогурта.'],
+ ['Густота','Кислинка','Закваска меняет вкус молока. Кислинку и густоту можно менять отдельно.'],
  ['Густота','Сливки','Десерт может быть воздушным или плотным. Сливки делают его нежнее.'],
  ['Жирность','Пышность','Сливки отделяют от молока. При взбивании в них появляются пузырьки воздуха.'],
- ['Густота','Кислинка','Закваска придает кефиру кисломолочный вкус. Сравни три степени кислинки.'],
+ ['Густота','Кислинка','Закваска придает кефиру кисломолочный вкус. Здесь три степени кислинки.'],
  ['Жирность','Кислинка','Сметану делают из сливок с закваской. Насыщенность и кислинку оценим отдельно.'],
  ['Плотность','Размер зерна','Чем больше сыворотки отделили от сгустка, тем плотнее может стать творог.'],
  ['Густота','Вкус топленого молока','У ряженки кремовый цвет. Его дает молоко, которое долго нагревали до сквашивания.'],
- ['Мякоть','Сок','Вместо обычной молочной основы здесь сыворотка. Попробуй разное количество сока.'],
- ['Густота','Персик','Пюре окрашивает йогурт. Сравни его оттенок с образцом из письма.'],
+ ['Мякоть','Сок','Вместо обычной молочной основы здесь сыворотка. Доля сока влияет на вкус.'],
+ ['Густота','Персик','Пюре окрашивает йогурт. Оттенок можно сравнить с образцом из письма.'],
  ['Густота','Вишня','Вишня и творожная основа лежат слоями. Сколько ягодного слоя просят покупатели?']
 ]
 const blendLabels=['Легкая','Средняя','Высокая']
@@ -68,12 +68,11 @@ function kitchenDoor(p){
  const info=e?.review?'Отзыв за прошлую серию · '+e.review.quality+' из 100. ':''
  return line('lab','Пробная кухня',info+(n?'Сохранено образцов · '+n+'. Сравним?':'Соберите свой вкус для магазина. Пробы бесплатны.'),'kitchen:'+p,flag(n?'К пробам':'Письмо','yellow'))
 }
-function seriesDescription(e){
- const facts=[]
- if(e.quality)facts.push('Качество +'+e.quality)
- if(e.life)facts.push('Срок хранения +1 день')
- facts.push('Розлив на <span class="offer-sum">'+rub(Math.abs(e.change))+'</span> '+(e.change<0?'дешевле':'дороже')+' за ящик')
- return facts.join(' · ')
+function seriesDescription(p,code,request=s.day,litres=0){
+ const q=D.blendPlan(s,p,code,request,litres)
+ const quality=q.missing?'Для оценки качества нужно больше молока.':'Качество '+q.quality+' из 100'+(q.qualityGain?' (+'+q.qualityGain+')':'')+'.'
+ const price=q.fee===q.regular?'Цена за ящик не изменится.':'По обычному рецепту '+rub(q.regular)+'.'
+ return quality+' Срок хранения '+days(q.life)+'. Розлив одного ящика по текущей цене '+rub(q.fee)+'. '+price
 }
 // The glass and package belong to the lot, even after the next brief arrives.
 function blendLabel(p,code,id,caption){
@@ -130,26 +129,21 @@ function seriesCard(p,showOffer=true){
  if(!e?.current)return ''
  const label=e.enabled?'Активен':'На паузе'
  return card(row('<b>Свой рецепт · по день '+e.until+'</b>',flag(label)),
-  small(seriesDescription(e)),
+  small(seriesDescription(p,e.code,e.request)),
   seriesTrail(p,e),showOffer?pickupDoor(p,e):'',
   details('Состав серии',blendLabel(p,e.code,'blend','Образец из лаборатории')),
   btn('toggleSeries:'+p,e.enabled?'Вернуть обычный рецепт':'Включить свой рецепт','link'))
 }
 
-function blendQuote(p,code){
- // Simulate the same line, ingredients and tariff without touching the farm.
- const preview={...s,editions:{...s.editions,[p]:{enabled:true,first:s.day,request:s.day,code}}}
- const q=D.plan(preview,p)
- return {fee:q.fee,life:q.life,quality:q.quality,missing:q.reason==='raw'||q.litres>D.raw(s)}
-}
+const blendQuote=(p,code)=>D.blendPlan(s,p,code)
 const mixName=(p,i)=>i===2?'Упаковка':flavors[p][i]
 const mixTarget=(p,parts,i)=>shapeLabels(p,i)[parts[i]]
 function blendTip(p,b){
  const i=b.diff.findIndex(v=>v!==0)
  if(i===-1)return 'Все совпало! '+(D.expert(s)?'Для запуска нужны две разные пробы.':'Можно сохранить образец.')
- if(i===2)return 'Посмотри на крышку. Нужна упаковка «'+wrapLabels[b.aim]+'».'
- const text=D.expert(s)?(b.diff[i]>0?'чуть меньше':'чуть больше'):'выбери «'+mixTarget(p,D.blendParts(b.target),i)+'»'
- return mixName(p,i)+' · '+text+'.'
+ if(i===2)return 'Ориентир на крышке. Нужна упаковка "'+wrapLabels[b.aim]+'".'
+ const text=D.expert(s)?(b.diff[i]>0?'чуть меньше':'чуть больше'):'нужно "'+mixTarget(p,D.blendParts(b.target),i)+'"'
+ return mixName(p,i)+', '+text+'.'
 }
 function blendMeter(p,parts){
  return [0,1].map(i=>'<div class="blend-attr"><span>'+mixName(p,i)+'</span><i role="img" aria-label="'+mixTarget(p,parts,i)+'">'+
@@ -159,10 +153,13 @@ function blendMeter(p,parts){
 function labGlass(p,code,id,title){
  return '<div class="mix-item"><b>'+title+'</b>'+glass(p,code,id)+blendMeter(p,D.blendParts(code))+'</div>'
 }
+function mixingCue(p,b,repeated){
+ if(repeated)return D.junior(s)?'Измени хотя бы один шаг, чтобы пробы отличались.':'Измените хотя бы один шаг, чтобы образцы отличались.'
+ return b.exact?'Все совпало!':blendTip(p,b)
+}
 function mixPanel(p,code,index){
  const b=D.blendStats(s,p,code),codes=D.recipeNotes(s,p)
  const picture='<div class="mix-tray">'+labGlass(p,b.target,'left','Заказ')+labGlass(p,code,'right','Проба '+testVials[index])+'</div>'
- const tip=b.exact?'Все совпало!':blendTip(p,b)
  const choose=[0,1,2].map(i=>{
   const opts=shapeLabels(p,i).map((text,v)=>{
    const c=b.parts[i]===v
@@ -172,7 +169,7 @@ function mixPanel(p,code,index){
   return '<div class="blend-input"><b>'+mixName(p,i)+'</b><div role="group" aria-label="'+mixName(p,i)+'">'+opts+'</div></div>'
  }).join('')
  const repeated=codes.includes(code)
- const caption=repeated?'Измени хотя бы один шаг, чтобы пробы отличались.':tip
+ const caption=mixingCue(p,b,repeated)
  const bill=blendQuote(p,code)
  const cost='Розлив · '+rub(bill.fee)+' за ящик · '+days(bill.life)
  return {body:picture+'<div class="blend-status'+(b.exact&&!repeated?' ideal':'')+'" aria-live="polite">'+caption+'</div>'+
@@ -190,31 +187,56 @@ function comparePanel(p,codes){
    small(b.exact?'Совпадает с письмом':blendTip(p,b))+
    (go?mainBtn('sampleReview:'+i,'Выбрать '+testVials[i]):'')+btn('sampleEdit:'+i,'Изменить','link')+'</div>'
  }).join('')
- const next=codes.length===1?'<div class="vial empty-sample">'+img('lab')+'<b>Проба Б</b>'+small('Измени один шаг. Что поменяется?')+btn('sampleEdit:1','Смешать Б')+'</div>':''
+ const next=codes.length===1?'<div class="vial empty-sample">'+img('lab')+'<b>Проба Б</b>'+small(D.junior(s)?'Измени один шаг. Что поменяется?':'Измените одно свойство и сравните образцы.')+btn('sampleEdit:1','Смешать Б')+'</div>':''
  return {body:'<div class="sample-pair">'+columns+next+'</div>'+
   small('Сравниваем плату за розлив одного ящика и срок хранения. Утром придет новое письмо, а эти пробы освободят место следующей паре.')+
   (D.expert(s)&&codes.length===1?note('Для заказа сравните две разные пробы. Магазин примет только точное совпадение.'):''),
   bar:btn('benchStep:letter','К письму')+btn('back','Назад')}
 }
 
-function reviewPanel(p,code,index){
- const a=D.seriesOffer(s,p,code)
+function letterHint(pair,explain){
+ const [x,y]=pair.offers,life=pair.criterion==='life'
+ const compare=life?'Сроки хранения '+days(x.life)+' и '+days(y.life)+'.':'Расходы на розлив '+rub(x.fee)+' и '+rub(y.fee)+'.'
+ if(!explain)return compare+' '+(life?'Что выдержит долгую дорогу?':'Ящики продадут сегодня. За какой заплатим меньше?')
+ const delta=life?days(Math.abs(y.life-x.life)):rub(Math.abs(y.fee-x.fee))+' за ящик'
+ return compare+' Подходит серия '+testVials[pair.best]+'. '+(life?'Запас на дорогу увеличится на ':'На розливе сэкономим ')+delta+'.'
+}
+function compareLetter(p,pair,index,feedback){
+ const columns=pair.offers.map((q,i)=>'<div class="vial">'+labGlass(p,q.code,'sample'+i,'Серия '+testVials[i])+
+  '<b>'+rub(q.fee)+'</b>'+small(days(q.life))+
+  btn('letterPick:'+i,index===i?'Выбрана '+testVials[i]:'Выбрать '+testVials[i],index===i?'letter-pick':'')+'</div>').join('')
+ const picked=pair.offers[index]
+ return {body:note('<b>'+D.briefShops[pair.aim]+'</b>. '+pair.brief)+
+  small('Вкус устраивает магазин в обеих сериях. Сравните плату за розлив одного ящика и срок хранения.')+
+  '<div class="sample-pair">'+columns+'</div>'+
+  (picked?'<h3>Почему серия '+testVials[index]+'?</h3>'+group(btn('letterWhy:cost','Дешевле разлить'),btn('letterWhy:life','Дольше хранится')):'')+
+  (feedback?note(feedback,'warn'):'')+link('letterHint','Разобрать выбор'),
+  bar:btn('benchStep:letter','К письму')+btn('back','Закрыть без оплаты')}
+}
+function reviewPanel(p,code,index,argument){
+ const a=D.seriesOffer(s,p,code,true,argument)
  const status=(a.open?'Можно выпускать уже сегодня.':'В день '+(s.day+a.time)+' можно внедрить рецепт.')+
   ' Серия действует четыре дня. После первой продажи покупатели пришлют отзыв.'
- const body='<div class="blend-name">'+glass(p,code,'final')+'<div><b>Проба '+testVials[index]+' · '+(a.exact?'совпала':'подходит')+'</b>'+small(seriesDescription(a))+'</div></div>'+
-  note(status)+small('«'+D.briefShops[a.aim]+'» заберет один ящик за <span class="offer-sum">'+rub(a.bid)+'</span>. Самовывоз по желанию.')+metrics(['На пробу',a.litres+' л'],['Оплата',rub(a.fee)],['Останется',rub(s.cash-a.fee)])+
+ const body='<div class="blend-name">'+glass(p,code,'final')+'<div><b>'+(argument?'Серия ':'Проба ')+testVials[index]+(a.exact?' точно по заказу':' подходит для заказа')+'</b>'+small(seriesDescription(p,code,s.day,a.litres))+'</div></div>'+
+  (argument?note(letterHint(D.kitchenPair(s,p),true)):'')+note(status)+small('«'+D.briefShops[a.aim]+'» заберет один ящик за <span class="offer-sum">'+rub(a.bid)+'</span>. Самовывоз по желанию.')+metrics(['На пробу',a.litres+' л'],['Оплата',rub(a.fee)],['Останется',rub(s.cash-a.fee)])+
   small('Сейчас оплатите только разработку и отдадите молоко на пробу. Количество ящиков выберете в цехе. Там же увидите цену розлива с учетом скидок и минимальной платы.')+
   (a.why?note(a.why,'warn')+(D.raw(s)-D.rawHold(s)<a.litres?link('buy:raw','Купить молоко'):'')+
     (s.buildings.lab<Math.max(1,pr(p).lab)?link('build:lab','К строительству'):''):'')
  return {body,bar:btn('benchStep:compare','К пробам')+(a.why?btn('lab:'+p,'В лабораторию'):mainBtn('sampleFund','За рецепт · '+rub(a.fee)))}
 }
-function kitchenPage({p,code,index,stage}){
- const j=D.shopBrief(s,p),letter=letters[j.aim],codes=D.recipeNotes(s,p)
+function kitchenPage({p,code,index,stage,argument,feedback}){
+ const j=D.shopBrief(s,p),letter=letters[j.aim],pair=D.kitchenPair(s,p),codes=pair?.codes||D.recipeNotes(s,p)
  let panel
- if(stage==='mix')panel=mixPanel(p,code,index)
+ if(pair&&stage==='compare')panel=compareLetter(p,pair,index,feedback)
+ else if(stage==='mix'&&!pair)panel=mixPanel(p,code,index)
  else if(stage==='compare'&&codes.length)panel=comparePanel(p,codes)
- else if(stage==='review'&&codes[index]!==undefined)panel=reviewPanel(p,codes[index],index)
- else{
+ else if(stage==='review'&&codes[index]!==undefined)panel=reviewPanel(p,codes[index],index,argument)
+ else if(pair){
+  panel={body:hero('lab','Письмо от покупателя',letter[0],pair.brief)+
+   note('Технолог приготовил два варианта по одному рецепту. Выберите серию и объясните выбор.')+
+   small('Проверка бесплатна. Магазин заберет один ящик за '+rub(D.briefPrice(s,p))+'. Решение о запуске останется за вами.'),
+   bar:btn('back','Позже')+mainBtn('benchStep:compare','Сравнить серии')}
+ }else{
   const q=blendQuote(p,j.target)
   const goal=['Розлив до '+rub(q.fee)+' за ящик','Яркая крышка с сердцем','Хранение от '+days(q.life)][j.aim]
   panel={body:'<div class="bench-letter"><div class="blend-name">'+glass(p,j.target,'shop')+
@@ -226,6 +248,30 @@ function kitchenPage({p,code,index,stage}){
     bar:btn('back','Назад')+(codes.length?mainBtn('benchStep:compare','К пробам'):mainBtn('sampleEdit:0','Смешать пробу'))}
  }
  return sheet('Пробная кухня','lab',panel.body,panel.bar,pr(p).name)
+}
+// Recorded mixing lessons remain available for small children. An
+// adult's quantities and reasons follow the active offer, even after an
+// incorrect argument. Never read out a different buyer or a free action
+// in place of confirmation of payment.
+function kitchenPrompt({p,code,index,stage,feedback,argument}){
+ const pair=D.kitchenPair(s,p),codes=pair?.codes||D.recipeNotes(s,p)
+ if(stage==='review'&&codes[index]!==undefined){
+  const a=D.seriesOffer(s,p,codes[index],true,argument)
+  if(a.why)return a.why
+  return (argument?'Серия ':'Проба ')+testVials[index]+'. За рецепт '+rub(a.fee)+', молока '+a.litres+' л. Розлив оплачивается отдельно.'
+ }
+ if(pair){
+  if(feedback&&stage==='compare')return feedback
+  const task=stage==='compare'&&pair.offers[index]?'Почему серия '+testVials[index]+'?':'Выберите серию и объясните выбор.'
+  return pair.brief+' '+task
+ }
+ if(stage==='mix')return mixingCue(p,D.blendStats(s,p,code),codes.includes(code))
+ if(stage==='compare'&&codes.length){
+  if(D.expert(s)&&codes.length===1)return 'Для заказа сравните две разные пробы. Магазин примет только точное совпадение.'
+  if(!codes.some(c=>D.blendStats(s,p,c).acceptable))return 'Сравните свой образец с пожеланием покупателя. Измените один шаг.'
+  return 'Выберите подходящую пробу. До оплаты можно вернуться к письму.'
+ }
+ return letters[D.shopBrief(s,p).aim][1]+' Смешайте пробу по картинке.'
 }
 function kitchenVoice(){
  const {p,code,stage,index}=view,codes=D.recipeNotes(s,p)
@@ -242,7 +288,7 @@ function kitchenVoice(){
  if(stage==='review')return s.recipes.includes(p)?'pilotCost':'labGood'
  return letters[D.shopBrief(s,p).aim][2]
 }
-function kitchenAction(id,a,b){
+function kitchenAction(id,a,b,approved=false){
  const k=Number(a)
  if(id==='kitchen'){
   if(!Number.isInteger(k)||!pr(k)||s.booklet)return
@@ -267,7 +313,15 @@ function kitchenAction(id,a,b){
   return
  }
  if(view.id!=='kitchen')return
- const {p,index,code,stage}=view,codes=D.recipeNotes(s,p)
+ const {p,index,code,stage,argument}=view,pair=D.kitchenPair(s,p),codes=pair?.codes||D.recipeNotes(s,p)
+ if(pair&&stage==='compare'&&id==='letterHint')return update({feedback:letterHint(pair,true)})
+ if(pair&&stage==='compare'&&id==='letterPick'&&[0,1].includes(k))return update({index:k,feedback:''})
+ if(pair&&stage==='compare'&&id==='letterWhy'&&[0,1].includes(index)){
+  if(index===pair.best&&a===pair.criterion)return update({stage:'review',argument:a,feedback:''},false)
+  const errors=(view.letterErrors||0)+1
+  return update({letterErrors:errors,feedback:letterHint(pair,errors>1)})
+ }
+ if(pair&&['sampleEdit','mixPart','sampleSave','sampleReview'].includes(id))return
  if(id==='benchStep'&&(['letter','compare'].includes(a)))return update({stage:a},false)
  if(id==='sampleEdit'&&[0,1].includes(k)&&k<=codes.length){
   const target=D.shopBrief(s,p).target
@@ -285,7 +339,8 @@ function kitchenAction(id,a,b){
   return update({stage:'compare'},false)
  }
  if(id==='sampleReview'&&stage==='compare'&&D.validBlend(codes[k]))return update({stage:'review',index:k},false)
- if(id==='sampleFund'&&stage==='review'&&D.fundBlend(s,p,codes[index])){
+ if(id==='sampleFund'&&stage==='review'&&!approved&&checkReserve('fundBlend',[p,codes[index],true,argument],()=>kitchenAction(id,a,b,true)))return
+ if(id==='sampleFund'&&stage==='review'&&D.fundBlend(s,p,codes[index],true,argument)){
   persist();hud();sound('new')
   const started=s.recipes.includes(p)
   while(['workshop','lab','factory'].includes(historyStack.at(-1)?.id))historyStack.pop()

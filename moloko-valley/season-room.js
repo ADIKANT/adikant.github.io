@@ -1,0 +1,130 @@
+// Weekly rematches live in a different save slot. Only the weekly start
+// and the finished score are copied. No progress returns to the parent.
+function weekGrade(v){
+ return plural(v.qty)+', прибыль '+signed(v.profit)+', '+(v.rank?'место '+v.rank:'без места')
+}
+function lastWeek(){
+ const a=vault.records[currentSlot]?.weeks?.last
+ return a&&a.state.seed===s.seed&&a.state.day+7<=s.day?a:null
+}
+function repeatDoor(){
+ if(!D.adult(s)||s.day<8)return ''
+ const a=s.rematch,b=lastWeek()
+ if(a&&!a.result)return line('trophy','Повтор до дня '+(a.day+6),'В прошлый раз '+weekGrade(a.target)+'.','repeatWeek',flag('Сравнить'))
+ if(b)return line('trophy','Переиграть неделю','Дни '+b.state.day+'–'+(b.state.day+6)+'. '+weekGrade(b.score)+'.','repeatWeek',flag('Копия'))
+ if(s.day>=15)return line('trophy','Переиграть неделю','Первая полная неделя после обновления появится здесь. Сейчас можно попробовать испытание на чужой ферме.','cherry',flag('Реванш'))
+ return ''
+}
+function weekComparison(){
+ const a=s.rematch
+ if(!a)return ''
+ const b=a.result||D.weekStats(a,s)
+ return card('<h3>'+(a.result?'Итоги повтора':'Промежуточный результат')+'</h3>',
+  small('Дни '+a.day+'–'+(a.day+6)+'. Место по продажам продукта "'+pr(a.p).name+'".'),
+  count('Первый раз',weekGrade(a.target)),count('Повтор',weekGrade(b)),
+  a.result?small('Разница прибыли '+signed(b.profit-a.target.profit)+'. Можно продолжить игру на этой ферме.'):
+   small('Сравниваем закрытые смены. Новые результаты появятся утром.'))
+}
+function repeatWeek(){
+ const a=lastWeek()
+ const choices=vault.records.map((v,i)=>v||i===currentSlot||vault.blocked(i)?'':btn('startRematch:'+i,'Открыть в месте № '+(i+1))).join('')
+ return sheet('Переиграть неделю','trophy',weekComparison()+
+  (a?card('<h3>Дни '+a.state.day+'–'+(a.state.day+6)+'</h3>',small(farmLabel(a.state)),
+   small('Ваш результат за семь дней. '+weekGrade(a.score)+'. Место по продажам продукта "'+pr(D.weekBase(a.state).p).name+'".'),
+   note('Начните с того же утра. Исходное хозяйство останется в месте № '+(currentSlot+1)+'. Изменения в нем не появятся.'),
+   choices||whyNote('Все места заняты. Можно скачать старт этой недели и открыть его в другом браузере.'),
+   btn('saveRematch','Скачать старт недели')):!s.rematch?note('Сыграйте полную неделю, чтобы сравнить два прохождения.'):''),
+  btn('back','Назад'))
+}
+async function startRematch(i){
+ const a=lastWeek()
+ if(view.id!=='repeatWeek'||!a||changingFarm||!Number.isInteger(i)||i<0||i>2||i===currentSlot||vault.records[i]||vault.blocked(i))return
+ const farm=s
+ if((await persist())===false||farm!==s||view.id!=='repeatWeek')return
+ changingFarm=true
+ try{
+  const copy=ValleySaves.validate(D.rematch(a.state,a.score))
+  if(!vault.records[i]&&await vault.save(i,copy,false,true)){
+   enterFarm(i)
+   if(!root.open)show('repeatWeek')
+  }else toast('Не удалось записать повтор. Исходная ферма сохранена.','journal',true)
+ }finally{changingFarm=false}
+}
+function seasonDoor(next=false){
+ const a=D.seasonPlan(s,next)
+ const desc=next?'С дня '+a.start+'. Продайте '+plural(a.goal)+' за 14 дней.':
+  'Продано '+a.sent+' из '+a.goal+'. '+(a.choice==='growth'?'Дополнительная цель '+plural(a.growth)+'.':a.choice?'Качество от 96 у '+a.fineCases+' из '+a.grade+' ящ.':s.day-a.start<=2?'Можно выбрать премию за рост или качество.':'Следующую премию можно выбрать в конце дня '+(a.start+13)+'.')
+ return line('trophy',next?'План следующего сезона':'План на сезон',desc,'seasonGoals',flag(next?'Выбрать':'Открыть'))
+}
+function seasonCard(next=false){
+ const a=D.seasonPlan(s,next),can=D.adult(s)&&(next||s.day-a.start<=2)
+ const mark=(key,name)=>btn('pickBonus:'+key+':'+Number(next),(a.choice===key?'✓ ':'')+name,a.choice===key?'primary':'')
+ return card('<h3>Дни '+a.start+'–'+(a.start+13)+'</h3>',
+  count('Продать за сезон',plural(a.goal)),small('За выполнение получите '+rub(1200+20*a.goal)+'. Сверх плана еще 20 ₽ за каждый ящик.'),
+  next?small('Основу плана составляют обычные продажи за два сезона. Последний день на цель не влияет.'):
+   track(a.sent*100/a.goal)+small('Уже продано '+plural(a.sent)+'. '+(a.base?'Накопленная премия '+rub(a.base+a.extra)+'.':'')),
+  can?small('К основной премии можно добавить '+rub(D.stretch.growth)+'. Меняйте цель до конца дня '+(a.start+2)+'.'):'',
+  can?group(mark('growth','Продать '+plural(a.growth)),mark('grade','Доставить в магазины '+plural(a.grade)+' с качеством от 96'))+
+    (a.choice?link('pickBonus:off:'+Number(next),'Только основной план'):''):
+    a.choice==='growth'?count('За рост еще '+rub(D.stretch.growth),a.sent+' / '+a.growth):
+    a.choice==='grade'?count('Качество от 96. Премия '+rub(D.stretch.grade),a.fineCases+' / '+a.grade):'')
+}
+function seasonRecap(){
+ const a=s.seasonResult
+ if(!a)return ''
+ return card('<h3>Прошлый сезон</h3>',count('Продано '+a.sent+' из '+a.goal,rub(a.base)),
+  a.choice?count(a.choice==='growth'?'Премия за рост':'Премия за качество',rub(a.extra)):'',
+  a.key?count(D.courses[a.key].name+' ('+a.count+' из '+D.courses[a.key].goal+')',a.won?'Знак и 2 400 ₽':'Без премии'):'')
+}
+const courseTask=key=>key==='north'?'В три разных дня доставьте сети "Север" не меньше 3 ящиков с качеством от 90. Выполните все принятые заказы сети в срок.':
+ 'Поставьте в четыре разных магазина по 1–2 ящика за рейс с качеством от 94.'
+function courseCard(){
+ const a=s.direction
+ if(!D.courseUnlocked(s)&&!a)return ''
+ if(!a){
+  const start=D.courseStart(s)
+  return card('<h3>Специализация на сезон</h3>',
+   small('До дня '+(start+13)+'. За успех получите знак и 2 400 ₽. Сменить направление можно в следующем сезоне.'),
+   start>s.day?note('Первые заявки придут утром дня '+start+'.'):'',
+   ...Object.entries(D.courses).map(([key,k])=>line('truck',k.name,courseTask(key),key==='north'&&s.rep<75?'':'chooseCourse:'+key,flag(key==='north'&&s.rep<75?'75 реп.':'Выбрать'))))
+ }
+ const k=D.courses[a.key],o=s.orders.find(o=>o.special),spots=a.key==='north'?a.marks.map(d=>'День '+d):a.marks.map(i=>stores(i).name)
+ return card(count(k.name,a.marks.length+' / '+k.goal),track(a.marks.length*100/k.goal),small(courseTask(a.key)),
+  small('До дня '+a.until+'. С дня '+(a.until+1)+' можно сменить направление.'),
+  a.failed?whyNote('Есть просрочка. Новая попытка будет в следующем сезоне.'):
+   a.marks.length===k.goal?note(a.key==='north'?'Нужный объем доставлен. Следите за сроками договоров.':'Готово. Премия придет в конце сезона.'):
+    a.start>s.day?note('Старт в день '+a.start+'.'):o?btn('order:'+o.id,'К заявке от магазина '+stores(o.store).name):btn('orders','Посмотреть заказы'),
+  spots.length?small('В зачете '+spots.join(', ')+'.'):'')
+}
+function inviteDoor(){
+ const a=s.invitation
+ return a?line('trophy','Приглашает '+stores(a.store).name,pr(a.p).name+', '+plural(a.q)+' по '+rub(a.unit)+'. Качество от 94. До дня '+a.until+' можно открыть заявку без обязательства.','claimInvite',flag('Открыть')):''
+}
+function nextVictory(){
+ return inviteDoor()||(D.courseUnlocked(s)?line('truck',s.direction?'Цель сезона':'Выбрать специализацию',s.direction?courseTask(s.direction.key):'Попробуйте дальние рейсы или маленькие партии для разных магазинов.','seasonGoals'):seasonDoor())
+}
+function seasonGoals(){
+ const a=s.souvenir
+ return sheet('Цели фермы','trophy',inviteDoor()+courseCard()+
+  (s.day%14===0?seasonCard(true):'')+seasonCard()+seasonRecap()+
+  (s.distinctions?metrics(...Object.entries(s.distinctions).map(([key,n])=>[D.courses[key].name,n])):'')+
+  (a?line('trophy','Благодарности магазинов. Всего '+a.count,stores(a.store).name+', день '+a.day+'. '+pr(a.p).name+', качество '+a.grade+'.','buyers'):'')+
+  weekComparison()+repeatDoor()+link('profile','Уровень и достижения'),btn('back','Назад')+mainBtn('orders','К заказам'))
+}
+function seasonNews(){
+ if(!D.adult(s))return ''
+ const first=(s.day-1)%14===0&&s.day>1
+ const open=D.courseUnlocked(s)&&!s.direction
+ return (first?seasonRecap()+seasonDoor():'')+
+  (s.invitation?.day===s.day?inviteDoor():'')+
+  (open&&(first||s.day%7===1||s.masterDay===s.day-1)?line('trophy','Специализация на сезон','Дальние рейсы или свежие партии для разных магазинов.','seasonGoals',flag('Выбрать')):'')+
+  (s.rematch?.day+7===s.day?weekComparison():'')+
+  (s.day>=15&&(first||s.league?.start===s.day)?repeatDoor():'')
+}
+function goalsAction(id,a,b){
+ if(id==='startRematch')return startRematch(Number(a))
+ if(id==='saveRematch'&&lastWeek())return downloadFarm(currentSlot,'week',D.rematch(lastWeek().state,lastWeek().score))
+ if(id==='claimInvite'&&D.claimInvite(s)){persist();hud();return show('order',{orderId:s.focusOrder})}
+ if(id==='pickBonus'&&D.chooseBonus(s,a==='off'?'':a,b==='1'))return refresh()
+ if(id==='chooseCourse'&&D.chooseCourse(s,a))return refresh()
+}
