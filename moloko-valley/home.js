@@ -61,7 +61,7 @@ function about(){
  return sheet('Молочная долина','cow',
   strip('pasture')+'<h2>От первой коровы до своего завода</h2><p>Ухаживайте за стадом, создавайте новые вкусы и везите свежие продукты в магазины. У каждого покупателя свои привычки, а у каждой коровы свой характер.</p>'+
   tip('Я Аня, ваша соседка. Помогу обустроить ферму и выполнить первый заказ.')+
-  btn('replayIntro',icon('play')+' Путь молока · вступление')+small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.7.0.'),
+  btn('replayIntro',icon('play')+' Путь молока · вступление')+small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.7.1.'),
   btn('river','Испытание «Ливень»')+mainBtn('close','Понятно'))
 }
 function slots({replaceMode}){
@@ -72,7 +72,7 @@ function slots({replaceMode}){
   if(item?.diverged)return branchList(i)
   if(item?.broken)return card(note('Хозяйство № '+(i+1)+' не удалось прочитать. Исходные данные защищены от замены.','warn'),vault.damaged[i]?btn('salvage:'+i,'Скачать исходные данные'):'')
   if(!v)return line('shed','Здесь будет ваша ферма','Хозяйство '+(i+1),mode==='import'?'restore:'+i:'newgame:'+i,flag(mode==='import'?'Выбрать':'Создать'))
-  const desc=(vault.status(i).dirty&&vault.blocked(i)?'Только в памяти вкладки · ':'')+plays[D.style(v)].age+' · День '+v.day+' · '+(v.booklet?plural(D.sum(v.booklet.delivered,n=>n),'доставка','доставки','доставок'):plural(v.cows.length,'корова','коровы','коров')+' · '+rub(v.cash))
+  const desc=(vault.status(i).dirty&&vault.blocked(i)?'Только в памяти вкладки · ':'')+playName(v)+' · День '+v.day+' · '+(v.booklet?plural(D.sum(v.booklet.delivered,n=>n),'доставка','доставки','доставок'):plural(v.cows.length,'корова','коровы','коров')+' · '+rub(v.cash))
   return card(`<div class="slot">${pictureCow({...v.cows[0],id:-1})}<div class="flex">${small('Хозяйство '+(i+1)+(i===currentSlot?' · Открыто':''))}<h2>${safe(v.name)}</h2>${small(desc)}</div></div>`,
    !mode?recoveryTools(i)+(v.booklet?'':details('Где остановились',small(sessionSummary(v)))):'',
    !mode&&item.returnPoint?link('returnPoint:'+i,'До смены режима, день '+item.returnPoint.day):'',

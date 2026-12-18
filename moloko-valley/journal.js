@@ -128,7 +128,9 @@ function weatherPage({until}={}){
   return `<div class="weather-row ${w.slot===c.slot?'active':''}">${weatherIcon(w)}<div class="flex"><b>${w.phase} · ${formatTime(m)}</b>${small(w.name+' · '+w.temp+'°C')}</div>${ahead?btn('skip:'+m,until===m&&changes.risk.length?'Все равно перейти':'Перейти'):w.slot===c.slot?flag('Сейчас'):''}</div>`+
    (changes?'<div class="clock-summary">'+waitSummary(changes)+'</div>':'')
  }).join('')
- return sheet('Время и погода','sun',skyPanel(c)+tip(weatherAdvice())+outlook+small('Кнопка "Перейти" переведет часы. Помощники тоже продолжат работу.')+
+ const idle=s.day===1&&s.speed&&s.today.minutes<839&&!D.mapClock(s)
+ const why=idle?note(s.total.ship?'Первый заказ доставлен. Можно завершить день или начать другое дело. Тогда часы снова пойдут.':'В первый день между делами время стоит. Часы пойдут, когда начнется работа или рейс.'):''
+ return sheet('Время и погода','sun',skyPanel(c)+why+tip(weatherAdvice())+outlook+small('Кнопка "Перейти" переведет часы. Помощники тоже продолжат работу.')+
   tabs([['speed:0','Пауза'],['speed:1','Обычно'],['speed:3','Быстро']],'speed:'+s.speed)+
   small('На карте время идет до 21:59. В первый день часы идут, только пока есть работа или рейс. В окнах и на скрытой вкладке часы стоят. У работающей линии и рейса есть своя пауза.')+
   (s.story?line('journal',D.events[s.story.id].name,'Событие долины','event'):s.nextStory.day===s.day+1?note('Завтра · '+D.events[s.nextStory.id].name):'')+

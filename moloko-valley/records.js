@@ -94,4 +94,3 @@ function waitSummary(q,compact=false){
   !compact&&q.made?'Помощники поставят на линию '+plural(q.made)+'.':'',q.cash!==s.cash?'На счету будет '+rub(q.cash)+'.':''].filter(Boolean)
  return (changes.length?small(changes.join(' ')):'')+q.risk.map(a=>note(stores(a.store).name+'. '+safe(a.why)+'. За срыв удержат '+rub(a.fine)+'.','warn')).join('')
 }
-

@@ -131,8 +131,10 @@ function introAction(id,a){
 }
 function styleSettings(){
  const m=plays[D.style(s)]
- return card(row('<b>Режим хозяйства</b>',flag(m.age)),small(m.name+'. '+m.copy),
-  D.adult(s)?group(btn('changeMode','Сменить режим'),btn('difficulty','Сложность занятий')):'',
+ const description=D.expert(s)?'Вы выбираете тариф и время розлива. На кухне сравниваете две пробы.':m.name+'. '+m.copy
+ return card(row('<b>Режим хозяйства</b>',flag(playName(s))),
+  D.adult(s)?small(activitySummary(s))+group(btn('changeMode','Сменить режим'),btn('difficulty','Сложность занятий')):'',
+  small(description),
   toggleRow('narrate','Читать вслух',D.narrates(s)),toggleRow('spotlight','Подсвечивать шаги',D.pointsOut(s)),
   (D.junior(s)?small('До конца седьмого дня кооператив платит половину за содержание фермы. Вы сами решаете, когда идет время.'):''),
   btn('replayIntro',icon('play')+' Путь молока · вступление'))

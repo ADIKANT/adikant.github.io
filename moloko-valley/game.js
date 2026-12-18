@@ -9,9 +9,11 @@ const siteActions=['farm','field','mill','factory','warehouse','orders','garage'
 function updateClock(){
  const c=D.climate(s),m=s.today.minutes
  const running=D.mapClock(s)&&!mapPeek
- const status=mapPeek?'Пауза':s.today.minutes>=839?'Вечер':running?'Время идет'+(s.speed===3?' ×3':''):s.speed?'Ждем начала':'Пауза'
+ const idle=!mapPeek&&s.speed&&!running&&m<839
+ const status=mapPeek?'Пауза':m>=839?'Вечер':running?'Время идет'+(s.speed===3?' ×3':''):idle?'Время стоит':'Пауза'
+ const reason=idle?' В первый день часы идут только во время работы или рейса.':''
  clockBadge.innerHTML=weatherIcon(c)+'<span><b>День '+s.day+' '+formatTime(m)+'</b>'+small(status)+'</span>'
- clockBadge.setAttribute('aria-label','День '+s.day+', '+formatTime(m)+'. '+status+'. '+c.name+', '+c.temp+'°C. Погода и скорость')
+ clockBadge.setAttribute('aria-label','День '+s.day+', '+formatTime(m)+'. '+status+'.'+reason+' '+c.name+', '+c.temp+'°C. Погода и скорость')
  const j=activeJobs()[0],el=$('#enroute')
  if(mapPeek){
   delete el.dataset.flight

@@ -20259,7 +20259,7 @@ function about(){
  return sheet('Молочная долина','cow',
   strip('pasture')+'<h2>От первой коровы до своего завода</h2><p>Ухаживайте за стадом, создавайте новые вкусы и везите свежие продукты в магазины. У каждого покупателя свои привычки, а у каждой коровы свой характер.</p>'+
   tip('Я Аня, ваша соседка. Помогу обустроить ферму и выполнить первый заказ.')+
-  btn('replayIntro',icon('play')+' Путь молока · вступление')+small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.7.0.'),
+  btn('replayIntro',icon('play')+' Путь молока · вступление')+small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.7.1.'),
   btn('river','Испытание «Ливень»')+mainBtn('close','Понятно'))
 }
 function slots({replaceMode}){
@@ -20270,7 +20270,7 @@ function slots({replaceMode}){
   if(item?.diverged)return branchList(i)
   if(item?.broken)return card(note('Хозяйство № '+(i+1)+' не удалось прочитать. Исходные данные защищены от замены.','warn'),vault.damaged[i]?btn('salvage:'+i,'Скачать исходные данные'):'')
   if(!v)return line('shed','Здесь будет ваша ферма','Хозяйство '+(i+1),mode==='import'?'restore:'+i:'newgame:'+i,flag(mode==='import'?'Выбрать':'Создать'))
-  const desc=(vault.status(i).dirty&&vault.blocked(i)?'Только в памяти вкладки · ':'')+plays[D.style(v)].age+' · День '+v.day+' · '+(v.booklet?plural(D.sum(v.booklet.delivered,n=>n),'доставка','доставки','доставок'):plural(v.cows.length,'корова','коровы','коров')+' · '+rub(v.cash))
+  const desc=(vault.status(i).dirty&&vault.blocked(i)?'Только в памяти вкладки · ':'')+playName(v)+' · День '+v.day+' · '+(v.booklet?plural(D.sum(v.booklet.delivered,n=>n),'доставка','доставки','доставок'):plural(v.cows.length,'корова','коровы','коров')+' · '+rub(v.cash))
   return card(`<div class="slot">${pictureCow({...v.cows[0],id:-1})}<div class="flex">${small('Хозяйство '+(i+1)+(i===currentSlot?' · Открыто':''))}<h2>${safe(v.name)}</h2>${small(desc)}</div></div>`,
    !mode?recoveryTools(i)+(v.booklet?'':details('Где остановились',small(sessionSummary(v)))):'',
    !mode&&item.returnPoint?link('returnPoint:'+i,'До смены режима, день '+item.returnPoint.day):'',
@@ -21188,7 +21188,9 @@ function weatherPage({until}={}){
   return `<div class="weather-row ${w.slot===c.slot?'active':''}">${weatherIcon(w)}<div class="flex"><b>${w.phase} · ${formatTime(m)}</b>${small(w.name+' · '+w.temp+'°C')}</div>${ahead?btn('skip:'+m,until===m&&changes.risk.length?'Все равно перейти':'Перейти'):w.slot===c.slot?flag('Сейчас'):''}</div>`+
    (changes?'<div class="clock-summary">'+waitSummary(changes)+'</div>':'')
  }).join('')
- return sheet('Время и погода','sun',skyPanel(c)+tip(weatherAdvice())+outlook+small('Кнопка "Перейти" переведет часы. Помощники тоже продолжат работу.')+
+ const idle=s.day===1&&s.speed&&s.today.minutes<839&&!D.mapClock(s)
+ const why=idle?note(s.total.ship?'Первый заказ доставлен. Можно завершить день или начать другое дело. Тогда часы снова пойдут.':'В первый день между делами время стоит. Часы пойдут, когда начнется работа или рейс.'):''
+ return sheet('Время и погода','sun',skyPanel(c)+why+tip(weatherAdvice())+outlook+small('Кнопка "Перейти" переведет часы. Помощники тоже продолжат работу.')+
   tabs([['speed:0','Пауза'],['speed:1','Обычно'],['speed:3','Быстро']],'speed:'+s.speed)+
   small('На карте время идет до 21:59. В первый день часы идут, только пока есть работа или рейс. В окнах и на скрытой вкладке часы стоят. У работающей линии и рейса есть своя пауза.')+
   (s.story?line('journal',D.events[s.story.id].name,'Событие долины','event'):s.nextStory.day===s.day+1?note('Завтра · '+D.events[s.nextStory.id].name):'')+
@@ -23573,8 +23575,10 @@ function introAction(id,a){
 }
 function styleSettings(){
  const m=plays[D.style(s)]
- return card(row('<b>Режим хозяйства</b>',flag(m.age)),small(m.name+'. '+m.copy),
-  D.adult(s)?group(btn('changeMode','Сменить режим'),btn('difficulty','Сложность занятий')):'',
+ const description=D.expert(s)?'Вы выбираете тариф и время розлива. На кухне сравниваете две пробы.':m.name+'. '+m.copy
+ return card(row('<b>Режим хозяйства</b>',flag(playName(s))),
+  D.adult(s)?small(activitySummary(s))+group(btn('changeMode','Сменить режим'),btn('difficulty','Сложность занятий')):'',
+  small(description),
   toggleRow('narrate','Читать вслух',D.narrates(s)),toggleRow('spotlight','Подсвечивать шаги',D.pointsOut(s)),
   (D.junior(s)?small('До конца седьмого дня кооператив платит половину за содержание фермы. Вы сами решаете, когда идет время.'):''),
   btn('replayIntro',icon('play')+' Путь молока · вступление'))
@@ -26323,6 +26327,7 @@ const levelNames={milk:['Спокойно','Обычно','Сложнее'],ques
 const playName=v=>D.expert(v)?'Эксперт':plays[D.style(v)].age
 const farmLabel=v=>safe(v.name)+', день '+v.day+', '+playName(v)
 const levelLabel=(v,key)=>levelNames[key][D.challengeLevels.indexOf(D.difficulty(v,key))]
+const activitySummary=v=>'Дойка "'+levelLabel(v,'milk')+'", вопросы "'+levelLabel(v,'questions')+'".'
 let changingFarm=false
 function progressText(i){
  const t=vault.status(i)
@@ -26387,7 +26392,7 @@ function changeMode(){
   hero('cow',farmLabel(s),plural(s.cows.length,'корова','коровы','коров')+', '+rub(s.cash),plural(s.orders.length,'заказ','заказа','заказов')+'. '+plural(s.recipes.length,'рецепт','рецепта','рецептов')+'.')+
   note('Стадо, постройки, запасы, деньги, опыт, заказы и работы сохранятся. День и время останутся прежними.')+
   card('<h3>Что изменится</h3>',small(mode==='expert'?'Вы выбираете тариф и время розлива. На кухне сравните две пробы и объясните свой выбор.':'Для новых смен действует обычная цена. На кухне достаточно одной подходящей пробы.'),
-   small('Дойка "'+levelLabel(next,'milk')+'", вопросы "'+levelLabel(next,'questions')+'". Оба уровня можно менять отдельно.'),
+   small(activitySummary(next)+' Оба уровня можно менять отдельно.'),
    s.today.made?small('Сегодняшний тариф закреплен до вечера. Оплаченные партии сохранят свою цену.'):'',
    mode==='classic'&&s.nextGrid?small('Завтра действует обычная цена. Если вернетесь в режим Эксперт сегодня, вернем выбранный тариф на завтра.'):'')+
   (free>=0?btn('moveMode:copy:'+mode,'Начать на копии в месте № '+(free+1)):note('Все места заняты. Скачайте текущую ферму или смените режим здесь. Другие хозяйства останутся на месте.','warn'))+
@@ -26951,9 +26956,11 @@ const siteActions=['farm','field','mill','factory','warehouse','orders','garage'
 function updateClock(){
  const c=D.climate(s),m=s.today.minutes
  const running=D.mapClock(s)&&!mapPeek
- const status=mapPeek?'Пауза':s.today.minutes>=839?'Вечер':running?'Время идет'+(s.speed===3?' ×3':''):s.speed?'Ждем начала':'Пауза'
+ const idle=!mapPeek&&s.speed&&!running&&m<839
+ const status=mapPeek?'Пауза':m>=839?'Вечер':running?'Время идет'+(s.speed===3?' ×3':''):idle?'Время стоит':'Пауза'
+ const reason=idle?' В первый день часы идут только во время работы или рейса.':''
  clockBadge.innerHTML=weatherIcon(c)+'<span><b>День '+s.day+' '+formatTime(m)+'</b>'+small(status)+'</span>'
- clockBadge.setAttribute('aria-label','День '+s.day+', '+formatTime(m)+'. '+status+'. '+c.name+', '+c.temp+'°C. Погода и скорость')
+ clockBadge.setAttribute('aria-label','День '+s.day+', '+formatTime(m)+'. '+status+'.'+reason+' '+c.name+', '+c.temp+'°C. Погода и скорость')
  const j=activeJobs()[0],el=$('#enroute')
  if(mapPeek){
   delete el.dataset.flight

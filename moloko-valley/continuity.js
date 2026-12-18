@@ -3,6 +3,7 @@ const levelNames={milk:['Спокойно','Обычно','Сложнее'],ques
 const playName=v=>D.expert(v)?'Эксперт':plays[D.style(v)].age
 const farmLabel=v=>safe(v.name)+', день '+v.day+', '+playName(v)
 const levelLabel=(v,key)=>levelNames[key][D.challengeLevels.indexOf(D.difficulty(v,key))]
+const activitySummary=v=>'Дойка "'+levelLabel(v,'milk')+'", вопросы "'+levelLabel(v,'questions')+'".'
 let changingFarm=false
 function progressText(i){
  const t=vault.status(i)
@@ -67,7 +68,7 @@ function changeMode(){
   hero('cow',farmLabel(s),plural(s.cows.length,'корова','коровы','коров')+', '+rub(s.cash),plural(s.orders.length,'заказ','заказа','заказов')+'. '+plural(s.recipes.length,'рецепт','рецепта','рецептов')+'.')+
   note('Стадо, постройки, запасы, деньги, опыт, заказы и работы сохранятся. День и время останутся прежними.')+
   card('<h3>Что изменится</h3>',small(mode==='expert'?'Вы выбираете тариф и время розлива. На кухне сравните две пробы и объясните свой выбор.':'Для новых смен действует обычная цена. На кухне достаточно одной подходящей пробы.'),
-   small('Дойка "'+levelLabel(next,'milk')+'", вопросы "'+levelLabel(next,'questions')+'". Оба уровня можно менять отдельно.'),
+   small(activitySummary(next)+' Оба уровня можно менять отдельно.'),
    s.today.made?small('Сегодняшний тариф закреплен до вечера. Оплаченные партии сохранят свою цену.'):'',
    mode==='classic'&&s.nextGrid?small('Завтра действует обычная цена. Если вернетесь в режим Эксперт сегодня, вернем выбранный тариф на завтра.'):'')+
   (free>=0?btn('moveMode:copy:'+mode,'Начать на копии в месте № '+(free+1)):note('Все места заняты. Скачайте текущую ферму или смените режим здесь. Другие хозяйства останутся на месте.','warn'))+
