@@ -73,7 +73,8 @@ const DairyDispatch=E=>{
   const modes=[...new Set([bestMode(s,o),'hire',...(s.buildings.garage?['own']:[]),...(o.store<2&&o.q<=3?['pool']:[])])]
   const routes=Object.keys(E.paths),trained=s.today.drive[o.id]?.route
   const all=modes.flatMap(m=>routes.map(r=>shipInfo(s,o,m,r)))
-  const sort=(a,b)=>a.freight-b.freight||a.loss-b.loss||a.minutes-b.minutes
+  const deadline=E.showDeadline(s,o)
+  const sort=(a,b)=>Number(a.end>=deadline)-Number(b.end>=deadline)||a.freight-b.freight||a.loss-b.loss||a.minutes-b.minutes
   const valid=all.filter(q=>!q.why).sort(sort)
   const best=valid[0]||shipInfo(s,o)
   const chosen=mode&&route?shipInfo(s,o,mode,route):

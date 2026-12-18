@@ -11,7 +11,25 @@ const sum=(a,f)=>a.reduce((r,x)=>r+f(x),0)
 const now=s=>(s.day-1)*840+s.today.minutes
 const maxMinutes=839
 const level=s=>levels.filter(x=>x<=s.xp).length
-function clean(name,len=28){return typeof name==='string'?name.replace(/[<>&"\u0000-\u001f]/g,'').trim().slice(0,len):''}
+const segmenter=typeof Intl.Segmenter==='function'?new Intl.Segmenter('ru',{granularity:'grapheme'}):null
+function nameLimit(text,len=28){
+ if(typeof text!=='string')return ''
+ // Reject lone UTF-16 halves while preserving valid pairs. Input events
+ // can temporarily contain an incomplete composition, handled by the UI.
+ text=text.replace(/[\ud800-\udfff]/gu,'')
+ if(text.length<=len)return text
+ const clusters=segmenter?segmenter.segment(text):text.match(/(?:\p{Regional_Indicator}{2}|.)(?:\p{Mark}|\p{Emoji_Modifier}|\u200d.)*/gu)||[]
+ let result='',n=0
+ for(const value of clusters){
+  const part=segmenter?value.segment:value
+  if(++n>len||result.length+part.length>112)break
+  result+=part
+ }
+ return result
+}
+function clean(name,len=28){
+ return typeof name==='string'?nameLimit(name.replace(/[<>&"\u0000-\u001f]/g,'').trim(),len).trimEnd():''
+}
 function roll(seed,...args){
  let h=seed>>>0
  for(const n of args){
@@ -37,7 +55,7 @@ function job(s,type,title,minutes,extras={},start=now(s)){
  s.jobs.push({id:s.seq++,type,title,start,end:start+minutes,route:'short',...extras})
  s.jobs.sort((a,b)=>a.end-b.end||a.id-b.id)
 }
-const D={...data,clamp,sum,now,maxMinutes,clean,level,roll,rand,book,note,prize,job}
+const D={...data,clamp,sum,now,maxMinutes,clean,nameLimit,level,roll,rand,book,note,prize,job}
 for(const init of mixins)Object.assign(D,init(D))
 function today(){
  return {minutes:0,in:0,out:0,rev:0,cogs:0,freight:0,bonus:0,extra:0,litres:0,fed:0,used:0,sent:0,made:0,
@@ -71,17 +89,28 @@ function overhead(s){
  const upkeep=78+42*s.cows.length+48*b.works+32*b.cold+34*b.garage+24*b.lab+10*b.mill
  return (D.junior(s)&&s.day<=7?upkeep/2:upkeep)+D.wages(s)
 }
-function creditQuote(s,pay=false){
+// The original total remains authoritative. An old undivided balance
+// is shown separately, never invented as an advance or a bank loan.
+function debtProfile(s){
+ const total=s.loan,advance=s.helpDebt||0
+ const prior=s.priorDebt??(s.helpDebt===undefined?total:0)
+ const principal=total-advance-prior,basis=Math.min(total,30000)
+ return {total,advance,prior,principal,basis,interest:Math.round(basis*.006)}
+}
+function creditQuote(s,pay=false,limit=Infinity){
  const available=Math.max(0,30000-s.loan)
- const amount=pay?Math.max(0,Math.min(s.loan,s.cash)):Math.min(5000,available)
+ const amount=pay?Math.max(0,Math.min(s.loan,s.cash,Number.isSafeInteger(limit)&&limit>0||limit===Infinity?limit:0)):Math.min(5000,available)
  const delta=pay?-amount:amount
  const debt=s.loan+delta
  return {amount,delta,debt,cash:s.cash+delta,available:Math.max(0,30000-debt),interest:Math.round(Math.min(debt,30000)*.006)}
 }
-function credit(s,pay=false){
- const q=creditQuote(s,pay)
+function credit(s,pay=false,limit){
+ const q=creditQuote(s,pay,limit)
  if(!q.amount)return false
- s.loan=q.debt;book(s,q.delta,pay?'Погашение займа':'Заем кооператива','debt')
+ const {advance,prior}=debtProfile(s),paid=pay?q.amount:0
+ s.helpDebt=Math.max(0,advance-paid)
+ s.priorDebt=Math.max(0,prior-Math.max(0,paid-advance))
+ s.loan=q.debt;book(s,q.delta,pay?'Погашение долга':'Заем кооператива','debt')
  return true
 }
 function employ(s,i){
@@ -128,6 +157,8 @@ function fast(s){
 function debtRescue(s){
  if(s.cash>=550||s.due.length||s.jobs.length||s.inbound.length||D.boxes(s)&&s.cash>=0)return
  const n=1450-s.cash
+ const {advance,prior}=debtProfile(s)
+ s.helpDebt=advance+n;s.priorDebt=prior;s.today.helpReceived=n
  book(s,n,'Аванс кооператива','debt');s.loan+=n
  note(s,'В долине помогают новичкам. Аванс '+n+' ₽ уже на счете. Погасите его из выручки.','coin')
 }
@@ -138,7 +169,7 @@ function forecast(s,complete=true){
   return forecast(copy,false)
  }
  const t=s.today,expire=s.lots.filter(l=>l.end<=s.day),fines=sum(D.missingOrders(s),D.penalty)
- const interest=Math.round(Math.min(s.loan,30000)*.006),fixed=overhead(s)
+ const {interest}=debtProfile(s),fixed=overhead(s)
  const waste=t.waste+sum(expire,l=>l.cost)+sum(s.cows,c=>c.meals)
  const costs=fixed+interest+fines
  const profit=t.rev+t.bonus-t.cogs-t.freight-t.extra-waste-costs
@@ -189,7 +220,7 @@ function closeDay(s){
  debtRescue(s);auto(s);D.queuedTasting(s);D.collectHonors(s)
  return record
 }
-Object.assign(D,{create,assetValue,overhead,creditQuote,credit,employ,auto,advance,fast,nextAt,forecast,closeDay})
+Object.assign(D,{create,assetValue,overhead,debtProfile,creditQuote,credit,employ,auto,advance,fast,nextAt,forecast,closeDay})
 return D
 })()
 if(typeof module!=='undefined')module.exports=Dairy

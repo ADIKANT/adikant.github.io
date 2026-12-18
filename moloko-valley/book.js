@@ -191,7 +191,7 @@ function parents(){
   small('Игра не спешит. Гладьте коровку пальцем или нажимайте на картинки. Если ребенок устал, выйдите в меню. Сохраняется даже последняя капля.')+
   pathAlbumDoor()+
   (storeWarning?note(safe(storeWarning),'warn'):'')+
-  card(toggleRow('sound','Звук',s.sound),toggleRow('narrate','Читать вслух',D.narrates(s)),toggleRow('ambient','Звуки природы',s.ambient),
+  card(toggleRow('sound','Звук',s.sound),toggleRow('narrate','Читать подсказки автоматически',D.narrates(s)),voicePausedNote(),toggleRow('ambient','Звуки природы',s.ambient),
    toggleRow('spotlight','Подсвечивать ответ',D.pointsOut(s)),toggleRow('motion','Анимация',!reduced()))+
   speakerOptions()+btn('replayIntro','Посмотреть вступление')+
   line('journal','Мои хозяйства','Копии, перенос и другие фермы','slots'),

@@ -56,7 +56,7 @@ const DairyHerd=E=>{
   const started=c=>Number(c.lastFeed===s.day)*2+Number(c.lastCare===s.day)
   return list.sort((a,b)=>started(b)-started(a)||a.trust-b.trust||(a.lastCare||0)-(b.lastCare||0)||a.xp-b.xp||a.id-b.id)[0]
  }
- function feedCow(s,id,score=0){
+ function feedCow(s,id,score=0,meal=null){
   const c=cow(s,id)
   if(!c||c.lastFeed===s.day||!validScore(score)||c.lastMilk===s.day||!s.buildings.barn)return false
   const n=breeds[c.breed].feed
@@ -66,6 +66,7 @@ const DairyHerd=E=>{
   c.trust=Math.min(100,c.trust+1+Math.floor(score/25))
   c.mood=Math.min(100,c.mood+Math.round(2+score*.12));c.treat=score
   c.xp+=score>=70?3:1;s.xp+=score>=70?5:2
+  if(meal&&meal.day===s.day&&E.adult(s))c.breakfastLog=[...(c.breakfastLog||[]),{...meal}].slice(-9)
   s.today.fed++;s.today.farmCost+=cost;return true
  }
  // The visit is a daily choice for one animal. Its bonus stays bound to
@@ -101,7 +102,11 @@ const DairyHerd=E=>{
   const cycle=Math.floor((s.day-1)/3),deck=order(cycle)
   if(cycle&&deck[0]===order(cycle-1)[2])[deck[0],deck[1]]=[deck[1],deck[0]]
   const step=roll(s.seed,472,first)<.5?1:2
-  return (deck[(s.day-1)%3]+slot*step)%3
+  const food=(deck[(s.day-1)%3]+slot*step)%3
+  const recent=c.breakfastLog?.slice(-2),last=recent?.at(-1)
+  if(last?.day===s.day)return last.requested
+  if(last&&last.day!==s.day-1&&food===last.requested)return [0,1,2].find(n=>!recent.some(a=>a.requested===n))
+  return food
  }
  function walkEffect(s,c){
   if(!c||c.nextMeal?.day!==s.day)return null
@@ -146,11 +151,16 @@ const DairyHerd=E=>{
   const facility=Math.max(0,comfort-1)*.045+c.skills[0]*.055
   const climate=Math.max(0,(m.yield||1)-1)-hardship*(1-resistance)
   const bonus=score*.0008+gold*.005
-  const coefficient=clamp(1+trust+care+food+facility+climate+bonus,.64,1.58)
+  const base=1+trust+care+food+facility+climate
+  const coefficient=clamp(base+bonus,.64,1.58),capped=base+bonus>=1.58
   const outing=c.nextMeal?.day===s.day?c.nextMeal:null
-  const liters=Math.max(s.day<=3?20:1,Math.round(b.yieldL*coefficient)+(outing?.liters||0))
+  const volume=value=>Math.max(s.day<=3?20:1,Math.round(b.yieldL*value)+(outing?.liters||0))
+  // If the sixth centre is lost at the cap or in rounding, give it
+  // back once. The same six beats with five centres are the comparison.
+  const mastery=gold===6&&score===100&&volume(coefficient)===volume(clamp(base+(score*.0008+5*.005),.64,1.58))?1:0
+  const liters=volume(coefficient)+mastery
   const quality=clamp(Math.round(89+trust*30+care*24+food*27+score*.03+(c.lastCare===s.day?4:0)+c.skills[1]*3+comfort+(outing?.grade||0)),60,100)
-  return {coefficient,liters,quality,fat:Math.round((b.fat+(outing?.fat||0))*10)/10,trust,care,food,facility,climate,bonus}
+  return {coefficient,liters,quality,capped,mastery,fat:Math.round((b.fat+(outing?.fat||0))*10)/10,trust,care,food,facility,climate,bonus}
  }
  function milkInfo(s,id=null,score=0,gold=0){
   const list=unmilked(s).filter(c=>id==null||id===c.id)
@@ -169,24 +179,34 @@ const DairyHerd=E=>{
   // The minigame may improve a previously valid milking by a few litres.
   // Keep its full quality, trust and XP rewards even when the last bonus litre cannot fit.
   let excess=0
-  if(id!=null&&score>0&&rows.length===1&&rows[0].liters>free&&milkInfo(s,id,0).qty<=free){
-   excess=rows[0].liters-free;rows[0].liters=free
+  const base=score>0?milkInfo(s,id):null
+  if(base&&!base.why){
+   let room=free-base.qty
+   for(const [i,r] of rows.entries()){
+    const gain=Math.max(0,r.liters-base.rows[i].liters),lost=Math.max(0,gain-room)
+    r.liters-=lost;excess+=lost;room-=gain-lost
+   }
   }
   const qty=sum(rows,c=>c.liters),cost=sum(rows,c=>c.cost)
-  const quality=Math.round(sum(rows,c=>c.quality*c.liters)/Math.max(1,qty))
+  // Use the same base volumes for grading the herd at every calibration.
+  // An extra litre from a lower grade cow cannot downgrade a better score.
+  const quality=Math.round(rows.reduce((t,r,i)=>t+r.quality*(base?.rows[i].liters??r.liters),0)/Math.max(1,base?.qty??qty))
   const fat=Math.round(sum(rows,c=>c.fat*c.liters)*10/Math.max(1,qty))/10
   const why=!s.buildings.barn?'Коровник еще строится':!rows.length?'Сегодня уже подоили':feed>s.feed?'Не хватает корма':free<qty?'Не хватает места в танке':''
   return {rows,qty,cost,quality,fat,feed,free,excess,why}
  }
- function milk(s,id=null,score=0,gold=0){
+ const validRhythm=(list,n)=>Array.isArray(list)&&list.length===n&&list.every(x=>Number.isInteger(x)&&x>0&&x<100)
+ function milk(s,id=null,score=0,gold=0,rhythm){
+  if(rhythm!==undefined&&(id==null||!validRhythm(rhythm,6)))return false
   if(!validScore(score)||!Number.isInteger(gold)||gold<0||gold>6||gold>0&&(id===null||score<Math.floor(100*gold/6)))return false
   const a=milkInfo(s,id,score,gold)
   if(a.why)return false
   for(const r of a.rows){
    const c=cow(s,r.id)
    if(c.lastFeed!==s.day)feedCow(s,c.id)
+   if(rhythm){s.recentRhythm=rhythm.slice();c.lastRhythm=rhythm.slice()}
    c.lastMilk=s.day;c.meals=0;c.litres+=r.liters;c.lastYield=r.liters;c.record=Math.max(c.record,r.liters)
-   c.quality=r.quality;c.xp+=2+(c.breed===3?1:0)+(score>=65?2:0)
+   c.quality=r.quality;c.xp+=2+(c.breed===3?1:0)+(score>=65?2:0)+(gold===6?1:0)
    c.trust=clamp(c.trust+Math.round(score*.025),0,100)
   }
   s.today.litres+=a.qty;s.total.milk+=a.qty;s.today.milked=unmilked(s).length===0
@@ -213,7 +233,7 @@ const DairyHerd=E=>{
   const score=E.junior(s)&&s.day>=3&&one?74:careMastery(s)&&E.adult(s)?(one?88:76):0
   if(!a.why&&score&&a.rows.length){
    const guided=milkInfo(s,null,score)
-   if(!guided.why)return {...guided,helper:score,extraL:guided.qty-a.qty}
+   if(!guided.why&&(!E.junior(s)||!guided.excess))return {...guided,helper:score,extraL:guided.qty-a.qty}
   }
   return {...a,helper:0,extraL:0}
  }
@@ -224,9 +244,12 @@ const DairyHerd=E=>{
   const rate=Math.max(team.helper,Math.round(85+score*.15)),a=milkInfo(s,null,rate)
   return a.why?{...team,rate:team.helper}:{...a,rate}
  }
- function calibrate(s,score){
+ function calibrate(s,score,rhythm){
+  if(rhythm!==undefined&&!validRhythm(rhythm,3))return false
   const a=calibration(s,score)
-  return !!a&&milk(s,null,a.rate)
+  if(!a||!milk(s,null,a.rate))return false
+  if(rhythm)s.checkRhythm=rhythm.slice()
+  return true
  }
  function herdNight(s){
   for(const c of s.cows){
@@ -274,6 +297,14 @@ const DairyHerd=E=>{
  }
  // Estimate daily feed for this herd at today's prices, without consuming a batch.
  // Allow unused hay to carry forward. One harvest per day, then immediate supplier.
+ function forageEffect(s,grade=s.feedGrade??92){
+  const cows=unmilked(s).filter(c=>c.lastFeed!==s.day)
+  const predict=feedGrade=>milkInfo({...s,feedGrade}).rows.filter(r=>cows.some(c=>c.id===r.id))
+  const baseline=predict(92),rows=predict(grade)
+  const liters=rows=>sum(rows,r=>r.liters)
+  return {grade,cows:cows.length,base:liters(baseline),total:liters(rows),
+   delta:liters(rows)-liters(baseline),nominal:(grade-92)*.003,capped:rows.length>0&&rows.every(r=>r.capped)}
+ }
  function forageBudget(s){
   const daily=E.sum(s.cows,c=>E.breeds[c.breed].feed),need=feedNeed(s)
   const arriving=s.jobs.filter(j=>j.kind==='feed'&&j.end<s.day*840)
@@ -304,6 +335,6 @@ const DairyHerd=E=>{
   E.job(s,'feed',a.qty+(dry?' кг · сушка':' кг с поля'),sun?.time??22,{kind:'feed',qty:a.qty,cost:a.cost,quality:sun?.quality??94,origin:'field'})
   return true
  }
- return {carePlan,careNext,careMastery,personalYield,calibration,calibrate,treatToday,walkEffect,herdHelp,helpMilk,walkInfo,stroll,showCandidate,walkNames,herd,beds,cow,cowLevel,points,makeCow,purchaseInfo,purchase,skill,pet,rest,feedNeed,unmilked,feedCow,milkFactors,milkInfo,milk,herdNight,buildInfo,build,finishBuild,harvestInfo,forageBudget,harvest,validScore}
+ return {carePlan,careNext,careMastery,personalYield,calibration,calibrate,treatToday,walkEffect,herdHelp,helpMilk,walkInfo,stroll,showCandidate,walkNames,herd,beds,cow,cowLevel,points,makeCow,purchaseInfo,purchase,skill,pet,rest,feedNeed,unmilked,feedCow,milkFactors,milkInfo,milk,herdNight,buildInfo,build,finishBuild,harvestInfo,forageEffect,forageBudget,harvest,validScore,validRhythm}
 }
 if(typeof module!=='undefined')module.exports=DairyHerd

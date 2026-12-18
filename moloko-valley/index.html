@@ -42,8 +42,8 @@ document.addEventListener('error',event=>{
  else resume()
 },true)
 </script>
-<link rel="stylesheet" href="valley-game.css?v=3.7.1.8ea8150fadef">
-<script defer src="valley-game.js?v=3.7.1.3f1431ccd2ff"></script>
+<link rel="stylesheet" href="valley-game.css?v=3.8.0.96e14bd2fa4d">
+<script defer src="valley-game.js?v=3.8.0.0ec0186b9082"></script>
 </head>
 <body>
 <div id="styleNotice" role="status">
@@ -60,6 +60,7 @@ document.addEventListener('error',event=>{
  <div class="cover-top"><img src="assets/logo.svg" alt="Логика молока"><div id="coverTools"></div></div>
  <div class="start">
   <h1><picture><source media="(max-width: 600px)" srcset="assets/wordmark-small.webp"><img src="assets/wordmark.webp" alt="Молочная долина" fetchpriority="high"></picture></h1>
+  <div id="coverVoice" role="status" tabindex="0" hidden></div>
   <div class="menu-buttons" id="startButtons"><span class="loading" role="status">Открываем долину…</span><a class="retry-boot" href="">Загрузка остановилась? Обновить</a></div>
  </div>
  <button id="helloCow" type="button" data-act="helloCow" aria-label="Поздороваться с коровкой и послушать Аню"></button>
@@ -110,6 +111,7 @@ document.addEventListener('error',event=>{
   </div>
   <button id="saveWarning" type="button" data-act="settings" hidden></button>
   <div id="enroute"></div>
+  <div id="mapVoice" role="status" hidden></div>
   <footer>
     <div class="task-host"><button id="task" class="tile" data-act="guide"></button><button type="button" id="taskAudio" class="voice-control" data-act="speakTask" aria-label="Послушать Аню"></button></div>
     <nav class="tile" id="dock" aria-label="Разделы игры"></nav>

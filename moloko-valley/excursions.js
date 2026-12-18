@@ -49,6 +49,13 @@ function pathChoiceName(i){
  return ['Провести корову','Помочь с цветами','Сыграть мелодию','Накормить стадо','Разобрать урожай','Продолжить узор',
   'Собраться на улицу','Запомнить предметы','Составить рецепт','Узнать тень','Сравнить корзинки','Заготовить сено','Развезти ящики'][i]
 }
+function albumInvitation(){
+ const g=D.albumGoal(s)
+ if(g.next===undefined)return small('Все 13 открыток за сезон у тебя! Всего собрано '+g.total+' из 52. Следующие открытки появятся в новом сезоне.')
+ const tag=g.circle?'Круг друзей № '+g.round+'. Навести всех друзей еще раз. Встречи '+g.count+' из 13.':
+   D.seasons[g.season]+'. Собрано '+g.count+' из 13. За эту игру получишь новую открытку.'
+ return btn('pathSuggested',pathPortrait(g.next)+'<span><b>'+D.pathNames[g.next]+'</b>'+small(tag)+'</span>'+icon('play'),'today-letter side-letter')
+}
 function pathBookPage(){
  if(view.band)return songRoom()
  if(view.cardIndex!==undefined)return archivedPath()
@@ -65,7 +72,7 @@ function pathBookPage(){
  const say=n===0?'pathFree':'pathAlbum'
  const preview=inSampler()
  return pathHeader('Приключения'+(preview?' '+samplerAge+'+':''),say,preview?'Проба без сохранения':'Знакомые друзья. '+n+' из '+D.pathNames.length)+
- '<div class="content path-collection">'+
+ '<div class="content path-collection">'+(preview||!n?'':albumInvitation())+
  '<div class="paths-driving">'+courier+'<div class="paths-intro"><h2>Дороги долины</h2><p>Загрузи ящики и найди лавки по вывескам.</p>'+
  '<div class="way-stars">'+['Сад','Мост','Город'].map((k,i)=>'<span class="'+(a.roads[i]?'seen':'')+'">'+(a.roads[i]?icon('check'):'')+k+'</span>').join('')+'</div></div></div>'+
  '<div class="path-grid">'+deck.join('')+'</div>'+songDoor()+
@@ -284,6 +291,10 @@ function pathAction(id,a,b){
  if(!D.young(s)||pathLock)return
  if(id==='pathsAlbum')return leavePath(true)
  if(id==='pathsExit')return leavePath()
+ if(id==='pathSuggested'){
+  const next=D.albumGoal(s).next
+  return next!==undefined&&showPath(next,'free')
+ }
  if(id==='pathOpen')return showPath(+a,b)
  if(['pathsCards','pathsSeason','pathsShow','pathsTurn'].includes(id))return shelfAction(id,+a)
  if(id==='pathMusic'&&['fieldBook','excursion'].includes(view.id)){

@@ -73,10 +73,99 @@ function DairyGoals(D){
   a.marks.push(mark)
   D.note(s,courses[a.key].name+'. В зачете '+a.marks.length+' из '+courses[a.key].goal+'.','trophy')
  }
+ // Optional festival programmes after the complete recipe book. They do
+ // not change any automatic target, market roll or existing contract.
+ const festivals={
+  growth:{name:'Большая партия',goal:7,fee:40000,prize:61000,q:5,grade:90,by:540,products:[2,9,5,8,1,10,0],stores:[1,0]},
+  grade:{name:'Утренняя дегустация',goal:6,fee:32000,prize:52000,q:2,grade:98,by:240,products:[1,10,11,3,7,5],stores:[1,5]},
+  local:{name:'Свое меню',goal:8,fee:24000,prize:40000,q:1,grade:94,by:720,products:[0,1,3,4,5,6,7,8,9,10,11,2],stores:[0,1]},
+  north:{name:'Северный маршрут',goal:8,fee:50000,prize:78000,q:4,grade:96,by:360,products:[3,7,6,11,4,0,8,5],stores:[3]}
+ }
+ const hasFestival=s=>D.adult(s)&&s.recipes.length===D.products.length
+ function festivalQuote(s,key){
+  if(!Object.hasOwn(festivals,key))return null
+  const rule=festivals[key],start=seasonStart(s.day)+(s.day-seasonStart(s.day)>2?14:0)
+  const why=!hasFestival(s)?'Сначала откройте все рецепты':s.festival?'У вас уже есть программа':
+   D.capacity(s)<rule.q?'Расширьте линию до '+rule.q+' мест':
+   rule.stores.some(i=>s.rep<D.shops[i].rep)?'Нужна репутация от '+max(...rule.stores.map(i=>D.shops[i].rep)):
+   s.cash<rule.fee?'Не хватает '+(rule.fee-s.cash)+' ₽ на взнос':''
+  return {...rule,start,until:start+13,after:s.cash-rule.fee,why}
+ }
+ function festivalMenu(s,a){
+  const r=festivals[a.key]
+  const z={seed:s.seed,day:0}
+  return Array.from({length:r.goal},(_,i)=>D.friendCycle({...z,day:i},r.products,60071+a.start,0))
+ }
+ function festivalRequest(s){
+  const a=s.festival
+  if(!a||s.day<a.start||s.day>a.until||a.day===s.day)return null
+  const r=festivals[a.key]
+  if(a.marks.length>=r.goal||s.today.minutes>=r.by||s.orders.length>=46)return null
+  // Repetition is determined by successful deliveries, not rerolls.
+  const p=festivalMenu(s,a)[a.marks.length],store=r.stores[a.marks.length%r.stores.length]
+  return {p,store,q:r.q,standard:r.grade,unit:round(D.quote(s,p)*D.shops[store].rate*1.12),by:r.by}
+ }
+ // The shop accepts paid deliveries through closing time. A festival
+ // counts only earlier arrivals. A van already in transit still counts
+ // towards the attainable number of show days, even on the final day.
+ const showDeadline=(s,o)=>o?.festival?(s.day-1)*840+festivals[o.festival].by:Infinity
+ function festivalWindow(s){
+  const a=s.festival
+  if(!a||s.day<a.start||a.marks.length>=festivals[a.key].goal)return null
+  const by=festivals[a.key].by,end=(s.day-1)*840+by
+  const order=s.orders.find(o=>o.festival===a.key)
+  const job=s.jobs.find(j=>j.order?.festival===a.key)
+  const request=festivalRequest(s)
+  const target=order||(request&&{...request,id:s.seq,until:s.day})
+  const first=target?D.now(s)+D.orderWindow(s,target).first:job?.end
+  const earned=a.marks.at(-1)===s.day
+  const delivered=s.today.done.some(o=>o.festival===a.key)
+  const possible=!earned&&first<end
+  return {by,end,order,job,request,first,earned,delivered,possible,
+   left:a.until-s.day+Number(possible)}
+ }
+ function enterFestival(s,key){
+  const r=festivalQuote(s,key)
+  if(!r||r.why)return false
+  D.book(s,-r.fee,'Фестиваль. '+r.name);s.today.extra+=r.fee
+  s.festival={key,start:r.start,until:r.until,marks:[]}
+  return true
+ }
+ function festivalOrder(s){
+  const request=festivalRequest(s)
+  if(!request)return false
+  const a=s.festival,{p,q,store,standard,unit}=request
+  const o=D.offer(s,p,q,store,{until:s.day,festival:a.key,standard,unit})
+  o.unit=unit;o.standard=standard
+  s.orders.push(o);s.focusOrder=o.id;a.day=s.day
+  return true
+ }
+ function festivalService(s,o,batch){
+  const a=s.festival
+  if(!a||!o.festival||o.festival!==a.key||a.day!==s.day||s.day<a.start||s.day>a.until)return
+  const r=festivals[a.key],n=a.marks.length
+  if(n>=r.goal||a.marks.includes(s.day)||o.p!==festivalMenu(s,a)[n]||
+    o.store!==r.stores[n%r.stores.length]||o.q!==r.q||batch.quality<r.grade)return
+  if(s.today.minutes>=r.by){
+   D.note(s,'Магазин принял груз после фестивального показа. Оплата за заказ сохранится.','truck')
+   return
+  }
+  a.marks.push(s.day)
+  D.note(s,r.name+'. Поставка на фестиваль '+a.marks.length+' из '+r.goal+'.','trophy')
+ }
+ function festivalFinish(s,result){
+  const f=s.festival
+  if(!f||s.day!==f.until)return
+  const rule=festivals[f.key],count=f.marks.length
+  result.festival={key:f.key,count,prize:count===rule.goal?rule.prize:0}
+  delete s.festival
+ }
+
  function finishSeason(s){
   // Called before rotating the day and before truncating the history.
   const result=seasonPlan(s),a=s.direction
   result.next=targetAfter(s,s.day)
+  festivalFinish(s,result)
   if(a&&a.until===s.day){
    result.key=a.key;result.count=a.marks.length
    result.won=!a.failed&&a.marks.length===courses[a.key].goal
@@ -91,6 +180,11 @@ function DairyGoals(D){
   delete s.nextBonus
   if(result.base)D.prize(s,result.base,'Успешный сезон')
   if(result.extra)D.prize(s,result.extra,result.choice==='growth'?'Рост поставок':'Отличное качество')
+  if(result.festival?.prize){
+   const {key,prize}=result.festival,record=s.festivalCups??={}
+   record[key]=(record[key]||0)+1
+   D.prize(s,prize,'Кубок фестиваля. '+festivals[key].name)
+  }
   if(result.won){
    const record=s.distinctions??={}
    record[result.key]=(record[result.key]||0)+1
@@ -133,7 +227,7 @@ function DairyGoals(D){
    D.note(s,'Повтор недели завершен. Сравните продажи, прибыль и место в профиле.','trophy')
   }
  }
- return {seasonStart,premiumCases,targetAfter,seasonPlan,stretch,chooseBonus,courses,courseUnlocked:unlocked,
+ return {festivals,festivalMenu,showDeadline,festivalWindow,hasFestival,festivalQuote,enterFestival,festivalRequest,festivalOrder,festivalService,seasonStart,premiumCases,targetAfter,seasonPlan,stretch,chooseBonus,courses,courseUnlocked:unlocked,
   courseStart,chooseCourse,addCourseOrder,courseService,finishSeason,awardSeason,inviteMaster,claimInvite,
   weekStats,weekBase,rematch,finishRematch}
 }

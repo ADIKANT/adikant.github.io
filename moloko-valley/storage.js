@@ -103,12 +103,12 @@ const FarmStore=(V=>{
   }
   function shelter(i){
    const item=records[i]
-   if(!hasSlot(i)||blocked(i)||branches[i]||!queued[i].has(item))return false
+   if(!hasSlot(i)||blocked(i)||!queued[i].has(item))return false
    try{
     const store=exitStore(),prior=store.getItem(exitKey(i))
     if(prior&&prior!==handoffs[i]?.text)return false
     if(prior&&handoffs[i]?.item===item)return true
-    const text=JSON.stringify({item,bases:[lastWritten[i],...[...queued[i]].filter(v=>v!==item)]})
+    const text=JSON.stringify({item,source:sources[i],bases:[lastWritten[i],...[...queued[i]].filter(v=>v!==item)]})
     store.setItem(exitKey(i),text)
     handoffs[i]={item,text}
     return true
@@ -121,6 +121,7 @@ const FarmStore=(V=>{
     if(!text)return raw
     if(raw&&decode(raw).unsafe)return raw
     const pending=JSON.parse(text),current=JSON.stringify(raw)
+    if(pending.source&&pending.source!==sources[i])return raw
     if(!pending.bases.some(base=>JSON.stringify(base)===current)){
      clearExit(i,text)
      return raw
@@ -158,12 +159,19 @@ const FarmStore=(V=>{
    for(let i=0;i<3;i++){
     sources[i]=db?'db':'local'
     try{
-     const a=db?await fetchItem(i,'db'):null
+     let a=db?await fetchItem(i,'db'):null
      let b=null
      if(storage)try{b=await fetchItem(i,'local')}catch(e){if(!db)throw e}
      // These databases do not share a revision sequence. Do not promote or
      // replace either branch solely because its number or timestamp is larger.
      const payload=x=>JSON.stringify(x?.state?[x.state,x.backup,x.returnPoint,x.weeks]:x)
+     // An interrupted write belongs to exactly one store. Compare only
+     // against that store, then let the player choose between both copies.
+     if(a&&b){
+      sources[i]='db';a=await resumeWrite(i,a)
+      sources[i]='local';b=await resumeWrite(i,b)
+      sources[i]='db'
+     }
      if(a&&b&&payload(a)!==payload(b)){
       branches[i]=[variant('db',a),variant('local',b)]
       records[i]={diverged:true};conflicts.add(i);errors[i]='branches'
@@ -275,8 +283,8 @@ const FarmStore=(V=>{
    if(!hasSlot(i))throw Error('Unknown slot')
    const old=records[i]
    if(old?.broken||old?.diverged)return Promise.resolve(false)
-   const snapshot=copy(state)
-   try{V.validate(snapshot)}catch{
+   let snapshot
+   try{snapshot=V.validate(copy(state))}catch{
     errors[i]='invalid';signal(i)
     onWarning('Новая копия не прошла проверку. Последнее сохранение осталось без изменений.')
     return Promise.resolve(false)
@@ -314,7 +322,7 @@ const FarmStore=(V=>{
   }
   async function latest(i){
    await chain
-   if(!hasSlot(i)||errors[i]!=='conflict')return false
+   if(!hasSlot(i)||!['conflict','invalid'].includes(errors[i]))return false
    try{
     const fresh=variant(sources[i],await fetchItem(i,sources[i]))
     if(fresh.item.broken)return false

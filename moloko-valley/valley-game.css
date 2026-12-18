@@ -724,6 +724,7 @@ body.reduce *,body.reduce *:before,body.reduce *:after{transition:none!important
  font-weight:590;font-size:1rem;--m-shadow:0 2px 0 #c2d4b8;
 }
 .mini-play:focus{outline:none}
+.mini-figure{position:relative;min-width:0;container:illustration / inline-size}
 .mini-stage{position:relative;overflow:hidden;isolation:isolate;border-radius:20px;aspect-ratio:540/210;background:#d8eed2}
 .mini-photo{position:absolute;inset:0 -9.25%;pointer-events:none}
 .mini-stage:after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px #4f4c2e21,inset 0 -3px 6px #32230b1e;pointer-events:none}
@@ -2063,7 +2064,7 @@ body.reduce :is(.counter-pack,.counter-cup){animation:none}
  #modal[data-view=mini] .head h1{font-size:1.13rem}
  #modal[data-view=mini] .content{padding:9px 10px 11px}
  .mini-play:not(.mini-ending){grid-template-columns:minmax(0,.94fr) minmax(0,1.06fr);gap:14px;align-items:start}
- .mini-play:not(.mini-ending) .mini-stage{position:sticky;top:0;width:100%;align-self:start}
+ .mini-play:not(.mini-ending) .mini-figure{position:sticky;top:0;width:100%;align-self:start}
  .mini-play:not(.mini-ending) .mini-playbody{gap:7px;align-content:start}
  .mini-play:not(.mini-ending) :is(.mini-help,.mini-note,.mini-btn,.mini-heading,.mini-count){font-size:.9rem;line-height:1.17}
  .mini-play:not(.mini-ending) .mini-heading{font-size:1rem}
@@ -2099,7 +2100,7 @@ body.reduce :is(.counter-pack,.counter-cup){animation:none}
  body:not(.reduce) .mini-play:not(.mini-still) .pulse-target .milk-gold{animation:milk-glint .8s ease-in-out infinite}
 }
 @media(orientation:landscape) and (min-width:485px) and (max-height:540px){
- .mini-play:not(.mini-ending) .mini-stage{align-self:center}
+ .mini-play:not(.mini-ending) .mini-figure{align-self:center}
 }
 
 .commitments{display:grid;gap:7px}
@@ -2812,4 +2813,127 @@ body.reduce #modal:is([data-view=excursion],[data-view=fieldBook]) *,body.reduce
  #modal[data-view=workshop] .content:has(.tasting-table) h3{font-size:1rem;line-height:1.2}
  #modal[data-view=workshop] .bar:has(button[data-act="back"]:first-child) button{font-size:.92rem}
  .tasting-table :is(th,td){padding:3px 1px}
+}
+
+/* valley38.css */
+/* Recorded instructions have a distinct role from the exact condition. */
+/* The notice has its own place between the title and the buttons.
+   On wide screens the free column is to the right of the menu. */
+#coverTools .glass:not(.greet) svg{width:64%;height:64%}
+#welcome .start h1{min-height:0}
+#welcome .menu-buttons{container:menu / inline-size;flex:none;min-width:0;z-index:1}
+#welcome .menu-buttons button{max-width:100%}
+#coverVoice:not([hidden]){box-sizing:border-box;flex:0 1 auto;position:relative;z-index:2;pointer-events:auto;
+ width:min(22rem,94%);margin:6px auto 12px;min-height:min(3.7em,19dvh);max-height:33dvh;
+ overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;font-size:.96rem;line-height:1.32;
+ background:#fffdf0;color:#224d37;padding:10px 15px;border-radius:14px;box-shadow:0 4px 14px #14251140}
+@media(max-aspect-ratio:4/5){
+ #welcome .menu-buttons{width:min(96%,max(min(83%,382px),15rem))}
+ #welcome .start{bottom:max(6%,calc(var(--safe-b) + 14px))}
+ #welcome #coverInfo span{font-size:min(.74rem,14px);padding:4px 9px}
+}
+@media(min-aspect-ratio:4/5){
+ #welcome .menu-buttons{width:min(96%,max(min(64%,415px),14rem))}
+ #coverVoice:not([hidden]){position:fixed;top:calc(max(2%,var(--safe-t)) + 64px);right:max(3%,var(--safe-r));width:min(21rem,calc(40vw - var(--safe-r)));max-height:calc(100dvh - 150px - var(--safe-t) - var(--safe-b));margin:0}
+ #coverInfo>*{font-size:min(.93rem,18px)}
+}
+@media(max-height:540px) and (orientation:landscape){
+ #welcome .start{top:max(12%,calc(var(--safe-t) + 48px))}
+ #welcome .menu-buttons{width:min(98%,max(68%,13rem));gap:9px}
+ #welcome .menu-buttons button{padding:6px 8px;line-height:1.05;min-height:42px}
+ #welcome #coverInfo .info-foot{display:none}
+}
+@container menu (width < 13rem){
+ #welcome .menu-buttons :is(.sun-btn,.under-btn) svg{display:none}
+ #welcome .menu-buttons button{padding-inline:7px}
+ #welcome .menu-buttons .sun-btn{font-size:min(1.3rem,13.5cqi)}
+ #welcome .menu-buttons .cream-btn{font-size:min(1.13rem,11.5cqi);gap:5px}
+ #welcome .menu-buttons .cream-btn svg{width:.9em;height:.9em}
+ #welcome .menu-buttons .under-btn{font-size:min(.95rem,11.5cqi)}
+ #welcome .sun-btn .resume-label small{font-size:min(.74rem,8cqi)}
+}
+.voice-text{font-size:.9rem;line-height:1.4;color:#34543c}
+.voice-text p{margin:.5em 0}
+.voice-text summary{min-height:44px;align-content:center}
+.voice-control img{width:24px;height:24px}
+.device-choice:empty{display:none}
+
+/* The available measure changes with the reader's font, so let text
+   decide when rows should stack. Monetary values may move as a unit. */
+#modal{container-type:inline-size;container-name:sheet}
+#panel .content{overflow-wrap:anywhere}
+#panel :is(.pair,.row,.group,.metrics,.tabs,.line,.setting)>:not(svg,img,.switch,.square,.thumb,.plain){min-width:0}
+#panel .pair{flex-wrap:wrap;row-gap:4px}
+#panel .pair span{flex:1 1 8rem}
+#panel .pair>b{max-width:100%;white-space:normal;overflow-wrap:anywhere;margin-inline-start:auto;text-align:end}
+#panel .flag{max-width:100%;white-space:normal;text-align:center;overflow-wrap:anywhere}
+#panel :is(.head,.bar,button,summary,small,.flex){overflow-wrap:anywhere}
+#panel .bar button{min-width:0}
+#panel .content>.tabs,#panel .card>.tabs{flex-wrap:wrap}
+#panel .content>.tabs>.tab,#panel .card>.tabs>.tab{flex:1 1 min-content;padding-inline:7px}
+#panel .card>.row:has(>.flag){flex-wrap:wrap;row-gap:5px}
+#panel .card>.row>.flag{margin-inline-start:auto}
+#modal[data-view=settings] .group{flex-wrap:wrap}
+#modal[data-view=settings] .group>button:not(.plain){flex:1 1 10rem}
+@container sheet (max-width:21rem){
+ #panel .metrics{flex-wrap:wrap;padding:6px}
+ #panel .metrics>div{flex:1 1 7.6rem;padding:4px;border-left:none}
+ #panel .line:not(.mini-line){flex-wrap:wrap;row-gap:5px}
+ #panel .line>.flex{flex:1 1 6.3rem}
+ #panel .line>.flag,#panel .line>.right{margin-inline-start:auto}
+ #panel .tabs{flex-wrap:wrap}
+ #panel .tabs .tab{flex:1 1 6rem!important}
+ #panel .market-now .flag{white-space:normal}
+ #panel .head .headpic{display:none}
+ #panel :is(.head,.bar,.card,.content){padding-inline:10px}
+ #panel .setting{gap:6px}
+ #panel .setting>span{flex:1 1 auto}
+ #panel .volume-row{flex-wrap:wrap}
+}
+@container sheet (max-width:15.5rem){
+ #modal[data-view=finance] .hero{display:grid;grid-template-columns:1fr;min-height:0}
+ #modal[data-view=finance] .hero img{display:none}
+ #modal[data-view=finance] .hero h2{font-size:1.1rem;overflow-wrap:normal}
+ #modal[data-view=finance] .hero small{overflow-wrap:anywhere}
+ #panel .head{display:grid;grid-template-columns:auto 1fr auto auto;gap:4px}
+ #panel .head>.flex{grid-row:2;grid-column:1/-1}
+ #panel .head>.voice-control{grid-area:1/3}
+ #panel .head>[data-act=close]{grid-area:1/4}
+ #panel .bar{flex-wrap:wrap;gap:6px}
+ #panel .bar>button{flex:1 1 8rem}
+ #panel .card>.row{flex-wrap:wrap}
+ #panel .content>.tabs>.tab,#panel .card>.tabs>.tab{flex-basis:7rem!important}
+}
+@media (max-height:400px){
+ #panel>.head,#panel>.bar{padding-block:5px}
+ #panel .head h1{font-size:clamp(18px,1rem,24px)}
+ #panel .head small{line-height:1.15}
+}
+
+#mapVoice:not([hidden]){position:absolute;top:calc(var(--top) + var(--hud) + 15px);z-index:4;left:50%;transform:translateX(-50%);border-radius:14px;color:#214737;background:#fffdf2;box-shadow:0 4px 14px #14251140;max-width:88vw;width:max-content;text-align:center;padding:10px 16px;line-height:1.3;pointer-events:none}
+#enroute:has(.news-back){z-index:9}
+#panel .row:has(>.heartbar),#panel .row:has(>.pos,>.neg){flex-wrap:wrap;row-gap:6px}
+#panel .row>:is(.neg,.pos),#panel .row>.heartbar{margin-inline-start:auto;flex:none}
+#panel .heartbar{max-width:100%;flex-shrink:0}
+#panel .heartbar svg{width:min(1.18em,24px);height:min(1.18em,24px)}
+#panel [data-act^="pickBonus"]{min-height:44px}
+#panel .row>:is(.neg,.pos),#panel .market-now .flag,#panel .metrics b{overflow-wrap:normal;max-width:100%}
+#panel .row>:is(.neg,.pos){white-space:normal}
+.schedule-step{margin:.7rem 0}
+.schedule-step>b,.schedule-step small{display:block}
+.schedule-step small{margin-top:.12rem}
+.schedule-step time{display:inline-block;white-space:nowrap;font-variant-numeric:tabular-nums;color:#00653d;margin-right:.25em}
+/* A control stays in its final position while its page appears. */
+#modal[open]{animation:show-surface .17s ease-out}
+body:not(.reduce) #panel.transit .content>:nth-child(-n+4):is(button,:has(button,input,summary)){animation-name:show-surface;animation-duration:.15s;animation-delay:0s}
+@keyframes show-surface{from{opacity:.72}to{opacity:1}}
+/* Keep captions out of the illustration when their full text needs space. */
+.mini-figure .mini-badge{max-width:calc(100% - 20px);white-space:normal;overflow-wrap:anywhere;pointer-events:none}
+.mini-figure.full-caption .mini-badge{position:static;display:block;width:fit-content;max-width:100%;margin-top:5px}
+@container illustration (max-width:16.5rem){
+ .mini-figure .mini-badge{position:static;display:block;width:fit-content;max-width:100%;margin-top:5px}
+}
+@container illustration (max-width:23rem){
+ .mini-figure .mini-speech{position:static;display:block;width:auto;margin-top:6px}
+ .mini-figure .mini-speech:before{display:none}
 }

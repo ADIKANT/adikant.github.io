@@ -47,13 +47,53 @@ function labInvitation(p){
     small(feedback?'«Покупателям понравилось! Хотим такое же качество в следующий раз».':'«Уже неплохо! Если привезете партию с оценкой от 92, о новинке узнает больше покупателей».'),
     count('Качество',review.quality+' из 100'),count('Интерес после пробы','+'+review.boost+' п.')):'')
 }
+// Alternatives for the same operation, independent of the two labels in
+// the chain. A question can be reopened without drawing different options.
+const alternatives={
+ labMilk:['Подготовить только сливки','Подготовить сыворотку','Нужна молочная основа. Сливки и сыворотка дали бы другой продукт.'],
+ labHeat:['Охладить без нагрева','Только подогреть перед розливом','В карточке пастеризации есть и нагрев, и последующее охлаждение.'],
+ labPack:['Оставить в открытом чане','Перелить в цистерну для сырья','Готовая партия отправляется в магазин в своей упаковке.'],
+ labCulture:['Добавить фруктовую смесь','Снять сливки с основы','Для сквашивания нужна закваска. Наполнитель меняет вкус уже готовой основы.'],
+ labBerry:['Соединить с персиковым пюре','Добавить вишневый слой','Для этого вкуса в рецепте указана клубника.'],
+ labGlass:['Разложить по формочкам','Взбить до плотного крема','Важна текучесть. Напиток разливают по бутылочкам.'],
+ labCurd:['Взять густую сметану','Взять готовый йогурт','Для этой основы нужны творожные зерна.'],
+ labSpoon:['Оставить сухие зерна','Взбить в жидкий напиток','Начинка должна остаться нежной и густой.'],
+ labLayer:['Вмешать все добавки в основу','Взбить основу с сиропом','В двухслойном десерте добавку можно попробовать отдельно.'],
+ labCream:['Собрать обезжиренную часть','Отделить сыворотку от сгустка','Сепаратор выделяет более жирную часть молока.'],
+ labCheck:['Измерить сахаристость','Сверить цвет упаковки','У сливок важна жирность. У напитка проверяют сочетание основы и сока.'],
+ labCool:['Подогреть повторно','Оставить на горячей линии','По карточке на этом шаге нужно снизить температуру.'],
+ labWhey:['Собрать молочный жир','Оставить только сливки','После образования сгустка остается жидкость. Это сыворотка.'],
+ labWarm:['Развести сухую смесь','Подготовить холодные сливки','Для топленой основы нужен длительный нагрев молока.'],
+ labDrink:['Добавить кефирную закваску','Взбить со сливками','В рецепте сывороточного напитка вкус задает сок.'],
+ labPeach:['Добавить ягодное пюре','Выложить вишневый слой','По карточке нужен персиковый наполнитель.'],
+ labCherry:['Вмешать клубничное пюре','Добавить слой протертых персиков','Здесь на творожную основу кладут вишню.']
+}
+function lessonState(v){
+ return v.lesson?{...s,practice:v.lesson.original}:s
+}
+const repeatLesson=v=>!v.curd&&D.adult(s)&&D.attempts(lessonState(v),v.p)>0
+const sampleProblem=v=>v.drill?.task||v.lesson?.question||D.prototypes(s,v.p,v.track)
+function stageChoices(v,sequence,gap){
+ if(gap<0)return sequence
+ const other=alternatives[labActions[v.p][gap]].slice(0,2)
+ other.splice(gap,0,sequence[gap])
+ return other
+}
+const lessonMethods={first:'С первого раза',guided:'С подсказкой',retry:'После ошибки',review:'После разбора',skipped:'Сразу к образцам'}
+function lessonRecord(r){
+ return lessonMethods[r.method]+'. '+(r.right?'Верная проба с первого раза.':r.corrected?'Проба исправлена после разбора.':'Первая проба не подошла.')+' Лучшая оценка '+r.score+' из 100.'
+}
+function lessonHistory(p){
+ const rows=(s.practice?.log||[]).filter(r=>r.p===p).reverse()
+ return rows.length?details('Мои попытки ('+rows.length+')',...rows.map(r=>small('День '+r.day+'. '+lessonRecord(r)))):''
+}
 function workshopStart(p,curd=false){
  const track=s.recipes.includes(p)?view.track??0:-1
  show('workshop',{p,curd,track,part:0,found:false,done:0,hint:'',sample:-1})
 }
 function foodDeck(items,phase){
  const salt=view.curd?12:view.p
- const order=phase===1?D.stepOrder(s,salt):D.answerOrder(s,salt)
+ const order=phase===1?D.stepOrder(lessonState(view),salt):D.answerOrder(lessonState(view),salt)
  return order.map(i=>({x:items[i],i}))
 }
 function materialChoice(p){
@@ -96,9 +136,10 @@ function caseQuestion(scenario,fallback){
   '</tbody></table><h3>'+x.ask+'</h3>'
 }
 function studyReview(v){
- const id=v.curd?12:v.p,notes=foodLibrary.notes[id],scenario=useCase(v)?D.situation(s,v.p):null
+ const id=v.curd?12:v.p,notes=foodLibrary.notes[id],scenario=useCase(v)?D.situation(lessonState(v),v.p):null
  if(v.part===0)return (scenario?.choices[0]||foodLibrary.labels[notes[2][0]])+'. '+(scenario?.explain||notes[3])
- const step=!v.curd&&D.adult(s)&&D.attempts(s,v.p)>0?missingStage(v):v.done
+ const step=repeatLesson(v)?missingStage(v):v.done
+ if(repeatLesson(v))return notes[4][step]+'. '+alternatives[labActions[id][step]][2]
  return notes[4][step]+'. '+(step===2?'Продукт готов.':step===0?'С этого начинается работа.':'Затем нужно '+notes[4][2].toLowerCase()+'.')
 }
 function chainHint(id,i){
@@ -122,7 +163,7 @@ function clueControl(full=false){
 function workshop(v){
  const {p,part,track:k,found,done,hint,curd,sample}=v,t=pr(p),id=curd?12:p
  const [pic,question,choices,story,sequence,linkTo]=foodLibrary.notes[id]
- const proto=D.prototypes(s,p,k),a=proto.a
+ const proto=sampleProblem(v),a=D.project(s,p,k)
  const guided=D.junior(s)
  const steps=curd?3:5,labels=[useCase(v)?'Задача':'Знакомство','Как это делают',curd?'Готово!':'Закупки по желанию','Два образца','Исследование']
  const progress='<div class="recipe-flow">'+Array.from({length:steps},(_,i)=>'<i class="'+(i<=part?'done':'')+'"></i>').join('')+'</div>'
@@ -131,8 +172,8 @@ function workshop(v){
  const next=(text,block=false)=>backOne+mainBtn('labPart:'+(part+1),guided?text+icon('next'):text,block)
  const response=hint?'<div class="recipe-hint" aria-live="polite">'+small(hint)+'</div>':''
  let body='',buttons=''
- const scenario=useCase(v)?D.situation(s,p):null
- const known=!curd&&D.adult(s)&&D.attempts(s,p)>0
+ const scenario=useCase(v)?D.situation(lessonState(v),p):null
+ const known=repeatLesson(v)
  const skip=known&&part<2?btn('labSkip','Сразу к новой задаче'):''
  if(part===0){
   const answers=foodDeck(scenario?.choices||choices,0)
@@ -156,7 +197,7 @@ function workshop(v){
     const filled=known?i!==gap||done===3:i<done
     return '<span class="'+(filled?'filled':'')+'"><b>'+(i+1)+'</b>'+(filled?name:'…')+'</span>'
    }).join('')+'</div>'+
-   (done<3?foodDeck(sequence,1).map(({x,i})=>!known&&i<done?'':btn('labStep:'+i,x,'quiet')).join('')+(v.revealed?'':clueControl(true))+skip:'')+response+
+   (done<3?foodDeck(stageChoices(v,sequence,gap),1).map(({x,i})=>!known&&i<done?'':btn('labStep:'+i,x,'quiet')).join('')+(v.revealed?'':clueControl(true))+skip:'')+response+
    (done===3?tip(curd?'Под глазурью осталась творожная начинка.':'Готово. Можно сравнить образцы без закупки.'):'')
   buttons=next(guided?'Дальше':curd?'Попробовали!':'Дальше',done!==3)
  }else if(curd){
@@ -172,8 +213,15 @@ function workshop(v){
     (guided?labCompare(proto,z):small('Себестоимость')+'<b>'+rub(z.cost)+'</b>'+small('Качество')+'<b>'+z.quality+' / 100</b>'+small('Срок')+'<b>'+days(z.life)+'</b>'),
     'food-card sample '+(sample===i?'sample-marked':''),false,'Образец '+['А','Б'][index]+', '+rub(z.cost)+', качество '+z.quality+', срок '+days(z.life)+(sample===i?', выбран':''))
   }).join('')
+  if(v.drill){
+   const checked=v.drill.checked
+   const display=checked?note((sample===proto.expected?'Верно. ':'Проверьте расчет. ')+proto.reason+' Подходит '+sampleLetter(proto,proto.expected)+'.',sample===proto.expected?'':'warn'):small(proto.terms)
+   return sheet('Еще один расчет','lab',tip(proto.brief)+'<div class="food-options samples">'+samples+'</div>'+display,
+    btn('back','К результату')+(checked?mainBtn('labDrill','Новая задача'):mainBtn('drillCheck','Проверить',sample<0)),'Та же задача с другими условиями')
+  }
   body=tip(proto.brief)+'<div class="food-options samples">'+samples+'</div>'+
    (sample>=0?note('Выбран '+sampleLetter(proto,sample)+'. '+(D.junior(s)?'Проверь, что просила лавка.':'Проверьте условия покупателя.')):'')+
+   (proto.terms?small(proto.terms):'')+
    (guided?details('Сравнить все свойства',...proto.order.map(i=>{
     const z=proto.samples[i];return count(sampleLetter(proto,i),rub(z.cost)+', '+z.quality+' из 100, '+days(z.life))
    })):small('Расчет за один ящик.'+(proto.approximate?' Для недостающего молока взяли цену соседей.':'')+' Цена на рынке сейчас '+rub(proto.quote)+'.'))
@@ -182,27 +230,28 @@ function workshop(v){
   const right=sample===proto.expected||proto.expected===-1
   const score=studyScore(v,proto),result=D.studyResult(s,p,k,score)
   const target=sampleLetter(proto,proto.expected)
-  body=heroFood+note((right?'Верно. ':'Выбран '+sampleLetter(proto,sample)+'. Для заказа лучше подходит '+target+'. ')+proto.reason+
+  const log=s.practice?.log?.find(r=>r.p===p&&r.visit===v.lesson?.visit)
+  body=heroFood+(log&&D.adult(s)?small(lessonRecord(log)):'')+note((right?log?.corrected?'Теперь верно. ':'Верно. ':'Выбран '+sampleLetter(proto,sample)+'. Для заказа лучше подходит '+target+'. ')+proto.reason+
    ' Подходит '+(proto.expected?'отборный':'обычный')+' вариант.',right?'':'warn')+
-   (v.lastRating!==undefined?small('За смешивание '+v.lastRating+' из 100. Учитываем лучшую оценку '+score+'.'):'')+
+   (v.lastRating!==undefined?small(safe(v.lastMix||'')+' За смешивание '+v.lastRating+' из 100. Учитываем лучшую оценку '+score+'.'):'')+
    studyTerms(result,score)+
    (a.why?note(a.why+'. Можно закончить задание бесплатно.','warn'):'')+
-   btn('labFree','Завершить без оплаты')+
+   (a.why?'':btn('labFree','Завершить без оплаты'))+(D.adult(s)?btn('labDrill','Еще раз с другими числами')+btn('labAgain','Новая задача по продукту'):'')+
    small('Плата за исследование и выпуск ящиков считаются отдельно.')
   if(!D.edition(s,p)?.current&&!s.research)body+=line('lab','Составить свой рецепт','Можно выбрать отдельную серию для покупателя.','kitchen:'+p,flag('На кухню'))
   if(!a.why)body+=btn('mini:lab','Смешать вкус бесплатно')+small('Сохраним лучшую оценку. Оплата только после подтверждения.')
-  buttons=backOne+(a.why?mainBtn('back','В лабораторию'):mainBtn('fundLab','Запустить за '+rub(a.fee)))
+  buttons=backOne+(a.why?mainBtn('labFree','В лабораторию'):mainBtn('fundLab','Запустить за '+rub(a.fee)))
  }
  return sheet(labels[part],'lab',progress+body,buttons,'Шаг '+(part+1)+' из '+steps)
 }
 const sampleLetter=(q,i)=>q.order.indexOf(i)===1?'Б':'А'
-const studyScore=(v,q)=>Math.max(v.sample===q.expected||q.expected===-1?100:65,v.best||0)
+const studyScore=(v,q)=>Math.max(v.sample===(v.lesson?.question||q).expected||q.expected===-1?100:65,v.best||0,v.lesson?.best||0)
 const useCase=v=>!v.curd&&D.adult(s)&&D.difficulty(s,'questions')!=='easy'
-const missingStage=v=>Math.floor(D.roll(s.seed,s.day,v.p,D.attempts(s,v.p),1687)*3)
+const missingStage=v=>Math.floor(D.roll(s.seed,s.day,v.p,D.attempts(lessonState(v),v.p),1687)*3)
 function studyTerms(q,score){
  const later=q.saved?'Экономия '+days(q.saved)+'.':q.days===1?'Раньше завтрашнего дня закончить нельзя.':'При оценке от 75 работа займет на день меньше.'
  return metrics(['Молоко',q.litres+' л'],['Работа',days(q.duration)],['Плата',rub(q.fee)])+
-  small('Готово в день '+q.ready+'. '+later+(q.track<0?' Стартовый интерес к новинке +'+q.interest+'%.'+(score<70?' От 70 баллов прибавка составит 15%.':''):' Улучшение рецепта. '+techDetails[q.track]+'.'))+
+  small((q.why?'Срок после запуска составит '+days(q.duration)+'. ':'Если начать сейчас, будет готово в день '+q.ready+'. ')+later+(q.track<0?' Стартовый интерес к новинке +'+q.interest+'%.'+(score<70?' От 70 баллов прибавка составит 15%.':''):' Улучшение рецепта. '+techDetails[q.track]+'.'))+
   (q.why?'':small('После оплаты останется '+q.after+' л молока и '+rub(q.left)+'.'))
 }
 function labReceipt(v){
@@ -214,8 +263,8 @@ function labReceipt(v){
 function confirmStudy(v,approved=false){
  const {p,track,score,sample,taste}=v
  if(!approved&&checkReserve('research',[p,track,score,sample],()=>confirmStudy(v,true)))return
- if(D.research(s,p,track,score,sample)){
-  if(taste!==undefined)D.finishTasting(s,taste)
+ if(D.research(s,p,track,score,sample,!!v.lesson)){
+  if(taste!==undefined&&!v.tasteSaved)D.finishTasting(s,taste)
   s.minis={...s.minis,lab:Math.max(score,s.minis?.lab||0)}
   persist();hud();sound('success')
   if(historyStack.at(-1)?.id==='lab')historyStack.pop()
@@ -225,37 +274,49 @@ function confirmStudy(v,approved=false){
 function workshopAction(id,i,b){
  if(view.id!=='workshop')return
  const v=view
- const scenario=useCase(v)?D.situation(s,v.p):null,known=!v.curd&&D.adult(s)&&D.attempts(s,v.p)>0
- const q=D.prototypes(s,v.p,v.track)
- if(id==='labSkip'&&known&&v.part<2)return update({part:3,found:true,done:3,hint:''},false)
+ const scenario=useCase(v)?D.situation(lessonState(v),v.p):null,known=repeatLesson(v)
+ const q=sampleProblem(v)
+ if(id==='labDrill'&&D.adult(s)&&v.lesson&&(v.part===4||v.drill?.checked)){
+  const n=(v.drill?.n||0)+1
+  const task=D.sameRule(s,v.p,v.track,v.lesson.question,n)
+  if(!v.drill)historyStack.push({...v})
+  return show('workshop',{...v,part:3,sample:-1,drill:{n,task,checked:false}},true)
+ }
+ if(v.drill){
+  if(id==='tasteTest'&&[0,1].includes(i))return update({sample:i,drill:{...v.drill,checked:false}})
+  if(id==='drillCheck'&&v.sample>=0)return update({drill:{...v.drill,checked:true}})
+  return
+ }
+ if(id==='labSkip'&&known&&v.part<2)return update({part:3,found:true,done:3,hint:'',skipped:true},false)
  if(id==='labClue'&&v.part<2){
   if(v.part===1&&v.done>=3)return
-  return update({hint:studyReview(v),revealed:true})
+  return update({hint:studyReview(v),revealed:true,assisted:true})
  }
  if(id==='labPart'){
   if(i>v.part&&((v.part===0&&!v.found)||(v.part===1&&v.done<3)||(v.part===3&&v.sample===-1)))return
+  if(i===4&&v.part===3&&!v.curd&&v.sample>=0&&D.reviewLesson(s,v,q,studyScore(v,q)))vault.save(currentSlot,s)
   if(i>=0&&i<=(v.curd?2:4)&&Math.abs(i-v.part)===1)update({part:i,hint:'',mistakes:0,revealed:false},false)
  }else if(id==='labPick'&&v.part===0){
   if(!v.found){
    const hit=i===0,mistakes=(v.mistakes||0)+Number(!hit)
    const reveal=mistakes>=2||!!v.revealed
-   update({found:hit,mistakes,revealed:reveal,hint:hit?'Верно. '+(scenario?.explain||'Можно перейти к следующему шагу.'):
+   update({found:hit,mistakes,revealed:reveal,assisted:v.assisted||reveal,retried:v.retried||!hit,hint:hit?'Верно. '+(scenario?.explain||'Можно перейти к следующему шагу.'):
     reveal?studyReview(v):scenario?.hint||pictureHints[v.curd?12:v.p]})
    sound(hit?'success':'tap')
   }
  }else if(id==='labStep'&&v.part===1){
   const expected=known?missingStage(v):v.done,hit=i===expected,mistakes=hit?0:(v.mistakes||0)+1
   const reveal=!hit&&(mistakes>1||!!v.revealed)
-  update({done:hit?known?3:v.done+1:v.done,mistakes,revealed:reveal,hint:hit?'':reveal?studyReview(v):chainHint(v.curd?12:v.p,expected)})
+  update({done:hit?known?3:v.done+1:v.done,mistakes,revealed:reveal,assisted:v.assisted||reveal,retried:v.retried||!hit,hint:hit?'':reveal?studyReview(v):chainHint(v.curd?12:v.p,expected)})
   sound(hit?'success':'tap')
  }else if(id==='labVendor'&&v.part===2){
   if(pr(v.p).needs.includes(b)&&D.sellers[i]?.kinds.includes(b))show('buy',{kind:b,vendor:i,n:1,experiment:true})
  }else if(id==='tasteTest'&&v.part===3&&[0,1].includes(i))update({sample:i})
  else if(v.part===4&&!v.curd&&[0,1].includes(v.sample)){
+  if(id==='labAgain'&&D.adult(s)&&v.lesson)return workshopStart(v.p)
   if(id==='labFree'){
-   D.finishLesson(s,v.p,q.aim,q)
-   if(v.taste!==undefined)D.finishTasting(s,v.taste)
-   persist();return show('lab',{p:v.p},true)
+   if(historyStack.at(-1)?.id==='lab')historyStack.pop()
+   return show('lab',{p:v.p},true)
   }
   if(id==='fundLab')return confirmStudy({...v,score:studyScore(v,q)})
  }

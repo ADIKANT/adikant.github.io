@@ -92,5 +92,17 @@ function waitSummary(q,compact=false){
  if(q.finish.length>3)rows.push('еще '+(q.finish.length-3))
  const changes=[rows.length?'Будет готово к этому часу. '+rows.join(', ')+'.':'',q.remaining?'Останется в работе '+q.remaining+'.':'',
   !compact&&q.made?'Помощники поставят на линию '+plural(q.made)+'.':'',q.cash!==s.cash?'На счету будет '+rub(q.cash)+'.':''].filter(Boolean)
- return (changes.length?small(changes.join(' ')):'')+q.risk.map(a=>note(stores(a.store).name+'. '+safe(a.why)+'. За срыв удержат '+rub(a.fine)+'.','warn')).join('')
+ const show=q.missedShow?note('После перевода часов сегодняшнюю поставку на фестиваль уже не засчитают. Груз нужен до '+formatTime(q.missedShow)+'. Штрафа нет.','warn'):''
+ return (changes.length?small(changes.join(' ')):'')+show+q.risk.map(a=>{
+  const first=a.first&&s.orders.find(o=>o.id===a.first.id)
+  const pay=a.payment
+  const income=pay?' Первый платеж за эти заказы '+rub(pay.value)+(pay.at>=s.day*840?' в день '+(Math.floor(pay.at/840)+1):' к '+formatTime(pay.at))+'.':''
+  const help=a.recoverable&&first?' В '+formatTime(a.first.at)+' сначала '+(a.first.type==='make'?'выпустите':'отправьте')+' "'+pr(first.p).name+'" для магазина "'+stores(first.store).name+'".':
+   a.code==='raw'?' Проверьте поставки молока до перевода часов.':a.code==='cash'?' Отложите траты или пополните кассу.':' Проверьте заказ до перевода часов.'
+  return note(stores(a.store).name+'. '+safe(a.why).replace(/\.$/,'')+'.'+help+income+' За срыв удержат '+rub(a.fine)+'.','warn')
+ }).join('')+(q.sequence?.length?details('Как успеть после перевода часов',...q.sequence.map(x=>{
+  const action=x.type==='make'?'Выпустите '+plural(x.qty)+(x.select?' с проверкой':''):
+   'Отправьте '+plural(x.qty)+'. '+({own:'Свой фургон',hire:'Наемная машина',pool:'Сборный рейс'})[x.mode]+'. Маршрут "'+D.paths[x.route][0]+'"'
+  return '<div class="schedule-step"><b><time>'+formatTime(x.at)+'</time> '+stores(x.store).name+'</b>'+small(pr(x.p).name+'. '+action+'. Расход '+rub(x.fee)+'. '+(x.type==='make'?'Готовность':'Прибытие')+' в '+formatTime(x.end)+'.')+'</div>'
+ }),small('Этот порядок учитывает текущие запасы и деньги. Если измените заказы или расходы, проверьте прогноз заново.')):'')
 }

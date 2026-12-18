@@ -12,11 +12,11 @@ const breedStories=[
 ]
 function speakerOptions(){
  return details('Громкость и голос Ани',
-  small('Динамик повторяет подсказку. Нажмите еще раз, чтобы остановить голос.'),
+  small('Динамик включает запись Ани. Нажмите еще раз, чтобы остановить голос. Системное чтение запускается отдельно и только на один раз.'),
   ...Object.entries({music:'Музыка',nature:'Природа',fx:'Действия',voice:'Голос Ани'}).map(([k,title])=>{
    const val=s.mix?.[k]??GameAudio.presets[k]
    return '<label class="volume-row"><span>'+title+'</span><input type="range" min="0" max="100" data-volume="'+k+'" value="'+val+'"><output>'+val+'%</output></label>'
-  }),btn('speak:welcome',icon('sound')+' Послушать Аню','quiet demo-voice'))
+  }),btn('speak:welcome',icon('sound')+' Послушать Аню','quiet demo-voice'),'<div class="device-choice" data-preview>'+deviceButton(true)+'</div>')
 }
 function speakMission(){
  const g=guideStep(),cmd=g.action.split(':')[0],spoken=mapCue(g)
@@ -25,7 +25,7 @@ function speakMission(){
  if(cmd==='cow')key=D.cow(s,+g.action.split(':')[1])?.lastFeed===s.day?s.buildings.barn>=2?'machine':'milk':'feed'
  if(!Object.hasOwn(AnyaLines,key))key=({plant:'factory',factory:'factory',orders:'orders',farm:'farm',warehouse:'warehouse',field:'field',lab:'lab'})[g.site]||'morning'
  if(cmd==='fast')key='watch'
- GameAudio.speak(key,GameAudio.localVoice()&&g.title?g.title+'. '+AnyaLines[key]:'','speakTask')
+ GameAudio.speak(key,'','speakTask')
 }
 function compareCows(b,coat){
  const fields=[['Удой','yieldL',27,' л'],['Жир','fat',5.4,'%'],['Корм','feed',22,' кг']]
@@ -39,7 +39,7 @@ function compareCows(b,coat){
 }
 function yardDoor(){
  const litter=D.litter(s),left=litter.filter(a=>!a.found).length
- return line('shed','Загон · '+D.beds(s)+' мест',left?'После ветра остался мусор. Поможем стаду?':'Погладить коров, заглянуть во двор','yard',flag(left?'Убрать · '+left:'Осмотреть',left?'yellow':''))
+ return line('shed','В загоне '+plural(D.beds(s),'место','места','мест'),left?'После ветра остался мусор. Поможем стаду?':'Погладить коров, заглянуть во двор','yard',flag(left?'Убрать · '+left:'Осмотреть',left?'yellow':''))
 }
 function cleanItem(a){
  const shape=[
@@ -148,6 +148,14 @@ function investmentLesson(key){
   small(investmentSummary(q)),
   details('Как посчитали?',small('Берем сегодняшний урожай. Излишек оставляем на следующие дни. Если корма мало, считаем недостающие килограммы по цене соседей — '+rub(plan.unit)+' за кг. Они продают по 40 кг. Сезон, цены и размер стада изменят срок.'+(mill?' Учитываем еще 10 ₽ в день на содержание. Для максимальной прибавки нужен точный помол.':''))))
 }
+function forageExplanation(){
+ const a=D.forageEffect(s)
+ const rule='За каждый балл выше 92 к множителю базового удоя добавляется 0,003. За каждый балл ниже 92 вычитается столько же. При качестве 100 прибавка равна 0,024.'
+ if(!s.feed||!a.cows)return rule+(a.cows?'':' Сегодня все уже поели или отдали молоко.')
+ const actual=a.capped&&a.grade>92&&!a.delta?'Удой уже на пределе.':!a.delta?'После округления литров столько же.':
+  'При качестве '+num(a.grade)+' получится '+a.total+' л, при 92 было бы '+a.base+' л.'
+ return rule+' Прогноз обычной дойки для тех, кто еще не ел. '+actual
+}
 function feedLesson(){
  const {daily,need,inbound,arrival,shortage,field,mill}=D.forageBudget(s)
  const grade=s.feedGrade??92,full=Math.floor(Math.max(0,s.feed+inbound-need)/daily)
@@ -160,7 +168,7 @@ function feedLesson(){
   wait?'Дождитесь разгрузки перед кормлением.':full?'Пока покупать корм не нужно.':'Можно заготовить сено заранее.'
  return card('<b>'+title+'</b>',small('Стадо съедает '+daily+' кг в день. '+(inbound?'К '+eta(arrival)+' привезут '+inbound+' кг. ':'')+tip),
   wait?link('fast','К ближайшему событию'):'',
-  details(rough+' · как это влияет на молоко?',small('Качество смеси зависит от веса каждой порции. После обычного покоса у сена 94 балла.'+(s.feed?' В запасе '+num(grade)+' из 100.':'')+' Каждые 10 баллов сверх 92 добавляют 3% к базовому удою. У плохого сена эффект обратный.')))+
+  details(rough+' · как это влияет на молоко?',small('Качество смеси зависит от веса каждой порции. После обычного покоса у сена 94 балла.'+(s.feed?' В запасе '+num(grade)+' из 100.':'')+' '+forageExplanation())))+
   (field?line('hay',s.buildings.field?'Улучшить поле':'Зачем свое поле?',field.before.qty+' кг за '+rub(field.before.cost)+' сейчас. После покупки — '+field.after.qty+' кг за '+rub(field.after.cost)+' за сбор. '+investmentSummary(field),'build:field',flag(rub(field.invest))):'')+
   (!s.buildings.field?small('Свой участок открывает мельницу. За точный помол можно собрать больше корма.'):'')+
   (mill&&s.buildings.field?line('mill',s.buildings.mill?'Улучшить мельницу':'Зачем мельница?','При точном помоле получим еще '+(mill.after.qty-mill.before.qty)+' кг к одному сбору. '+investmentSummary(mill),'build:mill',flag(rub(mill.invest))):'')

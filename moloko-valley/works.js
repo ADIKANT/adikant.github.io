@@ -222,15 +222,30 @@ const DairyWorks=E=>{
    const planQuality=clamp((q.blend?.quality||0)+average+s.tech[p][0]*3+(t.family==='rich'&&milk.fat>=4.4?5:0)+s.buildings.lab*2+(select?7:0)+(mods(s).quality||0),0,100)
    return {select,cost:q.cost+add,quality:approximate?planQuality:q.quality,life:q.life}
   })
+  // The factory price is kept intact. These are two delivered offers
+  // for an exercise, with the cost of a cold box shared across its cases.
+  let terms=''
+  if(E.adult(s)&&E.difficulty(s,'questions')!=='easy'){
+   const cases=E.sampleCount(s,p)
+   const upgrade=Math.floor(E.roll(s.seed,s.day,p,E.attempts(s,p),143)*3)
+   const charge=upgrade===0?180:upgrade===1?90:210
+   const delta=Math.round(charge/cases),cost=delta*cases,index=Number(upgrade!==0)
+   const chosen=samples[index]
+   chosen.routeCost=delta
+   chosen.extraDay=Number(upgrade===2)
+   chosen.cost+=delta;chosen.life+=chosen.extraDay
+   terms='Охлаждение '+(index?'отборной':'обычной')+' партии из '+cases+' ящиков стоит '+cost+' ₽. В себестоимости уже учтено '+delta+' ₽ на ящик.'+
+    (upgrade===2?' Защитный вкладыш добавляет еще день хранения.':'')+' В цехе цены останутся прежними.'
+  }
   const question=E.problem(s,p,track,samples)
   const quantity=Math.max(0,E.compete(s,p).buyers)
-  return {a,samples,...question,approximate,quantity,quote:E.quote(s,p)}
+  return {a,samples,terms,...question,approximate,quantity,quote:E.quote(s,p)}
  }
- function research(s,p,track=-1,score=0,sample){
+ function research(s,p,track=-1,score=0,sample,reviewed=false){
   const a=project(s,p,track)
   if(a.why||!E.validScore(score)||sample!==undefined&&![0,1].includes(sample))return false
   const result=E.studyResult(s,p,track,score)
-  if(sample!==undefined){const q=prototypes(s,p,track);E.finishLesson(s,p,q.aim,q)}
+  if(sample!==undefined&&!reviewed){const q=prototypes(s,p,track);E.finishLesson(s,p,q.aim,q)}
   const cost=take(s,-1,a.litres,true).cost
   book(s,-a.fee,'Исследование · '+products[p].name)
   s.today.extra+=cost+a.fee

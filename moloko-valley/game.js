@@ -47,11 +47,12 @@ function hud(){
  updateClock()
  $('#dock').innerHTML=[['map','map','Карта'],['farm','cow','Ферма'],['factory','plant','Цех'],['orders','truck','Заказы'],['market','market','Рынок'],['upgrades','tools','Стройка']].map(([a,pic,label])=>
   btn(a,img(pic,'')+label+(a==='orders'&&s.orders.length?'<i class="badge">'+s.orders.length+'</i>':''),'dock-btn '+(a==='map'?'active':''))).join('')
- const advice=s.guide||s.story?.chosen===null||!!g.focus
+ const advice=s.guide||s.story?.chosen===null||!!g.focus||!!(!g.training&&s.orders.some(o=>o.accepted&&o.until===s.day))
  const title=!advice?'День '+s.day:g.training?g.i===6?'Обучение пройдено':(g.i+1)+' из 6. '+['Коровник','Завтрак','Дойка','Розлив','Отправка','Доставка'][g.i]:s.story?.chosen===null?'Новости долины':g.focus||'Совет Ани'
  const actionTitle=advice?g.title:'Дневник фермы'
  if(!audioOn||!advice||$('#task').getAttribute('aria-label')!==actionTitle+'. '+title){
   $('#task').classList.remove('silent-cue');$('#taskAudio').title='Послушать Аню'
+  if(!GameAudio.reading())$('#mapVoice').hidden=true
  }
  $('#taskAudio').hidden=!advice
  $('#taskAudio').innerHTML=icon('sound')
@@ -148,9 +149,9 @@ function act(action){
   if(!['plus','minus','view','center'].includes(id))clearJourney()
  }
  switch(id){
- case 'challenge':case 'moveMode':case 'returnPoint':case 'branch':case 'branchFile':
+ case 'pinLevel':case 'checkpoint':case 'challenge':case 'moveMode':case 'returnPoint':case 'branch':case 'branchFile':
  case 'keepBoth':case 'reloadSlot':case 'openLatest':case 'retrySave':return continuityAction(id,a,b)
- case 'pathEvening':case 'sendPracticed':case 'pathsAlbum':case 'pathsExit':case 'pathOpen':case 'pathOutside':case 'pathReplay':
+ case 'pathEvening':case 'sendPracticed':case 'pathsAlbum':case 'pathsExit':case 'pathSuggested':case 'pathOpen':case 'pathOutside':case 'pathReplay':
  case 'pathsCards':case 'pathsSeason':case 'pathsShow':case 'pathsTurn':
  case 'pathMusic':case 'playTune':case 'pathNote':case 'pathCount':
  case 'pathHear':case 'pathBegin':case 'pathReady':case 'pathArrive':case 'pathRoad':case 'pathPick':case 'pathHint':
@@ -183,6 +184,8 @@ function act(action){
  case 'speakTask':return speakMission()
  case 'helloCow':return homeFriend()
  case 'speak':return speakAgain(a)
+ case 'readDevice':return readDeviceOnce(a)
+ case 'showVoiceText':return showVoiceText()
  case 'audio':
   audioOn=!audioOn;coverOverride=audioOn
   if(audioOn)GameAudio.unlock()
@@ -192,7 +195,7 @@ function act(action){
   if(i<0)return show('slots',{replaceMode:'new'})
   return act((vault.records[i]?'confirmSlot:':'setup:')+i)
  }
- case 'slots':show('slots');return
+ case 'slots':if(s)persist();show('slots');return
  case 'setup':{
   const seed=randSeed()
   draft={name:['Ромашково','Луговая','Тихий берег'][k],seed,roll:0,cow:D.nickname({seed,cows:[]},1),breed:0,coat:0,slot:k}
@@ -229,8 +232,10 @@ function act(action){
   const seed=draft.seed
   return startOrConfirm(draft.slot,D.create(seed,{...draft,build:true}))
  }
- case 'enter':if(k===currentSlot&&s)return closePanel();return enterFarm(k)
- case 'textFarm':return show('textFarm',{slot:k})
+ case 'enter':if(k===currentSlot&&s)return closePanel();return switchSafely(()=>enterFarm(k))
+ case 'textFarm':
+  if(Number.isInteger(k)&&!portableFarm(k))return
+  return show('textFarm',{slot:k})
  case 'copyText':return copyFarmText()
  case 'readText':return readFarmText()
  case 'download':downloadFarm(k);return
@@ -241,13 +246,13 @@ function act(action){
  case 'backup':pendingFarm=vault.records[k]?.backup;if(pendingFarm)show('restore',{slot:k});return
  case 'apply':
   if(!pendingFarm||vault.blocked(k)||view.id!=='restore'||view.slot!==k)return
-  return vault.records[k]?replaceFarm(k,pendingFarm,!!view.creating):enterFarm(k,pendingFarm,true,!!view.creating)
+  return vault.records[k]?replaceFarm(k,pendingFarm,!!view.creating):switchSafely(()=>enterFarm(k,pendingFarm,true,!!view.creating))
  case 'confirmSlot':case 'restore':return openGamePage(id,a)
  }
  if(!s)return
  const p=view.p??0,n=view.n??1
  switch(id){
- case 'home':return leaveFarm()
+ case 'home':return switchSafely(leaveFarm)
  case 'cupRoute':if(view.id==='cupPlan')return update({pick:k});return
  case 'watchCup':{
   if(!s.league||view.id!=='cupPlan')return
@@ -334,7 +339,7 @@ function act(action){
  case 'skip':{
   const next=D.skipPreview(s,k)
   if(!next||view.id!=='weather')return
-  if(next.risk.length&&view.until!==k)return update({until:k})
+  if((next.risk.length||next.missedShow)&&view.until!==k)return update({until:k})
   closePanel();followTime(k-s.today.minutes,true);return
  }
  case 'peekNext':if(smallJob?.id===k)return act('guide');return
@@ -364,7 +369,7 @@ function act(action){
  case 'toggle':
   if(a==='narrate'||a==='spotlight'){
    s[a]=!(a==='narrate'?D.narrates(s):D.pointsOut(s))
-   if(s[a]&&a==='narrate'&&!audioOn)s.sound=true
+   if(a==='narrate'&&!s[a]){stopCompanion();GameAudio.stopVoice()}
   }else if(a==='motion'){s.reduce=!reduced();s.animationChoice=true}
   else if(['guide','ambient','sound'].includes(a))s[a]=!s[a]
   audioOn=s.sound;ambienceOn=s.ambient
@@ -421,7 +426,7 @@ function act(action){
   return
  }
  case 'approveStudy':if(view.id==='labReceipt')return confirmStudy(view);return
- case 'labClue':case 'labSkip':case 'labFree':case 'labPart':case 'labPick':case 'labStep':case 'tasteTest':case 'labVendor':case 'fundLab':return workshopAction(id,k,b)
+ case 'labDrill':case 'drillCheck':case 'labAgain':case 'labClue':case 'labSkip':case 'labFree':case 'labPart':case 'labPick':case 'labStep':case 'tasteTest':case 'labVendor':case 'fundLab':return workshopAction(id,k,b)
  case 'mini':case 'easy':return beginRound(a,b===undefined?undefined:Number(b),id==='easy')
  case 'confirmTrip':{
   const go=currentResult?.go
@@ -430,6 +435,7 @@ function act(action){
   Object.assign(view,{mode:go.mode,route:go.route})
   return act('ship:'+go.orderId)
  }
+ case 'practiceBreakfast':return practiceBreakfast()
  case 'resultNext':return resultNext()
  case 'careChoice':
   if(D.cow(s,k)&&D.configure(s,'care',D.shift(s).care===k?0:k))refresh()
@@ -468,7 +474,7 @@ function act(action){
  case 'buyPlan':return show('planner',{allowBuy:true})
  case 'dinner':return quickFeed()
  case 'prepTomorrow':case 'buyTomorrow':return tomorrowAction(id==='buyTomorrow')
- case 'pickBonus':case 'claimInvite':case 'chooseCourse':case 'startRematch':case 'saveRematch':return goalsAction(id,a,b)
+ case 'festivalEnter':case 'festivalOrder':case 'festivalChoose':case 'pickBonus':case 'claimInvite':case 'chooseCourse':case 'startRematch':case 'saveRematch':return goalsAction(id,a,b)
  case 'weekGoal':
   if(Routes.chooseGoal(s,a)){persist();hud();if(view.id==='planner')return update({});return show('planner')}
   return
@@ -531,6 +537,7 @@ function act(action){
  }
  case 'sellSpot':return success(D.spot(s,p,view.markup||0,view.release),'Оптовики забирают товар.','truck')
  case 'stall':return success(D.fair(s,p,n,view.release),'Ярмарка открыта.','market')
+ case 'payPart':if(D.credit(s,true,1000))refresh('Платеж внесен.','coin');return
  case 'borrow':case 'pay':if(D.credit(s,id==='pay'))refresh(id==='pay'?'Платеж внесен.':'Деньги в кассе.','coin');return
  case 'decide':if(D.decide(s,k)){D.note(s,D.events[s.story.id].name+' · '+(k?D.events[s.story.id].choice:'Без участия'),'journal')
   if(s.showAward?.day===s.day){persist();hud();sound('success');return show('showWinner',{},true)}
@@ -549,18 +556,27 @@ document.addEventListener('click',e=>{
  if(e.detail&&button===quantityHold.ignore){quantityHold.ignore=null;return}
  GameAudio.unlock()
  const key=button.dataset.act.split(':')[0]
- if(!['audio','speak','speakTask','helloCow','touch','sceneKid','helpBook','askAnya','pathPick','pathCount','playTune','pathNote','pathHint','pathHear','pathBegin','pathOpen','pathRoad','pathArrive','riddle','solve','hearPuzzle','nextPuzzle','slide','pickMode','mixPart','stickers','toggleSeries','sampleSave','sampleFund'].includes(key))sound('click')
+ if(!['audio','speak','speakTask','readDevice','showVoiceText','helloCow','touch','sceneKid','helpBook','askAnya','pathPick','pathCount','playTune','pathNote','pathHint','pathHear','pathBegin','pathOpen','pathRoad','pathArrive','riddle','solve','hearPuzzle','nextPuzzle','slide','pickMode','mixPart','stickers','toggleSeries','sampleSave','sampleFund'].includes(key))sound('click')
  act(button.dataset.act==='build'&&button.dataset.building?'build:'+button.dataset.building:button.dataset.act)
 })
 root.addEventListener('cancel',e=>{e.preventDefault();closePanel()})
 root.addEventListener('click',e=>{if(e.target===root)closePanel()})
 root.addEventListener('change',e=>{if(e.target.dataset?.volume)persist();if(e.target.id==='rawVolume')update({n:+e.target.value})})
+function limitField(e){
+ const field=e.target,len=Number(field.dataset?.nameLimit)
+ if(e.isComposing||![18,28].includes(len))return
+ const value=D.nameLimit(field.value,len)
+ if(field.value!==value)field.value=value
+}
+root.addEventListener('compositionend',limitField)
 root.addEventListener('input',e=>{
+ limitField(e)
  if(e.target.id==='lookHour')return exploreHour(e.target)
  const control=e.target.dataset?.volume
  if(control&&Object.hasOwn(GameAudio.presets,control)&&s){
   const value=D.clamp(Number(e.target.value),0,100)
   s.mix={...s.mix,[control]:value};e.target.nextElementSibling.textContent=value+'%'
+  if(control==='voice')syncVoiceControls()
   GameAudio.environment();return
  }
  if(e.target.id!=='markup')return

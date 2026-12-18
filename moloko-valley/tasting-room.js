@@ -191,25 +191,28 @@ function comparePanel(p,codes){
  return {body:'<div class="sample-pair">'+columns+next+'</div>'+
   small('Сравниваем плату за розлив одного ящика и срок хранения. Утром придет новое письмо, а эти пробы освободят место следующей паре.')+
   (D.expert(s)&&codes.length===1?note('Для заказа сравните две разные пробы. Магазин примет только точное совпадение.'):''),
-  bar:btn('benchStep:letter','К письму')+btn('back','Назад')}
+  bar:btn('benchStep:letter','К письму')+(D.kitchenPair(s,p,true)?btn('benchStep:guided','Задание магазина'):btn('back','Назад'))}
 }
 
 function letterHint(pair,explain){
- const [x,y]=pair.offers,life=pair.criterion==='life'
- const compare=life?'Сроки хранения '+days(x.life)+' и '+days(y.life)+'.':'Расходы на розлив '+rub(x.fee)+' и '+rub(y.fee)+'.'
- if(!explain)return compare+' '+(life?'Что выдержит долгую дорогу?':'Ящики продадут сегодня. За какой заплатим меньше?')
- const delta=life?days(Math.abs(y.life-x.life)):rub(Math.abs(y.fee-x.fee))+' за ящик'
- return compare+' Подходит серия '+testVials[pair.best]+'. '+(life?'Запас на дорогу увеличится на ':'На розливе сэкономим ')+delta+'.'
+ const [x,y]=pair.offers,key=pair.criterion
+ const value=o=>({life:days(o.life),cost:rub(o.fee),quality:o.quality+' из 100',taste:o.taste+' из 100'})[key]
+ const what={life:'Срок хранения',cost:'Плата за розлив',quality:'Качество',taste:'Совпадение с письмом'}[key]
+ const compare=what+'. У серии А '+value(x)+', у серии Б '+value(y)+'.'
+ const why={life:'Нужен больший запас времени.',cost:'Из двух сумм выбираем меньшую.',quality:'Сравниваем баллы качества.',taste:'Сравниваем близость к рецепту покупателя.'}[key]
+ return compare+' '+why+(explain?' Подходит серия '+testVials[pair.best]+'.':'')
 }
+const letterReasons={cost:'Дешевле разлить',life:'Дольше хранится',quality:'Выше качество',taste:'Ближе к образцу'}
+const activePair=(p,v=view)=>v.free?null:D.kitchenPair(s,p,!!v.guidedPair)
 function compareLetter(p,pair,index,feedback){
  const columns=pair.offers.map((q,i)=>'<div class="vial">'+labGlass(p,q.code,'sample'+i,'Серия '+testVials[i])+
-  '<b>'+rub(q.fee)+'</b>'+small(days(q.life))+
+  '<b>'+rub(q.fee)+'</b>'+small(days(q.life))+small('Качество '+(q.missing?'пока неизвестно':q.quality+' / 100'))+small('Совпадение '+q.taste+' / 100')+
   btn('letterPick:'+i,index===i?'Выбрана '+testVials[i]:'Выбрать '+testVials[i],index===i?'letter-pick':'')+'</div>').join('')
  const picked=pair.offers[index]
  return {body:note('<b>'+D.briefShops[pair.aim]+'</b>. '+pair.brief)+
-  small('Вкус устраивает магазин в обеих сериях. Сравните плату за розлив одного ящика и срок хранения.')+
+  small('Расчет на один ящик. Качество зависит от молока, совпадение показывает близость к образцу.')+
   '<div class="sample-pair">'+columns+'</div>'+
-  (picked?'<h3>Почему серия '+testVials[index]+'?</h3>'+group(btn('letterWhy:cost','Дешевле разлить'),btn('letterWhy:life','Дольше хранится')):'')+
+  (picked?'<h3>Почему серия '+testVials[index]+'?</h3>'+group(...Object.entries(letterReasons).map(([reason,text])=>btn('letterWhy:'+reason,text))):'')+
   (feedback?note(feedback,'warn'):'')+link('letterHint','Разобрать выбор'),
   bar:btn('benchStep:letter','К письму')+btn('back','Закрыть без оплаты')}
 }
@@ -218,14 +221,14 @@ function reviewPanel(p,code,index,argument){
  const status=(a.open?'Можно выпускать уже сегодня.':'В день '+(s.day+a.time)+' можно внедрить рецепт.')+
   ' Серия действует четыре дня. После первой продажи покупатели пришлют отзыв.'
  const body='<div class="blend-name">'+glass(p,code,'final')+'<div><b>'+(argument?'Серия ':'Проба ')+testVials[index]+(a.exact?' точно по заказу':' подходит для заказа')+'</b>'+small(seriesDescription(p,code,s.day,a.litres))+'</div></div>'+
-  (argument?note(letterHint(D.kitchenPair(s,p),true)):'')+note(status)+small('«'+D.briefShops[a.aim]+'» заберет один ящик за <span class="offer-sum">'+rub(a.bid)+'</span>. Самовывоз по желанию.')+metrics(['На пробу',a.litres+' л'],['Оплата',rub(a.fee)],['Останется',rub(s.cash-a.fee)])+
+  (argument?note(letterHint(activePair(p),true)):'')+note(status)+small('«'+D.briefShops[a.aim]+'» заберет один ящик за <span class="offer-sum">'+rub(a.bid)+'</span>. Самовывоз по желанию.')+metrics(['На пробу',a.litres+' л'],['Оплата',rub(a.fee)],['Останется',rub(s.cash-a.fee)])+
   small('Сейчас оплатите только разработку и отдадите молоко на пробу. Количество ящиков выберете в цехе. Там же увидите цену розлива с учетом скидок и минимальной платы.')+
   (a.why?note(a.why,'warn')+(D.raw(s)-D.rawHold(s)<a.litres?link('buy:raw','Купить молоко'):'')+
     (s.buildings.lab<Math.max(1,pr(p).lab)?link('build:lab','К строительству'):''):'')
  return {body,bar:btn('benchStep:compare','К пробам')+(a.why?btn('lab:'+p,'В лабораторию'):mainBtn('sampleFund','За рецепт · '+rub(a.fee)))}
 }
 function kitchenPage({p,code,index,stage,argument,feedback}){
- const j=D.shopBrief(s,p),letter=letters[j.aim],pair=D.kitchenPair(s,p),codes=pair?.codes||D.recipeNotes(s,p)
+ const j=D.shopBrief(s,p),letter=letters[j.aim],pair=activePair(p),codes=pair?.codes||D.recipeNotes(s,p)
  let panel
  if(pair&&stage==='compare')panel=compareLetter(p,pair,index,feedback)
  else if(stage==='mix'&&!pair)panel=mixPanel(p,code,index)
@@ -233,9 +236,9 @@ function kitchenPage({p,code,index,stage,argument,feedback}){
  else if(stage==='review'&&codes[index]!==undefined)panel=reviewPanel(p,codes[index],index,argument)
  else if(pair){
   panel={body:hero('lab','Письмо от покупателя',letter[0],pair.brief)+
-   note('Технолог приготовил два варианта по одному рецепту. Выберите серию и объясните выбор.')+
+   note('Технолог предложил две серии. Выберите одну и объясните решение.')+
    small('Проверка бесплатна. Магазин заберет один ящик за '+rub(D.briefPrice(s,p))+'. Решение о запуске останется за вами.'),
-   bar:btn('back','Позже')+mainBtn('benchStep:compare','Сравнить серии')}
+   bar:btn('benchStep:free','Смешать свою пробу')+mainBtn('benchStep:compare','Сравнить серии')}
  }else{
   const q=blendQuote(p,j.target)
   const goal=['Розлив до '+rub(q.fee)+' за ящик','Яркая крышка с сердцем','Хранение от '+days(q.life)][j.aim]
@@ -254,7 +257,7 @@ function kitchenPage({p,code,index,stage,argument,feedback}){
 // incorrect argument. Never read out a different buyer or a free action
 // in place of confirmation of payment.
 function kitchenPrompt({p,code,index,stage,feedback,argument}){
- const pair=D.kitchenPair(s,p),codes=pair?.codes||D.recipeNotes(s,p)
+ const pair=activePair(p),codes=pair?.codes||D.recipeNotes(s,p)
  if(stage==='review'&&codes[index]!==undefined){
   const a=D.seriesOffer(s,p,codes[index],true,argument)
   if(a.why)return a.why
@@ -313,7 +316,12 @@ function kitchenAction(id,a,b,approved=false){
   return
  }
  if(view.id!=='kitchen')return
- const {p,index,code,stage,argument}=view,pair=D.kitchenPair(s,p),codes=pair?.codes||D.recipeNotes(s,p)
+ const {p,index,code,stage,argument}=view,pair=activePair(p),codes=pair?.codes||D.recipeNotes(s,p)
+ if(id==='benchStep'&&a==='guided'&&D.kitchenPair(s,p,true))return update({stage:'letter',free:false,guidedPair:true,index:-1,argument:null,feedback:''},false)
+ if(id==='benchStep'&&a==='free'&&pair){
+  const target=D.shopBrief(s,p).target,code=D.recipeNotes(s,p)[0]??(target===13?3:13)
+  return update({free:true,guidedPair:false,stage:'mix',index:0,code,argument:null,feedback:'',edited:false},false)
+ }
  if(pair&&stage==='compare'&&id==='letterHint')return update({feedback:letterHint(pair,true)})
  if(pair&&stage==='compare'&&id==='letterPick'&&[0,1].includes(k))return update({index:k,feedback:''})
  if(pair&&stage==='compare'&&id==='letterWhy'&&[0,1].includes(index)){

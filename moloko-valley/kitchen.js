@@ -82,27 +82,41 @@ function DairyKitchen(D){
   return {code,fee:q.fee,life:q.life,quality:q.quality,missing:q.litres>D.raw(v),regular:base.fee,
    qualityGain:q.quality-base.quality,lifeGain:q.life-base.life}
  }
- function kitchenPair(s,p){
-  if(!D.expert(s)||!D.products[p]||!Object.keys(s.editions||{}).length||recipeNotes(s,p).length)return null
-  const {aim,target}=shopBrief(s,p)
-  const codes=[target,mixPart(target,2,aim===2?0:2)]
-  if(D.roll(s.seed,s.day,p,8121)<.5)codes.reverse()
-  const offers=codes.map(code=>blendPlan(s,p,code))
-  const [a,b]=offers,criterion=aim===2||a.fee===b.fee?'life':'cost'
-  const best=criterion==='life'?Number(b.life>a.life):Number(b.fee<a.fee)
-  const brief=aim===2?'До лавки далеко. Какой ящик дольше сохранит свежесть?':
-   'Оба ящика продадим сегодня. Какой обойдется дешевле? При равной цене возьмем тот, что дольше хранится.'
+ function kitchenPair(s,p,guided=false){
+  if(!D.expert(s)||!D.products[p]||!Object.keys(s.editions||{}).length||!guided&&recipeNotes(s,p).length)return null
+  const {aim,target,parts}=shopBrief(s,p)
+  // A repeat letter can value a nearby sale, tomorrow's delivery,
+  // the actual batch grade or the recipe. The shop alone is not the answer.
+  const draw=n=>D.roll(s.seed,s.day,p,n,8121)
+  let criterion=['cost','life','taste','quality'][Math.floor(draw(1)*4)]
+  const component=Number(draw(2)<.5)
+  const alternate=mixPart(target,component,(parts[component]+1+Number(draw(3)<.5))%3)
+  const changed=criterion==='life'?mixPart(alternate,2,aim===2?0:2):
+   criterion==='cost'?mixPart(alternate,2,aim===0?1:0):alternate
+  const codes=[target,changed]
+  if(draw(4)<.5)codes.reverse()
+  const litres=s.recipes.includes(p)?2+D.products[p].lab:D.project(s,p,-1).litres
+  const offers=codes.map(code=>({...blendPlan(s,p,code,s.day,litres),taste:blendStats(s,p,code).rating}))
+  const [a,b]=offers
+  if(criterion==='cost'&&a.fee===b.fee||criterion==='quality'&&(a.quality===b.quality||a.missing||b.missing))criterion='taste'
+  const best=Number(criterion==='cost'?b.fee<a.fee:b[criterion]>a[criterion])
+  const brief={
+   cost:'Ящики заберут сегодня. Магазин согласен на любой вкус. За какой вариант заплатим цеху меньше?',
+   life:'Доставка завтра. Покупатель выбирает самый долгий срок хранения. Цена согласована для обеих серий.',
+   quality:'Покупатель готов заплатить за лучший результат проверки. Какой ящик получит более высокую оценку качества?',
+   taste:'Магазин сравнивает вкус с образцом. Какая проба точнее совпадает с письмом по составу и упаковке?'
+  }[criterion]
   return {aim,codes,offers,criterion,best,brief}
  }
  function seriesOffer(s,p,code,release=false,argument){
   const b=blendStats(s,p,code)
   if(!b||!Number.isInteger(p)||s.booklet)return {why:'Выберите образец'}
   const t=D.products[p],open=s.recipes.includes(p),record=recipeNotes(s,p)
-  const a=D.project(s,p,-1),pair=kitchenPair(s,p)
+  const a=D.project(s,p,-1),pair=kitchenPair(s,p,!!argument)
   const fee=open?120+t.lab*60:a.fee,litres=open?2+t.lab:a.litres
   const time=open?0:Math.max(1,a.days-1)
   const reserve=D.rawHold(s)
-  const why=pair&&(pair.codes[pair.best]!==code||argument!==pair.criterion)?'Сравните срок хранения и плату за розлив по условию письма':
+  const why=pair&&(pair.codes[pair.best]!==code||argument!==pair.criterion)?'Проверьте выбранную серию и причину выбора по письму':
    !pair&&!record.includes(code)?'Сначала сохраните образец':
    !pair&&D.expert(s)&&record.length<2?'Сравните два разных образца':
    !pair&&!b.acceptable?'Магазин просит изменить рецепт':

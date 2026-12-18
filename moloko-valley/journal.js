@@ -14,6 +14,13 @@ function guideStep(){
   first&&j.type==='milk'?step('Молоко к '+eta(j.end),'fast','farm',2):
   !j.type&&j.id!=='barn'?step('Стройка · '+D.buildings[j.id].name,'fast',atSite[j.id]):step(j.type==='order'?'Везем заказ':j.type==='milk'?'Ждем молоко':j.type==='make'?'Идет розлив':j.type==='boxes'?'На склад':j.type?'Ждем груз':'Строим коровник','fast',j.type==='order'?'orders':j.type==='make'?'factory':j.type==='boxes'?'warehouse':'farm',j.type==='order'?5:j.type==='milk'?2:j.type==='make'||j.type==='boxes'?3:0)
  if(s.story?.chosen===null)return step(D.events[s.story.id].name,'event')
+ const due=!first&&D.urgentOrder(s)
+ if(due){
+  const {o,late,loadFirst}=due
+  if(late)return step('Не успеть. Штраф '+rub(D.penalty(o)),'end','orders',4)
+  if(loadFirst&&D.cover(s,o).ready>=o.q)return step('Срочно погрузить','order:'+o.id,'orders',4)
+  return orderTask(o)
+ }
  if(s.research?.ready<=s.day)return step('Внедрить рецепт','lab','lab')
  if(busy&&(first||!s.buildings.barn))return arrive()
  if(first&&s.total.ship&&!s.migrated)return step('Первый успех!','end','',6)
@@ -125,12 +132,13 @@ function weatherPage({until}={}){
  const c=D.climate(s)
  const outlook=[0,240,540,720].map(m=>{
   const w=D.climate(s,m),ahead=m>s.today.minutes,changes=ahead?D.skipPreview(s,m):null
-  return `<div class="weather-row ${w.slot===c.slot?'active':''}">${weatherIcon(w)}<div class="flex"><b>${w.phase} · ${formatTime(m)}</b>${small(w.name+' · '+w.temp+'°C')}</div>${ahead?btn('skip:'+m,until===m&&changes.risk.length?'Все равно перейти':'Перейти'):w.slot===c.slot?flag('Сейчас'):''}</div>`+
+  const action=ahead?((until===m&&(changes.risk.length||changes.missedShow)?'Все равно перейти к ':'Перейти к ')+formatTime(m)):''
+  return `<div class="weather-row ${w.slot===c.slot?'active':''}">${weatherIcon(w)}<div class="flex"><b>${w.phase} · ${formatTime(m)}</b>${small(w.name+' · '+w.temp+'°C')}</div>${ahead?btn('skip:'+m,action,'quiet',false,action):w.slot===c.slot?flag('Сейчас'):''}</div>`+
    (changes?'<div class="clock-summary">'+waitSummary(changes)+'</div>':'')
  }).join('')
  const idle=s.day===1&&s.speed&&s.today.minutes<839&&!D.mapClock(s)
  const why=idle?note(s.total.ship?'Первый заказ доставлен. Можно завершить день или начать другое дело. Тогда часы снова пойдут.':'В первый день между делами время стоит. Часы пойдут, когда начнется работа или рейс.'):''
- return sheet('Время и погода','sun',skyPanel(c)+why+tip(weatherAdvice())+outlook+small('Кнопка "Перейти" переведет часы. Помощники тоже продолжат работу.')+
+ return sheet('Время и погода','sun',skyPanel(c)+why+tip(weatherAdvice())+outlook+small('Выберите время, к которому перевести часы. Помощники продолжат работу.')+
   tabs([['speed:0','Пауза'],['speed:1','Обычно'],['speed:3','Быстро']],'speed:'+s.speed)+
   small('На карте время идет до 21:59. В первый день часы идут, только пока есть работа или рейс. В окнах и на скрытой вкладке часы стоят. У работающей линии и рейса есть своя пауза.')+
   (s.story?line('journal',D.events[s.story.id].name,'Событие долины','event'):s.nextStory.day===s.day+1?note('Завтра · '+D.events[s.nextStory.id].name):'')+
@@ -218,7 +226,7 @@ function endPage(){
 function morning(){
  const y=s.history[0],hint=lessons.find(a=>a[0]===s.day),c=D.climate(s),suggest=s.guide&&districtSuggestion()
  return sheet('День '+s.day+' · '+D.seasons[c.season],'sun',
-  dueFirst()+(s.league&&s.league.start===s.day?weeklyChoice():'')+expertLetter()+seasonNews()+rivalNews()+
+  dueFirst()+incomeAfterAdvance()+(s.league&&s.league.start===s.day?weeklyChoice():'')+expertLetter()+seasonNews()+rivalNews()+
   pathLetter(s)+morningArt(c)+walkRecap()+(s.debuts?.length?line('lab','Лавка ждет первый ящик',pr(s.debuts[0]).name+'. Проверьте линию, склад и сырье.','tasting:'+s.debuts[0]):'')+discoveryDoor()+visitDoor()+row('<b>'+c.name+' · '+c.temp+'°C</b>',link('weather','Погода по часам'))+small(weatherAdvice())+
   (s.story?.chosen===null?line('journal',D.events[s.story.id].name,'Нужно ваше решение','event',flag('Новость','yellow')):'')+
   (s.research?.ready<=s.day?line('lab','Образец готов','Запустим новую технологию','lab'):'')+
@@ -242,11 +250,28 @@ function finance(){
   line('journal','Заем кооператива',s.loan?'К возврату '+rub(s.loan):'На расширение хозяйства','loan'),
   btn('planner','План поставок')+mainBtn('end',kidAction('star','К итогам')))
 }
+function incomeAfterAdvance(){
+ const amount=s.today.helpReceived
+ if(!amount||!s.helpDebt)return ''
+ const sell=!D.rawQuote(s).why,milk=!D.milkInfo(s).why
+ const action=!s.total.ship?'orders':sell?'surplus':milk?'farm':D.feedNeed(s)>s.feed&&!D.harvestInfo(s).why?'field':D.boxes(s)?'warehouse':'orders'
+ const advice={surplus:'Сдайте свободное молоко кооперативу.',farm:'Подоите стадо. Когда машина привезет молоко, свободный остаток можно сдать со склада.',field:'Заготовьте корм, подоите стадо и сдайте свободное молоко.',warehouse:'Проверьте остатки для оптовой продажи.',orders:s.total.ship?'Проверьте, что осталось поставить магазинам.':'Выберите заказ на один ящик молока. После первой поставки можно сдавать лишнее молоко кооперативу.'}
+ return card('<b>Аванс кооператива '+rub(amount)+'</b>',small('Эти деньги нужно вернуть. '+advice[action]),btn(action,({surplus:'Сдать молоко',farm:'К стаду',field:'На поле',warehouse:'На склад',orders:'К заказам'})[action]))
+}
 function loan(){
- const next=D.creditQuote(s),pay=D.creditQuote(s,true)
+ const next=D.creditQuote(s),pay=D.creditQuote(s,true),debt=D.debtProfile(s)
+ const copy=JSON.parse(JSON.stringify(s))
+ D.closeDay(copy)
+ const part=D.creditQuote(s,true,1000)
  return sheet('Заем кооператива','coin',metrics(['На счету',rub(s.cash)],['Долг',rub(s.loan)],['Проценты',rub(D.forecast(s).interest)])+
-  note('Выдаем по 5 000 ₽ до 30 000 ₽. Каждый вечер начисляем 0,6% от непогашенной суммы в пределах лимита. После зачета платежей проценты уменьшатся.')+
-  small('При нехватке денег кооператив может дать возвратный аванс. Сумма аванса входит в долг.')+
+  count('Заем',rub(debt.principal))+count('Авансы к возврату',rub(debt.advance))+
+  (debt.prior?count('Прежний долг',rub(debt.prior))+small('В старом сохранении заем и авансы записаны общей суммой.'):'')+
+  count('Сумма для расчета процентов',rub(debt.basis))+
+  small('Можно занять до 5 000 ₽ за раз. Общий долг ограничивает новый заем. Аванс может увеличить долг сверх 30 000 ₽. Вечером начисляем 0,6% на первые 30 000 ₽ долга, до 180 ₽ за ночь.')+
+  incomeAfterAdvance()+note('Если завершить день сейчас, утром в кассе будет '+rub(copy.cash)+', долг '+rub(copy.loan)+'.'+(copy.today.helpReceived?' Учтен аванс '+rub(copy.today.helpReceived)+'.':''))+
+  (pay.amount?card(count('Долг после платежа',rub(pay.debt)),count('Проценты после платежа',rub(pay.interest)),
+   small('Сначала гасим авансы, затем прежний долг и заем. В кассе останется '+rub(pay.cash)+'.'),
+   pay.amount>part.amount?btn('payPart','Внести '+rub(part.amount)+'. Останется '+rub(part.cash),'quiet'):''):'')+
   (next.amount?card('<b>Получите '+rub(next.amount)+'.</b> '+(next.available?'Потом сможете занять еще '+rub(next.available)+'.':'Лимит будет исчерпан.'),
    count('В кассе после займа',rub(next.cash)),count('Долг после займа',rub(next.debt)),count('Проценты к вечеру',rub(next.interest))):note('Лимит исчерпан. Сначала погасите часть долга.','warn')),
   btn('pay',pay.amount?'Погасить '+rub(pay.amount):'Погасить','quiet',!pay.amount)+mainBtn('borrow',next.amount?'Взять '+rub(next.amount):'Лимит исчерпан',!next.amount))
@@ -302,9 +327,11 @@ function toggleRow(k,text,on){
  return btn('toggle:'+k,'<span>'+text+'</span><i class="switch '+(on?'enabled':'')+'" aria-hidden="true"></i>','setting',false,text+(on?', включено':', выключено'))
 }
 function settings(){
+ const status=recoveryTools(currentSlot),urgent=vault.status(currentSlot).reason
  return sheet('Настройки','tools',
-  line('shed',safe(s.name),'День '+s.day+' · Хозяйство '+(currentSlot+1),'profile')+
-  recoveryTools(currentSlot)+styleSettings()+
+  (urgent?status:'')+styleSettings()+
+  line('shed',safe(s.name),'День '+s.day+'. Хозяйство '+(currentSlot+1),'profile')+
+  (urgent?'':status)+
   line('journal','Мои хозяйства','Перенос, резервная копия и другие фермы','slots')+
   card(toggleRow('sound','Звук',s.sound),toggleRow('ambient','Звуки природы',s.ambient),toggleRow('motion','Анимация',!reduced()),toggleRow('guide','Советы Ани',s.guide))+
   speakerOptions()+group(link('manual','Как играть'),link('about','Об игре')),

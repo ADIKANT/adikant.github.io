@@ -42,6 +42,15 @@ function DairyTrails(D){
   const a=pathAlbum(s),seasons=numbers(4).map(i=>a.seasons.filter(mask=>mask&(1<<i)).length)
   return {seasons,total:D.sum(seasons,n=>n),current:seasons[period],friends:a.visits.filter(Boolean).length}
  }
+ // Prefer a friend whose postcard can be earned right now. A full
+ // collection unlocks optional rounds, independent of the four seasons.
+ function albumGoal(s){
+  const a=pathAlbum(s),season=D.seasonFor(s.day),total=cardCounts(s).total
+  const circle=total===52,mask=a.circle||0
+  const left=numbers(13).filter(i=>circle?!(mask&1<<i):!(a.seasons[i]&1<<season))
+  const next=left.includes(pathToday(s))?pathToday(s):left.sort((i,j)=>a.visits[i]-a.visits[j]||i-j)[0]
+  return {next,circle,season,count:13-left.length,total,round:1+(a.circles||0)}
+ }
  const cards=['apple','cherry','peach','carrot','strawberry','pear','cucumber','pumpkin','bottle','bucket','mill','tractor','ride','shop','shed','hay']
  const destinations=['apple','cherry','star','heart','wash','tree','bottle','strawberry']
  const colors=['ruby','gold','blue'],flowers=['sun','heart','leaf'],notes=['do','mi','sol','la']
@@ -69,7 +78,7 @@ function DairyTrails(D){
   bell:['bell','pathTownShop','pathTownHelp','pathBellEnd']
  }
  const tools=[...new Set(Object.values(roadside).map(info=>info[0]))]
- // Change requests and treat positions after the first season, keeping
+ // Change requests and treat positions after the first mornings, keeping
  // each option equally common over its deck. The day is a farm day.
  function friendCycle(s,choices,tag,start,prior){
   const n=choices.length,index=s.day-start,k=Math.floor(index/n)
@@ -89,7 +98,8 @@ function DairyTrails(D){
  ]
  function makePath(s,id,origin='free'){
   const a=pathAlbum(s)
-  return {id,origin,day:s.day,minute:s.today.minutes,rank:nextLevel(a,id),visit:a.visits[id],i:0,stage:'intro',
+  const gaps=nextLevel(a,id)&&[8,11].includes(id)?{gaps:true}:{}
+  return {...gaps,id,origin,day:s.day,minute:s.today.minutes,rank:nextLevel(a,id),visit:a.visits[id],i:0,stage:'intro',
    route:-1,miss:0,help:false,guided:false,slips:0,asked:false}
  }
  // The little seed, deal number and salts define every picture, including
@@ -218,7 +228,15 @@ function DairyTrails(D){
    }
    if(id===11)plan.outside='pathWorkField'
    plan.chain=chain
-   for(let i=0;i<chain.length;i++){
+   // Preserve old suspended sequences verbatim. For an experienced
+   // player, reconstruct a missing picture without scrambling the job.
+   if(r.gaps){
+    const index=friendCycle({seed:s.seed,day:visit},numbers(chain.length),871+id,0)
+    for(let j=0;j<1+Number(older);j++){
+     const gap=(index+j*2)%chain.length
+     ask('steps','pathGone',chain[gap],chain,{gap,hint:cues[gap],size:width})
+    }
+   }else for(let i=0;i<chain.length;i++){
     ask('steps',older&&rank?(i?'pathFindNext':'pathFirst'):cues[i],chain[i],chain,
      {hint:cues[i],past:chain.slice(0,i),size:width})
    }
@@ -359,6 +377,13 @@ function DairyTrails(D){
   r.stage='done'
   const id=r.id
   a.visits[id]=Math.min(99999999,a.visits[id]+1)
+  if(a.seasons.every(mask=>mask===15)){
+   a.circle=(a.circle||0)|1<<id
+   if(a.circle===8191){
+    a.circles=Math.min(99999999,1+(a.circles||0))
+    a.circle=0
+   }
+  }
   a.seasons[id]|=1<<p.weather.season
   a.prints??=numbers(52).fill(null)
   a.prints[id*4+p.weather.season]??=pathStamp(p,r)
@@ -390,6 +415,8 @@ function DairyTrails(D){
   if(a===undefined)return true
   const arr=(xs,n,limit)=>Array.isArray(xs)&&xs.length===n&&numbers(n).every(i=>range(xs[i],limit))
   if(!D.young(s)||!a||Array.isArray(a)||!arr(a.visits,13,99999999)||!arr(a.seasons,13,15)||!arr(a.skill,13,3)||!arr(a.roads,3,99999999)||!range(a.lastDay,s.day))return false
+  if(a.circle!==undefined&&(!range(a.circle,8190)||a.seasons.some(mask=>mask!==15)))return false
+  if(a.circles!==undefined&&(!range(a.circles,99999999)||a.circle===undefined))return false
   if(a.prints!==undefined){
    if(!Array.isArray(a.prints)||a.prints.length!==52)return false
    for(const [j,v] of a.prints.entries()){
@@ -408,6 +435,7 @@ function DairyTrails(D){
   if(!r||Array.isArray(r)||!range(r.id,12)||!range(r.i,9)||!range(r.miss,2)||!range(r.minute,839)||!range(r.visit,99999999)||
     !range(r.rank,1)||!(r.route===-1||range(r.route,2))||r.day!==s.day||typeof r.help!=='boolean'||
     typeof r.guided!=='boolean'||!['intro','roads','look','drive','play','done'].includes(r.stage))return false
+  if(r.gaps!==undefined&&(r.gaps!==true||!r.rank||![8,11].includes(r.id)))return false
   if(r.slips!==undefined&&(!range(r.slips,2)||r.slips<r.miss)||r.asked!==undefined&&typeof r.asked!=='boolean')return false
   if(r.dusk!==undefined&&(typeof r.dusk!=='boolean'||r.id!==12||r.origin==='order'||D.seasonFor(s.day)!==3))return false
   if(s.booklet?!['book','dock','free'].includes(r.origin):!['morning','free','walk','order'].includes(r.origin))return false
@@ -426,6 +454,6 @@ function DairyTrails(D){
   if(['intro','roads'].includes(r.stage)&&r.i)return false
   return a.visits[r.id]===Math.min(99999999,r.visit+Number(r.stage==='done'))
  }
- return {tune,friendCycle,reunion,cardCounts,pathStamp,pastCard,pathNames,pathWays,pathToday,pathAlbum,pathPlan,pathStart,pathStep,pathExit,pathValid,makePath}
+ return {albumGoal,tune,friendCycle,reunion,cardCounts,pathStamp,pastCard,pathNames,pathWays,pathToday,pathAlbum,pathPlan,pathStart,pathStep,pathExit,pathValid,makePath}
 }
 if(typeof module!=='undefined')module.exports=DairyTrails

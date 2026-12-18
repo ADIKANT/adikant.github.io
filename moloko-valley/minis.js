@@ -4,13 +4,11 @@ const MiniScenes=(()=>{
 const {min,max,abs,round,PI,sin,cos,pow,floor}=Math
 const clamp=(x,a=0,b=1)=>max(a,min(b,x))
 const int=(x,otherwise=0)=>Number.isFinite(x)?round(x):otherwise
-const percent=x=>clamp(round(x),0,100)
 const formatter=new Intl.NumberFormat('ru-RU')
 const num=n=>formatter.format(n)
 const rub=n=>num(n)+' ₽'
 const text=x=>String(x??'').replaceAll('\u0451','е').replaceAll('\u0401','Е').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))
-const names=['Сено','Морковь','Яблоко']
-const paths=['short','safe','fast'],routeNames=['Напрямик','Шоссе','Экспресс']
+const routeNames=['Напрямик','Шоссе','Экспресс']
 const routes={
  short:'Грунтовка мимо озера',
  safe:'Плавные повороты и ровный асфальт',
@@ -27,480 +25,12 @@ function backdrop(id){
  const src=typeof asset==='function'?asset(file):'assets/'+file+'.webp'
  return "background-image:url('"+src+"');background-repeat:no-repeat;background-size:100% 406%;background-position:50% "+((index%4*101.5+.75)/306*100).toFixed(4)+'%;'
 }
-function randomFor(kind,c){
- let n=0x811c9dc5
- // Feeding and milking cannot be rerolled by accepting a shop order
- // whose number happens to match the animal's ID.
- const care=['milk','pulse','feed'].includes(kind)
- const salt=[kind,c.seed,c.day,c.cow?.id,...(care?['','','']:[c.buyer,c.product,c.quantity])].join('|')
- for(const letter of salt)n=Math.imul(n^letter.charCodeAt(0),16777619)
- return count=>{
-  n=(Math.imul(n,1664525)+1013904223)>>>0
-  return floor((n/4294967296)*count)
- }
-}
-function shuffle(items,rng){
- const result=items.slice()
- for(let i=result.length-1;i>0;i--){
-  const j=rng(i+1)
-  ;[result[i],result[j]]=[result[j],result[i]]
- }
- return result
-}
-const average=list=>percent(list.reduce((a,b)=>a+b,0)/max(1,list.length))
-const answer=(score,summary,extra={})=>({score:percent(score),summary,...extra})
-const milkSteps=6
-function milkPosition(m,t){
- if(m.manual)return m.hand
- // Position is stationary at the ends of each stroke and fastest near its centre.
- return 50-48*cos((t-(m.restart||0))*m.tempo+m.phase)
-}
-// Adjacent beats never overlap, even with a fully trusting cow. The hand
-// slider retains its position on each beat for an equivalent untimed path.
-function milkGoal(m){return m.rhythm[m.scores.length%milkSteps]}
-function milkWidth(m){return (m.c.milkLevel==='hard'?9:13)+round(m.trust/25)}
-function milkPattern(m,rng){
- const radius=milkWidth(m),right=rng(2)
- // In six beats each side needs three different centres. A separation
- // of five between any two on that side spans at least ten. No single
- // four-tick gold radius can cover all three, even with maximum trust.
- const place=(x,i)=>(right+i)%2?100-x:x
- for(let attempt=0;attempt<16;attempt++){
-  const pattern=[]
-  for(let i=0;i<m.beats;i++){
-   const pool=[]
-   for(let x=radius+1;x<=44;x++){
-    const mark=place(x,i)
-    if(i&&abs(mark-pattern.at(-1))<2*radius+4)continue
-    if(i>=2&&abs(mark-pattern[i-2])<(m.beats===3?9:5))continue
-    if(i>=4&&abs(mark-pattern[i-4])<5)continue
-    pool.push(mark)
-   }
-   if(!pool.length)break
-   pattern.push(pool[rng(pool.length)])
-  }
-  if(pattern.length===m.beats)return pattern
- }
- // A run of centre-heavy picks can leave too little room on the other
- // side. Bound retries with a reachable pattern for every radius (9..17).
- const a=radius+1+rng(3)
- return (m.beats===3?[0,7,11]:[0,12,7,0,14,6]).map((k,i)=>place(a+k,i))
-}
-function millSpeed(wind,sail,grain){return round(42+(wind+5)*(sail+1)*2.1-grain*13)}
-const rpm=m=>millSpeed(m.winds[m.scores.length],m.sail,m.grain)
-const ideal=m=>m.goals[m.scores.length]
-const speedNames=['Медленно','Ровно','Бодро']
-// A puzzle about handling a fragile delivery, with no time pressure or countdown.
-function track(m){
- const rng=randomFor('road-'+m.route,m.c)
- const rain=m.weather.rain>0,snow=m.weather.snow>0,fog=m.weather.fog>0
- const choose=xs=>xs[rng(xs.length)]
- const common=[
-  ['Разгрузочная зона','На площадку нужно въехать очень плавно.',0],
-  ['Поворот у пекарни','Узкий проезд между домами.',0],
-  ['Аллея у школы','Впереди пешеходный переход.',0],
-  ['У ворот рынка','Овощная лавка разгружает фрукты. Слева мало места.',0],
-  ['Въезд на склад','Односторонний проезд. Держите ровный темп до ворот.',1]
- ]
- const poor=[
-  [rain?'Лужи у мельницы':'Кочки у мельницы','В кузове позвякивают бутылки.',0],
-  m.c.bridge?['Каменный мост','Стройка позади. Едем без рывков до конца моста.',1]:['Деревянный мост','Под колесами старые доски.',0],
-  ['Озерная тропа','Дорога вьется вдоль камышей.',1],
-  ['Переезд у леса','На стыках рельсов кузов может подскочить.',0]
- ]
- const good=[
-  ['Медовая поляна','Впереди свободная прямая.',2],
-  ['Новый виадук','Сухой асфальт, отличная видимость.',2],
-  ['Подъем у сосен','Держите тягу без рывков.',1],
-  ['Южный обход','Длинный пустой участок после развязки. Можно наверстать время.',2]
- ]
- const wet=rain||snow||fog
- const approach=wet?[
-  ['Сужение перед мостом','У обочины работает бригада. Минуйте ее на малой скорости.',0],
-  ['Крытая галерея','Дорога под крышей. Сохраняйте ровный ход.',1],
-  ['Скользкий спуск','Перед спуском снизьте скорость. Берегите груз.',0],
-  ['Открытый тоннель','Внутри хорошая видимость. Двигайтесь ровно.',1]
- ]:good
- const start=choose(m.route==='short'?poor:approach)
- const sky=snow?['Снежный занос','Снег замел колею. Берегите груз.',0]:
-   fog?['Туман в низине','Свет фар едва пробивается сквозь дымку.',0]:
-   rain?choose([['Дождь у реки','На мокрой дороге держите умеренный темп.',1],
-    ['Дождь у остановки','Объезжаем глубокую лужу. Снизьте скорость.',0],
-    ['Дождь у склада','Развозка по крытой эстакаде. Держите ровный темп.',1],
-    ['Дождь у моста','Вода на повороте. Проезжайте медленно.',0]]):
-   m.weather.night>.5?['Вечерний лес','Повороты видны только в свете фар.',1]:
-   m.weather.temp>=28?['Жаркое солнце','Холодильник гудит. На свободной прямой лучше не терять время.',2]:
-   choose(good.filter(entry=>entry!==start))
- const legs=m.route==='fast'?[
-   ['Развязка','Впереди плавный съезд с трассы.',1],
-   ['Пункт оплаты','Подъезжайте к шлагбауму без рывков, почти шагом.',0]
-  ]:m.route==='safe'?[
-   ['Старый сад','Ровная дорога с плавными изгибами.',1],
-   ['У заправки','Впереди сужение. Выпустите автобус на шоссе.',0]
-  ]:[
-   ['Грунтовая колея','Под колесами рыхлый гравий.',0],
-   ['Долина клевера','На дороге гуси. Дайте им перейти дорогу.',0],
-   ['Поля у реки','Ровная колея. Следуйте ее плавным изгибам.',1]
-  ]
- if(start[2]===2&&(snow||rain||fog||m.weather.night>.5)){
-  start[1]='Видимость хуже обычной. Держите ровный темп.'
-  start[2]=1
- }
- // Do not offer the same correct button three stretches in a row.
- // In bad weather choose a different situation, never a riskier pace.
- const next=(pool,a,b)=>choose(a[2]===b[2]?pool.filter(item=>item[2]!==b[2]):pool)
- const ramp=next(legs,start,sky)
- const road=[start,sky,ramp,next(common,sky,ramp)]
- if(m.c.adult){
-  // The final move is a loading bay decision; its position is independent
-  // of the three pace signs. The game never asks for speed on a wet road.
-  const cases=[
-   ['Магазин еще закрыт. Нужна стоянка с холодом.','Холодный бокс','Рампа','Пункт оплаты'],
-   ['Ящики забирают с тележкой. Где разгрузиться без ступенек?','У пандуса','У лестницы','На парковке'],
-   ['Покупатель забирает заказ сам. На какой указатель повернуть?','Самовывоз','Возврат тары','Служебный вход'],
-   ['На площадке идет ремонт. Как проехать к запасным воротам?','По объезду','Под шлагбаум','К ограждению']
-  ]
-  const [question,answer,...others]=choose(cases),names=shuffle([answer,...others],rng)
-  road[3]=['Въезд в магазин',question,names.indexOf(answer),names]
- }
- return road
-}
-function drivingReport(m){
- const turns=m.road.map(([name,,speed,names=speedNames],i)=>({name,you:names[m.picks[i]],ideal:names[speed],score:m.scores[i],ok:m.picks[i]===speed}))
- const hits=turns.filter(r=>r.ok).length
- const near=turns.some(r=>!r.ok&&r.score>0)
- const tip=near?' Близкий темп тоже приносит часть баллов.':hits===0?' На поворотах и кочках стоит замедлиться.':''
- return answer(average(m.scores),hits===4?'Все четыре решения верны.':'Верных решений '+hits+' из 4.'+tip,{route:m.route,turns})
-}
-function loadCheck(m){
- const size=m.crates.length
- const placements=m.picks.map(({i,temp},index)=>{
-  const crate=m.crates[i]
-  return {crate,cold:crate.temp===temp,order:crate.stop===size-index}
- })
- const bad=placements.findIndex(x=>!x.cold||!x.order)
- const score=average(placements.map(x=>(x.cold?50:0)+(x.order?50:0)))
- if(bad<0)return {score}
- const box=placements[bad]
- const problem=m.c.tour?!box.order?'Следующий груз для магазина "'+m.c.tour.groups[size-bad-1].buyer+'".':
-   'Магазину "'+box.crate.buyer+'" нужен отсек +'+box.crate.temp+' °C.':!box.order?'На место '+(bad+1)+' нужен груз № '+(size-bad)+'.':'Грузу № '+box.crate.stop+' нужно +'+box.crate.temp+' °C.'
- return {score,problem,bad}
-}
-function crateInfo(rng){
- const temps=shuffle([2,2,5,5],rng)
- const boxes=shuffle(temps.map((temp,i)=>({id:i,stop:i+1,temp})),rng)
- if(boxes.every((box,i)=>box.stop===4-i))boxes.reverse()
- return boxes
-}
+const rounds=typeof DairyRounds!=='undefined'?DairyRounds:require('./rounds.js')
+const {create,input,press,tradeCost,limit,askUnit,rpm,ideal,truckPosition,names,paths,
+ speedNames,loadCheck,milkSteps,milkGoal,milkWidth,milkPosition}=rounds
 const flavor=['Мягкость','Аромат','Густота']
-const qualities=xs=>[0,1,2].map(i=>xs.reduce((v,x)=>v+(x===i?2:x===(i+2)%3?1:0),0))
-const marks=['мягкость','аромат','густота']
-// Price is an integer in roubles. A buyer can pay a premium for either a full
-// shelf or a small trial batch. The last firm offer remains available.
-function limit(m,qty){
- const fit=m.maxQ===1?1:1-abs(qty-m.goal)/max(m.goal-1,m.maxQ-m.goal)
- const premium=m.premium+round(fit*m.flex)
- return clamp(round(m.base*(100+premium-m.impatience)/100),m.low,m.high)
-}
-const askUnit=m=>clamp(round(m.base*m.ask/100),m.low,m.high)
-const tradeCost=(m,qty)=>m.c.costTable?.[qty]?.total??m.cost*qty
-function tradeAnswer(m){
- const {unit,qty}=m.offer
- const net=unit*qty-tradeCost(m,qty)
- const best=max(1,m.best)
- const willingness=limit({...m,impatience:0},qty)
- const score=clamp(net/best,0,1)*65+clamp((unit-m.low)/max(1,willingness-m.low))*35
- return answer(score,'Заявка подана. '+qty+' ящ. по '+rub(unit)+'.',{unit,qty})
-}
-function create(kind,c={}){
- const rng=randomFor(kind,c)
- const m={kind,c,cow:c.cow||{},weather:c.weather||{},scores:[],picks:[],feedback:'',success:false,fx:-5,flash:'',t:0}
- switch(kind){
- case 'feed':{
-  const fav=m.fav=clamp(int(m.cow.favorite),0,2)
-  // The cow remembers her favourite. Only the order and the tray change per serving.
-  const side=1+rng(2),turn=int(c.day)+int(c.seed)+int(m.cow.id)
-  const duo=fav===0?[0,side]:[0,fav]
-  if(turn%2)duo.reverse()
-  // Shuffle complete decks of unique sequences, per cow. Across a
-  // deck boundary only the first two entries can swap, so the previous
-  // deck's last card can always be reconstructed without persistent state.
-  function orders(xs){
-   if(!xs.length)return [[]]
-   return [...new Set(xs)].flatMap(n=>{
-    const rest=xs.slice();rest.splice(rest.indexOf(n),1)
-    return orders(rest).map(a=>[n,...a])
-   })
-  }
-  function daily(items,key){
-   const cards=orders(items),day=max(0,int(c.day)-1),cycle=floor(day/cards.length)
-   const deck=i=>shuffle(cards,randomFor(key,{seed:c.seed,day:i,cow:c.cow}))
-   const batch=deck(cycle)
-   if(cycle&&batch[0]===deck(cycle-1).at(-1)) [batch[0],batch[1]]=[batch[1],batch[0]]
-   return batch[day%batch.length]
-  }
-  m.recipes=[duo,daily([0,1,2],'side'),daily([0,1,2,fav],'treat')]
-  m.trays=[daily([0,1,2],'tray'),shuffle([0,1,2],rng),shuffle([0,1,2],rng)]
-  for(let i=1;i<m.trays.length;i++)if(m.trays[i].join()===m.trays[i-1].join())m.trays[i].push(m.trays[i].shift())
-  if(c.intro)m.recipes.pop()
-  else if(c.quickFeed)m.recipes=m.recipes.slice(-1)
-  m.trays.length=m.recipes.length
-  m.requested=Number.isInteger(c.requested)?c.requested:fav
-  m.recall=!!(c.quickFeed&&c.adult&&!c.intro)
-  m.task=m.recall?['heart','wish','missing'][(turn%3+3)%3]:'heart'
-  m.heart=m.recipes.map(want=>{
-   const target=m.task==='heart'?fav:m.task==='wish'?m.requested:null
-   // For the deduction task leave the pair visible. The only
-   // absent food is discoverable even without knowing the cow.
-   const slots=want.map((v,i)=>(target==null?v!==fav:v===target)?i:-1).filter(i=>i>=0)
-   return slots[rng(slots.length)]
-  })
-  break
- }
- case 'milk':
-  m.manual=Boolean(c.reduced||c.untimed)
-  m.trust=clamp(int(m.cow.trust,50),0,100)
-  m.hand=50;m.machine=!!c.machine;m.gold=0;m.cups=0;m.held=false
-  m.hands=!!c.untimed&&!m.machine;m.strokeTime=0;m.lockedPress=null
-  m.training=c.teachMilk?1:m.machine?3:0
-  m.beats=c.check?3:milkSteps
-  m.rhythm=milkPattern(m,m.machine?randomFor('pulse',c):rng)
-  m.tempo=c.milkLevel==='hard'?1.12+rng(25)/100:1.04
-  m.phase=rng(80)/80*PI*2
-  m.interval=m.machine&&c.adult&&!c.check&&(int(c.day)+int(c.seed)+int(m.cow.id))%2===0?2+rng(3):0
-  if(c.check){m.cups=15;m.training=0}
-  break
- case 'mill':{
-  const wind=clamp(int(m.weather.wind*3.1,3),2,6)
-  m.winds=shuffle([max(1,wind-1),wind,wind+1],rng)
-  m.sail=1;m.grain=1
-  let prior=rpm(m)
-  m.goals=m.winds.map((w,i)=>{
-   const targets=[]
-   for(let s=0;s<3;s++)for(let g=0;g<3;g++){
-    const value=millSpeed(w,s,g)
-    if(value>=36&&value<=100&&abs(value-(i?prior:rpm(m)))>=9)targets.push(value)
-   }
-   prior=targets[rng(targets.length)]
-   return prior
-  })
-  break
- }
- case 'drive':
-  m.route=paths.includes(c.route)?c.route:'short'
-  m.started=!!c.routeLocked
-  m.road=track(m)
-  m.motion={from:132,to:132,at:0,duration:1}
-  break
- case 'load':
-  m.crates=c.tour?shuffle(c.tour.groups,rng):crateInfo(rng);m.selected=-1
-  m.pool=!c.tour&&(!c.mode||c.mode==='pool')
-  if(!c.tour&&!m.pool)m.crates=m.crates.filter(x=>x.stop<=clamp(int(c.quantity,1),1,4))
-  break
- case 'lab':{
-  // Each unordered four-note blend has one stable number and one unique
-  // target. Sampling blends, rather than notes, prevents overusing 2+1+1.
-  const profiles=[]
-  for(let a=0;a<=4;a++)for(let b=0;b<=4-a;b++)
-   profiles.push([...Array(a).fill(0),...Array(b).fill(1),...Array(4-a-b).fill(2)])
-  const available=profiles.map((_,i)=>i).filter(i=>!c.tastes?.includes(i))
-  m.taste=available[rng(available.length)]
-  const notes=shuffle(profiles[m.taste],rng)
-  m.target=qualities(notes)
-  if(c.adult&&c.questionLevel!=='easy'&&rng(4)===1){
-   m.picks=notes.slice(0,3);m.correction=true
-  }
-  break
- }
- case 'trade':{
-  m.base=clamp(int(c.price,1500),1,1e7)
-  m.cost=clamp(int(c.cost),0,1e8)
-  m.high=floor(m.base*1.10)
-  m.low=clamp(int(c.minUnit),Math.ceil(m.base*.95),m.high)
-  m.maxQ=clamp(int(c.quantity,1),1,1e4)
-  m.qty=m.maxQ
-  m.ask=clamp(Math.ceil(m.low/m.base*100),100,110)
-  const prefer=c.priority==='size'||rng(3)===0
-  m.goal=m.maxQ===1||prefer?m.maxQ:rng(2)?1:1+rng(m.maxQ)
-  m.prefersBulk=m.goal===m.maxQ
-  m.flex=2+rng(4)
-  m.premium=(c.priority==='price'?0:1)+rng(5);m.round=0;m.impatience=0
-  m.offer={qty:m.maxQ,unit:max(m.low,m.base)}
-  m.best=1
-  for(let q=1;q<=m.maxQ;q++)m.best=max(m.best,limit(m,q)*q-tradeCost(m,q))
-  break
- }
- default:throw new RangeError('Неизвестная мини-игра')
- }
- return m
-}
-function flash(m,message,ok){
- m.feedback=message;m.success=ok
-}
-function input(m,key,value){
- if(!Number.isFinite(value))return
- if(m.kind==='milk'&&m.manual&&key==='hand')m.hand=percent(value)
- if(m.kind==='trade'&&!m.leaving&&m.round<3&&key==='ask')m.ask=clamp(round(value),max(95,floor(m.low*100/m.base)),110)
-}
-// No world state, timeouts or economic RNG calls are used by the reducer.
-function press(m,action){
- const i=/^pick[0-8]$/.test(action)?Number(action.slice(4)):-1
- const pick=i>=0&&i<3
- const confirm=action==='next',undo=action==='undo'
- const {scores,picks}=m,step=scores.length
- m.flash=action;m.fx=m.t;m.retry=''
- switch(m.kind){
- case 'feed':{
-  const want=m.recipes[step]
-  if(action==='recall'){m.recall=!m.recall;m.feedback='';return}
-  if(pick||undo)m.feedback=''
-  if(m.c.helper&&pick&&picks.length<want.length&&want[picks.length]!==i){
-   m.retry=action;m.flash=''
-   flash(m,'Попробуй еще раз. '+names[want[picks.length]]+' ждет внизу.',false)
-   return
-  }
-  if(pick&&picks.length<want.length)picks.push(i)
-  if(undo&&picks.length)picks.pop()
-  const mistake=picks.findIndex((n,j)=>n!==want[j])
-  if(mistake>=0)flash(m,'Проверьте место № '+(mistake+1)+'. '+(m.recall?'Можно открыть подсказку.':'Нужный продукт. '+names[want[mistake]]+'. Отмените шаг.'),false)
-  if(confirm&&picks.length===want.length){
-   const count=want.filter((v,k)=>picks[k]===v).length
-   scores.push(100*count/want.length)
-   if(scores.length===m.recipes.length)return answer(average(scores),average(scores)>=85?(m.c.quickFeed?'Узнала знакомое угощение!':'Запомнили любимый завтрак. Со следующего раза хватит одной порции.'):'Корова сыта и довольна.')
-   flash(m,count===want.length?'Вкусно! Соберите следующую порцию.':'Угадано '+count+' из '+want.length+'. Проверьте порядок.',count===want.length)
-   picks.length=0
-  }
-  break
- }
- case 'milk':{
-  if(m.paused){
-   if(action==='resumePulse'){m.paused=false;m.restart=m.t;m.grip=null;m.feedback=''}
-   return
-  }
-  if(action==='explain'){m.training=1;return}
-  if(action==='startMilk'){m.training=0;m.cups=m.machine?15:0;m.feedback='';return}
-  if(m.training){
-   if(action==='clean'){m.training=2;return}
-   if(action==='prepare'){m.training=m.machine?3:0;return}
-   if(m.training===3&&i>=0&&i<4){
-    m.cups|=1<<i
-    if(m.cups===15){m.training=0;flash(m,'Все четыре стакана на месте!',true)}
-   }
-   return
-  }
-  if(action==='hands'&&!m.machine){
-   m.hands=!m.hands;m.held=false;m.grip=null;m.strokeTime=0;m.feedback=''
-   return
-  }
-  if(action==='mode'&&!m.c.reduced){
-   m.manual=!m.manual
-   m.hand=50
-   return
-  }
-  if(!confirm)return
-  // In the hand game a tap always works. A comfortable squeeze earns
-  // the same optional gold bonus as a precise stop on the slider.
-  const diff=m.hands?(m.c.reduced||m.strokeTime>=.32?0:8):abs((m.grip??milkPosition(m,m.t))-milkGoal(m))
-  m.grip=null
-  const score=percent(100-3*max(0,diff-milkWidth(m)))
-  scores.push(score)
-  if(diff<=4)m.gold++
-  const count=scores.filter(v=>v===100).length
-  if(scores.length===m.beats)return answer(average(scores),'Точных попаданий '+count+' из '+m.beats+'. Золотых '+m.gold+'.',{gold:m.gold})
-  if(m.interval===scores.length)m.paused=true
-  flash(m,diff<=4?'Золотое попадание!':score===100?'Точно в ритм!':score>=70?'Почти в центре.':'Ловите каплю внутри рамки.',score===100)
-  break
- }
- case 'mill':{
-  if(i>=0&&i<6)m.feedback=''
-  if(pick)m.sail=i
-  if(i>=3&&i<6)m.grain=i-3
-  if(!confirm)return
-  const delta=rpm(m)-ideal(m),gap=abs(delta)
-  const score=percent(100-max(0,gap-5)*5)
-  scores.push(score)
-  if(scores.length===3)return answer(average(scores),'Смололи три мешка зерна. '+(average(scores)>90?'Отличный помол!':'Еще немного практики и помол будет ровнее.'))
-  flash(m,score===100?'Ровный помол! Ветер изменился.':delta>0?'Обороты были выше цели. Добавляйте зерно, чтобы замедлить жернова.':'Обороты были ниже цели. Раскрывайте крылья, чтобы ускорить жернова.',score===100)
-  break
- }
- case 'drive':{
-  if(!m.started){
-   if(pick&&!m.c.routeLocked){m.route=paths[i];m.road=track(m)}
-   if(confirm)m.started=true
-   return
-  }
-  if(!pick)return
-  const goal=m.road[step][2]
-  const bays=m.road[step][3]
-  const score=bays?Number(goal===i)*100:m.c.adult&&goal!==i?(i<goal?34:16):[100,68,36][goal-i]??max(0,100-50*(i-goal))
-  m.motion={from:truckPosition(m).x,to:132+80*(step+1),at:m.t,duration:[1.52,1.23,.92][i],rough:i>goal}
-  scores.push(score);picks.push(i)
-  const clue=' Лучше выбрать '+(bays||speedNames)[goal]+'.'
-  flash(m,goal===i?'Участок '+(step+1)+' пройден отлично!':(bays?'Посмотрите на указатель.':goal>i?'На этом участке можно было ехать ровнее.':'Ящики встряхнуло.')+clue,goal===i)
-  if(scores.length===4)return drivingReport(m)
-  break
- }
- case 'load':{
-  if(m.c.helper&&i>=0&&picks.length<m.crates.length&&
-     (i<4?m.crates[i]?.stop!==m.crates.length-picks.length:m.crates[m.selected]?.temp!==(i===4?2:5))){
-   m.retry=action
-   return
-  }
-  if(i>=0&&i<m.crates.length&&!picks.some(a=>a.i===i))m.selected=i
-  if((i===4||i===5)&&m.selected!==-1){
-   const temp=i===4?2:5
-   if(picks.filter(x=>x.temp===temp).length>=2)return
-   picks.push({i:m.selected,temp})
-   m.selected=-1
-  }
-  if(undo){
-   if(m.selected!==-1)m.selected=-1
-   else if(picks.length)picks.pop()
-  }
-  if(confirm&&picks.length===m.crates.length){
-   const {score,problem}=loadCheck(m)
-   return answer(score,problem?problem+' Кладовщик помог все поправить.':'Груз в нужном порядке и при нужной температуре.')
-  }
-  break
- }
- case 'lab':{
-  if(pick&&picks.length<4)picks.push(i)
-  if(undo&&(!m.correction||picks.length>3))picks.pop()
-  if(confirm&&picks.length===4){
-   const found=qualities(picks)
-   const diff=found.reduce((d,v,i)=>d+abs(v-m.target[i]),0)
-   return answer(100-diff*(m.c.questionLevel==='hard'?13:m.c.questionLevel==='normal'?9:6),diff===0?'Все три свойства совпали с заданием.':'Вкус отличается от заданного.',{taste:m.taste})
-  }
-  break
- }
- case 'trade':{
-  if(m.leaving){
-   if(action==='decline')return answer(0,'Переговоры закончились без сделки.',{unit:0,qty:0})
-   if(action==='stay')m.leaving=false
-   return
-  }
-  if(action==='exit'){m.leaving=true;return}
-  if(action==='agree')return tradeAnswer(m)
-  if(m.round>=3)return
-  if(action==='less'||action==='more')m.qty=clamp(m.qty+(action==='less'?-1:1),1,m.maxQ)
-  if(!confirm)return
-  const unit=askUnit(m),qty=m.qty,cap=limit(m,qty)
-  m.round++
-  if(unit<=cap){
-   m.offer={unit,qty}
-   flash(m,'Цена подходит. Сравним с другими заявками.',true)
-  }else{
-   const jump=(unit-cap)/m.base
-   if(jump>.035)m.impatience=min(3,m.impatience+1)
-   const alt=max(m.low,min(cap,limit(m,qty)-round(m.base*.01*(3-m.round))))
-   if(alt>m.offer.unit||m.offer.qty!==qty)m.offer={unit:alt,qty}
-   flash(m,m.round===3?'Это моя последняя цена.':m.prefersBulk&&qty<m.maxQ?'За полную партию доплачу.':'Дороговато. Вот сколько могу дать.',false)
-  }
-  break
- }
- }
-}
-
+const qualities=rounds.qualities
+const marks=['мягкость','аромат','густоту']
 // All sentence fragments and controls are owned by the scene. External labels
 // are text, including the name the player gave the cow.
 const shapes={
@@ -623,7 +153,7 @@ function feedPanel(m){
   m.task==='missing'?'На место вопроса положите '+names[want[heart]].toLowerCase()+'. Соберите порцию по образцу.':
   'Слева направо. '+icon('heart')+' Любимое угощение. '+names[m.fav]+'.'+(m.c.adult&&!m.c.quickFeed?' Просьба дня. '+names[m.requested]+'.':'')
  return progress(m,'Порция',m.recipes.length)+prompt(title)+shelf+food+
- (m.c.quickFeed&&m.c.adult&&!m.c.intro?button('recall',m.recall?'Подсказка':'Вспомнить самому','mini-text'):'')+
+ (m.c.quickFeed&&m.c.adult&&!m.c.intro?button('recall',m.recall?'Посмотреть образец':'Скрыть образец','mini-text'):'')+
  note(m,m.picks.length===want.length?'Порция готова, пора угощать!':m.picks.length?'Теперь добавьте следующий кусочек.':m.recall?'Соберите завтрак слева направо.':'Сначала '+names[want[0]].toLowerCase()+'. Нажмите или перетащите в кормушку.')+
  pair(undo(!m.picks.length),primary((m.c.helper?icon('tick'):'')+'Угостить',m.picks.length!==want.length))
 }
@@ -647,22 +177,21 @@ function milkPanel(m){
  if(m.training===3)return label('Закрепите четыре стакана')+row([0,1,2,3].map(i=>button('pick'+i,(m.cups&1<<i)?'✓':String(i+1),'mini-cup',!!(m.cups&1<<i),'Стакан '+(i+1))))+smallSkip
  if(m.paused)return progress(m,'Пульс',m.beats)+prompt('Пауза аппарата. Дайте давлению выровняться.')+
   note(m,'Следующая серия начнется с новой метки.')+button('resumePulse','Продолжить серию','mini-main')
- const hand=m.scores.length%2?'Правая':'Левая'
  if(m.hands){
   const keys=['Левая','Правая'].map((name,i)=>{
    const active=i===m.scores.length%2
    return button(active?'next':'rest',icon('drop')+'<span>'+name+'</span>','squeeze'+(active?' live':''),!active,name+' рука')
   }).join('')
-  return progress(m,'Капля',milkSteps)+prompt('Руки работают по очереди. Сожмите и отпустите каплю.')+
+  return progress(m,rounds.milkLabel(m),milkSteps)+prompt('Руки работают по очереди. Сожмите и отпустите каплю.')+
    '<div class="two-hands">'+keys+'</div>'+
    note(m,m.c.reduced?'Нажимайте на активную каплю.':'Удерживайте до золотого блеска, и молока будет чуть больше.')+
    pair(button('explain','Как доить?','mini-text'),button('hands','Со шкалой','mini-text'))
  }
- return progress(m,m.c.check?'Проверка':m.machine?'Пульс':'Такт',m.beats)+prompt(m.manual?'Передвиньте каплю в рамку. Ромб в центре отмечает точное попадание.':m.machine?'Дайте импульс, когда капля окажется в рамке.':'Когда капля окажется в рамке, сожмите и отпустите.')+
+ return progress(m,rounds.milkLabel(m),m.beats)+prompt(m.manual?'Передвиньте каплю в рамку. Ромб в центре отмечает точное попадание.':m.machine?'Дайте импульс, когда капля окажется в рамке.':'Когда капля окажется в рамке, сожмите и отпустите.')+
  '<div class="mini-sync">'+gauge(from,d*2,milkPosition(m,m.t),m.manual,true)+
  (m.manual?line('<span>Цель '+from+'–'+to+'</span><output data-read="hand">'+m.hand+'</output>'):'')+
- '</div>'+note(m,m.c.fullTank?'Для всей прибавки мало места. Точность по-прежнему дает опыт.':m.c.check?'Три точных импульса для всего стада.':m.interval&&m.scores.length<m.interval?'Пауза после импульса № '+m.interval+'. Следите за меткой.':'Для золотого попадания ловите каплю в центре метки.')+
- primary((m.c.helper&&m.manual?icon('drop'):'')+(m.machine?'Дать импульс':hand+' рука · Сжать'))+
+ '</div>'+note(m,m.c.fullTank?'Для всей прибавки мало места. Точность по-прежнему дает опыт.':m.c.check?'Три точных импульса для всего стада.':m.interval&&m.scores.length<m.interval?'Пауза после импульса № '+m.interval+'. Следите за меткой.':'Шесть попаданий в центр дают минимум литр за точность.')+
+ primary((m.c.helper&&m.manual?icon('drop'):'')+(m.machine?'Дать импульс':m.scores.length%2?'Сжать правой рукой':'Сжать левой рукой'))+
  '<div class="milk-options">'+button('explain','Как доить?','mini-text')+(m.machine?'':button('hands','Две руки','mini-text'))+
   (m.c.reduced?'':button('mode',m.manual?'В ритме':'Без таймера','mini-text'))+'</div>'
 }
@@ -698,8 +227,8 @@ function drivePanel(m){
    (warning?prompt(text(warning)):note(m,'Скидка для выбранной дороги. Рейс подтвердим отдельно.'))+primary((m.c.helper&&m.c.picture?m.c.picture('ride','Начать тренировку'):'Начать тренировку'))
  }
  const [name,hint,pace,bays]=m.road[m.scores.length]
- if(bays)return progress(m,'Участок',4)+label(name)+prompt(hint)+
-  row(bays.map((title,i)=>button('pick'+i,title,'mini-pace')))+note(m,'Выберите подходящий указатель.')
+ if(bays)return progress(m,'Участок',4)+label(name)+prompt(text(hint))+
+  row(bays.map((title,i)=>button('pick'+i,title,'mini-pace')))+note(m,'Тренировка не меняет время в пути.')
  return progress(m,'Участок',4)+line(label(name)+'<span class="pace-now" aria-label="Знак · '+paceWords[pace]+'">'+paceSign(pace)+'</span>')+prompt(hint)+
  row(speedNames.map((speed,i)=>button('pick'+i,paceSign(i)+speed,'mini-pace')))+
  note(m,'Выберите темп по знаку у дороги.')
@@ -729,21 +258,26 @@ function loadPanel(m){
  prompt(instruction)+order+chambers+note({...m,feedback:check.problem||box&&box.stop!==next?info:'',success:false},info)+pair(undo(!filled&&m.selected<0),primary((m.c.helper?icon('tick'):'')+'Закрыть кузов',filled!==size))
 }
 function labPanel(m){
- const amounts=qualities(m.picks)
+ const amounts=qualities(m.picks),rating=rounds.tasteResult(m,m.picks)
  const profile=flavor.map((name,i)=>{
   const n=amounts[i],target=m.target[i],state=n===target?'mini-perfect':n>target?'mini-excess':''
   return '<div class="mini-sample '+state+'"><span>'+name+'</span><div class="mini-swatch"><i style="width:'+n*12.5+'%"></i><b style="left:'+target*12.5+'%"></b></div><strong>'+n+' / '+target+'</strong></div>'
  }).join('')
- const switches=row(['Мягче','Ярче','Гуще'].map((v,i)=>
-  button('pick'+i,icon(['drop','bloom','cream'][i])+'<b>'+v+'</b><small>+1 '+flavor[(i+1)%3].toLowerCase()+'</small>',
-   'mini-tone',m.picks.length===4,v+', плюс 2 к шкале «'+flavor[i]+'», плюс 1 к шкале «'+flavor[(i+1)%3]+'»')
- ))
+ const done=m.picks.length===4
+ const switches=row(flavor.map((v,i)=>{
+  const first=v+' +2',second=flavor[(i+1)%3]+' +1',price=m.budget?m.prices[i]+' ₽':''
+  return button('pick'+i,icon(['drop','bloom','cream'][i])+'<b>'+first+'</b><small>'+second+(price?'<br>'+price:'')+'</small>',
+   'mini-tone',done,[first,second,price].filter(Boolean).join(', '))
+ }))
+ const instruction=done?'Сверьте смесь с метками. Последнюю нотку можно отменить.':
+  (m.correction?'В основе три нотки. Выберите последнюю.':'Выберите четыре нотки. Каждая меняет две шкалы.')
+ const budget=!m.budget?'':' Смесь стоит '+rating.cost+' ₽. Лимит '+m.budget+' ₽.'+(done?'':' За превышение оценка снизится.')
  const summary=m.picks.length?'Добавили '+marks[m.picks.at(-1)]+'. Сверьте полоски с метками.':'У каждой нотки свой оттенок во флаконе.'
  return line(label('Профиль вкуса')+tag(m.picks.length+' из 4'))+
- prompt((m.correction?'В основе уже три нотки. Выберите последнюю. ':'Смешайте четыре нотки. ')+'Каждая усилит свое свойство на 2, соседнее на 1.')+
+ prompt(instruction+budget)+
  '<div class="mini-levels">'+profile+'</div>'+switches+
- note(m,m.picks.length===4?amounts.every((v,i)=>v===m.target[i])?'Идеальное совпадение!':'Можно изменить образец до дегустации.':summary)+
- pair(undo(m.picks.length<=(m.correction?3:0)),primary('Проверить вкус',m.picks.length!==4))
+ note(m,done?rating.score+' из 100. '+(!rating.diff?'Все три метки совпали.':'Можно изменить смесь.'):summary)+
+ pair(undo(m.picks.length<=(m.correction?3:0)),primary('Проверить вкус',!done))
 }
 function quoteLine(m,unit,qty){
  const gross=unit*qty,net=gross-tradeCost(m,qty),q=m.c.costTable?.[qty],f=q?.forecast
@@ -755,6 +289,7 @@ function quoteLine(m,unit,qty){
    (q.why?' '+text(q.why)+'.':'')+'</small>':'')+
   (f?'<small>К сроку '+f.possible+' из '+qty+' без закупки.'+(f.extra?' С докупкой на '+rub(f.extra)+' получится '+f.withBuy+'.':'')+
     (q.risk?' В резерве других заказов '+q.risk+' л.':'')+
+    (f.lag?' При поставке завтра оплата в день '+f.payDay+'.':' Оплата при получении.')+
     ' Штраф за срыв '+rub(m.c.fine(unit,qty))+'.</small>':'')
 }
 function priceDelta(m,unit){
@@ -765,6 +300,11 @@ function offerText(m){
  if(m.feedback)return m.feedback
  if(m.goal>1&&!m.prefersBulk)return 'На полке места на '+m.goal+' ящ. За такую партию доплатим.'
  return m.prefersBulk?(m.maxQ===1?'Для пробы возьму один ящик. Какую цену предложите?':'Мне нужна полная партия. За объем готова доплатить.'):'Хочу взять на пробу. Небольшую партию куплю дороже.'
+}
+function tradeSpeech(m){
+ if(m.leaving)return ''
+ const own=m.round<3?' Вы предлагаете '+m.qty+' ящ. по '+rub(askUnit(m))+'.':''
+ return offerText(m)+own+' Магазин предлагает '+m.offer.qty+' ящ. по '+rub(m.offer.unit)+'.'
 }
 function tradePanel(m){
  const unit=askUnit(m),o=m.offer
@@ -1299,13 +839,6 @@ function mill(g,m,age){
 
 // Start the next stretch where the previous one actually ended, even if
 // the player chose the new pace before the truck had come to a stop.
-function truckPosition(m){
- const {from,to,at,duration}=m.motion
- const u=m.c.reduced?1:clamp((m.t-at)/duration)
- const x=from+(to-from)*u*u*(3-2*u)
- const speed=clamp((to-from)*6*u*(1-u)/duration/120)
- return {x,speed}
-}
 function tripFrame(m){
  const {x:position,speed}=truckPosition(m)
  const span=588,leg=clamp((position-132)/80,0,4)
@@ -1588,11 +1121,12 @@ function mount(host,kind,context={},finish,ending=null){
  root.className='mini-play mini-'+kind+(m.c.reduced?' mini-still':'')+(ending?' mini-ending':'')
  root.setAttribute('aria-label',titles[kind])
  root.tabIndex=-1
- root.innerHTML='<div class="mini-stage">'+
+ const fullCaption=['lab','trade'].includes(kind)||String(m.cow?.name||'').length>8
+ root.innerHTML='<div class="mini-figure'+(fullCaption?' full-caption':'')+'"><div class="mini-stage">'+
   '<div class="mini-photo" aria-hidden="true"></div><canvas aria-hidden="true" width="1080" height="420"></canvas>'+
   (slideCrates?[0,1].map(i=>'<span class="cab-door bay-'+i+'" aria-hidden="true" data-bay="pick'+(4+i)+'">'+icon(i?'bloom':'drop')+'</span>').join(''):'')+
   (milkTouch?'<div class="milk-picture'+(context.point?' indicated':'')+'" aria-hidden="true">'+(context.washing?.()||'')+'<i></i></div>':'')+
-  '<span class="mini-badge"></span>'+(kind==='trade'?'<div class="mini-speech"></div>':'')+
+  '</div><span class="mini-badge"></span>'+(kind==='trade'?'<div class="mini-speech"></div>':'')+
   '</div><div class="mini-playbody"></div><span class="mini-reader" role="status" aria-live="polite" aria-atomic="true"></span>'
  host.replaceChildren(root)
  const get=sel=>root.querySelector(sel),form=get('.mini-playbody')
@@ -1604,6 +1138,9 @@ function mount(host,kind,context={},finish,ending=null){
  get('.mini-photo').style.cssText=backdrop(sets[kind])+'filter:'+tone+'brightness('+(1-dark*.58)+') saturate('+(1-dark*.72)+');'
  let stopped=false,frameId=0,last=0,lastDraw=-1,pointer=null,beatButton=null
  let garden=null,drag=null,skipClick=false
+ // The outdoor atlas also paints the small window in indoor scenes.
+ // Let the main painting arrive first on a short visit.
+ let windowArt=0
  const scenery=kind==='drive'?context.journey:kind!=='mill'||w.season===3?context.yard:null
  if(scenery&&win.Image){
   const scene=new win.Image()
@@ -1617,7 +1154,11 @@ function mount(host,kind,context={},finish,ending=null){
    }
    draw()
   }
-  scene.src=scenery
+  if(exterior||win.embedded||!win.setTimeout)scene.src=scenery
+  else if(!win.navigator?.connection?.saveData){
+   scene.fetchPriority='low'
+   windowArt=win.setTimeout(()=>{if(!stopped&&!doc.hidden)scene.src=scenery},2000)
+  }
  }
  function schedule(){
   if(animate&&!stopped&&!doc.hidden&&!frameId)frameId=win.requestAnimationFrame(frame)
@@ -1687,11 +1228,11 @@ function mount(host,kind,context={},finish,ending=null){
   // without a local Russian system voice.
   const exact=kind==='milk'?m.paused||!m.training&&(context.fullTank||context.check):
    context.adult&&['feed','drive','lab','load'].includes(kind)||kind==='load'&&context.tour
-  context.setInstruction?.(exact?[get('.mini-help')?.textContent,get('.mini-note')?.textContent].filter(Boolean).join(' '):'')
+  const instruction=[get('.mini-help')?.textContent,get('.mini-order')?.getAttribute?.('aria-label'),get('.mini-note')?.textContent].filter(Boolean)
   const direction=roundClue(m)
   if(direction){
    const {target,key,step}=direction
-   if(context.helper||kind==='milk'||context.point)context.guideVoice?.(key,step,!!m.retry)
+   if(!context.adult&&(context.helper||kind==='milk'||context.point))context.guideVoice?.(key,step,!!m.retry)
    if(context.point&&target)get('[data-mini="'+target+'"]')?.classList?.add('take-step')
    if(m.retry)get('[data-mini="'+m.retry+'"]')?.classList?.add('retry-mini')
    if(slideCrates)for(const bay of root.querySelectorAll('[data-bay]')){
@@ -1699,17 +1240,31 @@ function mount(host,kind,context={},finish,ending=null){
     bay.classList.toggle('land-here',!!context.point&&target===bay.dataset.bay)
    }
   }
-  if(kind==='drive'&&!direction)context.guideVoice?.(m.started?'drivePractice':'drive')
+  if(kind==='drive'&&!direction&&!context.adult)context.guideVoice?.(m.started?'drivePractice':'drive')
   const noteEl=get('.mini-note')
   const detail=kind==='feed'?m.picks.map(i=>names[i]).join(', '):
    kind==='lab'?qualities(m.picks).map((n,i)=>flavor[i]+' '+n+' из '+m.target[i]).join('. '):
    kind==='mill'?'Цель '+ideal(m)+', сейчас '+rpm(m)+' оборотов в минуту':
-   kind==='milk'&&m.manual?'Цель от '+(milkGoal(m)-milkWidth(m))+' до '+(milkGoal(m)+milkWidth(m)):
+   kind==='milk'&&m.training===3?'Закрепите четыре стакана. Установлено '+[1,2,4,8].filter(x=>x&m.cups).length+' из 4.':
+   kind==='milk'&&m.manual&&!m.training&&!m.paused&&!m.hands?'Цель от '+(milkGoal(m)-milkWidth(m))+' до '+(milkGoal(m)+milkWidth(m)):
    kind==='drive'&&m.started&&m.road[m.scores.length][3]?m.road[m.scores.length][1]:
    kind==='drive'&&m.started?m.road[m.scores.length][0]+'. '+m.road[m.scores.length][1]+' Знак «'+paceWords[m.road[m.scores.length][2]]+'». Темп «'+speedNames[m.road[m.scores.length][2]]+'».':
    kind==='load'&&m.selected>=0?'Ящик № '+m.crates[m.selected].stop+', плюс '+m.crates[m.selected].temp+' градусов':''
-  get('.mini-reader').textContent=kind==='trade'?offerText(m)+' '+m.offer.qty+' ящ. по '+rub(m.offer.unit):
+  get('.mini-reader').textContent=kind==='trade'?tradeSpeech(m):
    [get('.mini-line')?.textContent,noteEl?.textContent,detail].filter(Boolean).join('. ')
+  if(exact||context.adult){
+   const gate=kind==='drive'&&m.started&&m.road[m.scores.length]?.[3]
+   // Never promise a yield bonus at capacity, name a different treat
+   // or tell the player to install cups during a three-pulse check.
+   const clip=gate||kind==='milk'&&m.paused?'':kind==='drive'?m.started?'drivePractice':'drive':
+    kind==='feed'?m.task==='heart'?'feed':m.recall&&m.picks.length<=m.heart[m.scores.length]?'pathRemember':'':
+    kind==='load'?'load':kind==='lab'?'work':kind==='milk'&&exact&&!m.training&&!m.hands?(m.manual?'easyRhythm':''):
+    kind==='milk'?direction?.key:kind
+   const extra=kind==='trade'?tradeSpeech(m):gate?m.road[m.scores.length][3].join('. '):kind==='drive'&&m.started?'Знак «'+paceWords[m.road[m.scores.length][2]]+'».':detail
+   const spoken=[...instruction,extra].filter(Boolean).join(' ')
+   const stamp=[kind,m.scores.length,m.picks.length,m.selected,m.started,m.route,m.training,m.paused,m.recall,m.sail,m.grain,m.ask,m.qty,spoken].join('/')
+   context.setInstruction?.(spoken,stamp,clip)
+  }
   if(hadFocus&&slide&&get('[data-slide="'+slide+'"]')){
    get('[data-slide="'+slide+'"]').focus({preventScroll:true})
   }else if(hadFocus&&key){
@@ -1736,7 +1291,7 @@ function mount(host,kind,context={},finish,ending=null){
   if(sliding){
    if(gold&&m.ping!==m.scores.length){m.ping=m.scores.length;context.sound?.('gold')}
    const clue=roundClue(m)
-   context.guideVoice?.(clue.key,clue.step)
+   if(!context.adult)context.guideVoice?.(clue.key,clue.step)
   }
  }
  function move(e){
@@ -1753,11 +1308,24 @@ function mount(host,kind,context={},finish,ending=null){
    get('[data-read="bid"]').innerHTML=quoteLine(m,unit,m.qty)
    e.target.setAttribute('aria-valuetext',rub(unit)+' за ящик')
    get('[data-mini="next"]').disabled=unit===m.offer.unit&&m.qty===m.offer.qty
+   const line=tradeSpeech(m)
+   get('.mini-reader').textContent=line
+   if(context.adult)context.setInstruction?.(line,'trade/'+m.round+'/'+m.qty+'/'+m.ask,'trade')
   }
  }
+ let lastPulse=-Infinity,lastPosition=null
  function take(key){
   if(stopped)return
-  if(kind==='milk'&&key==='next'&&!m.hands&&!m.manual&&m.flash==='next'&&m.t-m.fx<.4)return
+  if(kind==='milk'&&key==='next'&&!m.training&&!m.paused){
+   const wall=win.performance?.now?.()??Date.now()
+   // Opposite hands have separate hit areas and their own rest state.
+   if(!m.hands&&(wall-lastPulse<310&&(!m.manual||m.hand===lastPosition)||
+     !m.manual&&m.flash==='next'&&m.t-m.fx<.4)){
+    m.grip=null;m.lockedPress=null
+    return
+   }
+   lastPulse=wall;lastPosition=m.hand
+  }
   if(kind==='milk'){
    m.strokeTime=key==='next'?m.lockedPress??0:0
    m.lockedPress=null
@@ -1913,7 +1481,10 @@ function mount(host,kind,context={},finish,ending=null){
   const target=e.target
   const submit=target.dataset?.slide==='hand'&&(e.code==='Space'||e.key==='Enter')||
    target.dataset?.slide==='ask'&&e.key==='Enter'
-  if(!submit&&target.matches?.('input,textarea,[contenteditable="true"]'))return
+  if(!submit&&target.closest?.('input,textarea,button,select,a[href],[contenteditable="true"],[role="button"]')){
+   if(e.repeat&&(e.code==='Space'||e.key==='Enter'))e.preventDefault()
+   return
+  }
   const hotkey=['Digit1','Digit2','Digit3','Digit4','Digit5','Digit6'].indexOf(e.code)
   const handKey=m.hands&&!m.training&&['Digit1','Digit2','ArrowLeft','ArrowRight'].includes(e.code)
   const isNext=handKey&&Number(['Digit2','ArrowRight'].includes(e.code))===m.scores.length%2
@@ -1932,6 +1503,7 @@ function mount(host,kind,context={},finish,ending=null){
  function stop(){
   if(stopped)return
   stopped=true
+  if(windowArt)win.clearTimeout(windowArt)
   if(frameId)win.cancelAnimationFrame(frameId)
   root.removeEventListener('pointerdown',grip)
   root.removeEventListener('pointermove',carry)

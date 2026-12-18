@@ -66,6 +66,111 @@ function DairyCommitments(D){
   return {ready,missing,queued,waitingCost:pending.cost,stock:stock.cost,make:q?.cost||0,raw,estimate,litres:offer?.qty||0,
    purchase:offer?.cost||0,select,why:why||'',total:stock.cost+pending.cost+(q?.cost||0)+estimate}
  }
- return {coverage,regressions,previewUse,protects,compareBatch,saleCost,twoProducts,mixedBatch}
+ // 22:00 is already the next day. Count the last legal minute, and
+ // include the best attainable loading result until it has been used.
+ function orderWindow(s,o){
+  const now=D.now(s),last=o.until*840-1,left=last-now
+  const trained=s.today.load[o.id]!==undefined
+  const load=trained?s.today.load:{...s.today.load,[o.id]:100}
+  const departures=[s.today.minutes,240,540,720].filter(m=>m>=s.today.minutes)
+  let first=Infinity,normal=Infinity,wait=0
+  for(const m of departures){
+   if(m-s.today.minutes>=first)break
+   const v={...s,today:{...s.today,minutes:m,load}}
+   for(const route of Object.keys(D.paths)){
+    const elapsed=m-s.today.minutes+D.freight(v,o,'hire',route).minutes
+    if(elapsed<first){first=elapsed;wait=m-s.today.minutes}
+    if(!wait&&m===s.today.minutes)normal=Math.min(normal,D.freight(s,o,'hire',route).minutes)
+   }
+  }
+  const late=left<first,loadFirst=!late&&normal>left&&!trained&&!wait
+  const cover=D.cover(s,o)
+  const ready=cover.missing?D.plan(s,o.p,cover.missing).finish:cover.at
+  const risk=!late&&(ready>now&&ready+first>last||loadFirst||wait>0)
+  const why=late?'Даже с готовым грузом нужно от '+first+' мин. До последней минуты приемки осталось '+Math.max(0,left)+' мин.':
+   loadFirst?'Есть шанс успеть только с быстрой погрузкой. Попробуйте до принятия заказа.':
+   risk?'Дорога еще позволяет успеть, но партия или погода могут задержать рейс. Проверьте время выезда.':''
+  return {late,loadFirst,wait,risk,first,normal,left,last,why}
+ }
+ function urgentOrder(s){
+  const orders=s.orders.filter(o=>o.accepted&&o.until<=s.day)
+  if(!orders.length)return null
+  const queue=orders.map(o=>({o,...orderWindow(s,o)}))
+  return queue.sort((a,b)=>Number(a.late)-Number(b.late)||a.left-a.first-(b.left-b.first)||
+   Number(b.o.id===s.focusOrder)-Number(a.o.id===s.focusOrder)||D.penalty(b.o)-D.penalty(a.o))[0]
+ }
+ // Try a concrete sequence against isolated inventory, queue, cash and
+ // receiving rules. No optimistic income from a buyer with deferred payment.
+ function schedule(s,ids,serial=false,fast=false){
+  const v=JSON.parse(JSON.stringify(s)),steps=[],trouble=new Map(),paid=[]
+  const pending=new Set(ids),orders=ids.map(id=>v.orders.find(o=>o.id===id))
+  const fail=(o,why,code)=>{if(!trouble.has(o.id))trouble.set(o.id,{id:o.id,store:o.store,fine:D.penalty(o),why,code})}
+  for(let round=0;pending.size&&round<Math.min(250,8*ids.length+v.jobs.length*2+16);round++){
+   let changed=false
+   for(const o of orders){
+    if(!pending.has(o.id))continue
+    const c=D.cover(v,o)
+    if(c.missing){
+     let a=D.plan(v,o.p,c.missing),select=false
+     if(a.quality<D.standard(o)){select=true;a=D.plan(v,o.p,c.missing,true)}
+     if(a.why)fail(o,a.why,a.reason)
+     else if(a.quality<D.standard(o))fail(o,'Новая партия не пройдет приемку по качеству','grade')
+     else if(a.finish>=o.until*840)fail(o,'Линия не успеет закончить партию','deadline')
+     else if(D.produce(v,o.p,c.missing,select)){
+      steps.push({type:'make',id:o.id,store:o.store,p:o.p,at:D.now(v),qty:c.missing,fee:a.fee,select,end:a.finish})
+      changed=true
+     }
+    }else if(!c.waiting||c.ready>=o.q){
+     const choice=D.delivery(v,o)
+     let a=choice.best||choice
+     if(fast){
+      const b=D.shipInfo(v,o,'hire','fast')
+      if(!b.why)a=b
+     }
+     if(a.why)fail(o,a.why,'ship')
+     else if(D.ship(v,o.id,a.mode,a.route)){
+      steps.push({type:'ship',id:o.id,store:o.store,p:o.p,qty:o.q,at:D.now(v),fee:a.freight,end:a.end,mode:a.mode,route:a.route})
+      paid.push({at:a.lag?(a.arrival+a.lag-1)*840:a.end,value:a.value,id:o.id,store:o.store})
+      pending.delete(o.id);changed=true
+     }
+    }
+    if(serial)break
+   }
+   if(!pending.size)break
+   if(changed)continue
+   const at=D.nextAt(v)
+   if(at>=s.day*840||!D.advance(v,at-D.now(v)))break
+  }
+  for(const o of orders)if(pending.has(o.id))fail(o,'До закрытия не успеют и партия, и рейс','deadline')
+  paid.sort((a,b)=>a.at-b.at)
+  return {steps,paid,failed:[...pending].map(id=>trouble.get(id)),warnings:[...trouble.values()]}
+ }
+ function sharedPlan(s){
+  const ids=D.promises(s).filter(a=>a.o.until<=s.day).map(a=>a.o.id)
+  if(!ids.length)return {steps:[],paid:[],risk:[],failed:[]}
+  const first=schedule(s,ids)
+  let best=first
+  if(first.failed.length&&ids.length>1){
+   for(const seq of [ids,ids.slice().reverse(),...ids.slice(1,4).map(id=>[id,...ids.filter(x=>x!==id)])]){
+    for(const serial of [false,true]){
+     if(!serial&&seq===ids)continue
+     const r=schedule(s,seq,serial)
+     if(r.failed.length<best.failed.length)best=r
+     if(!best.failed.length)break
+    }
+    if(!best.failed.length)break
+   }
+  }
+  if(best.failed.length){
+   const r=schedule(s,ids,false,true)
+   if(r.failed.length<best.failed.length)best=r
+  }
+  const trouble=new Map([...first.warnings,...best.failed].map(row=>[row.id,row]))
+  const risk=[...trouble.values()].map(x=>({...x,recoverable:!best.failed.some(y=>y.id===x.id),
+   first:best.steps[0],payment:best.paid[0]}))
+  return {...best,risk}
+ }
+
+ return {orderWindow,urgentOrder,sharedPlan,coverage,regressions,previewUse,protects,compareBatch,saleCost,twoProducts,mixedBatch}
 }
 if(typeof module!=='undefined')module.exports=DairyCommitments

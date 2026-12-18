@@ -12,20 +12,11 @@ function DairyRecap(D){
  function timeChange(s,next){
   const at=D.now(next),finish=s.jobs.filter(j=>j.end<=at).map(j=>j.title)
   if(s.building&&s.building.end<=at)finish.push(D.buildings[s.building.id].name)
-  const risk=[]
-  for(const o of next.orders){
-   if(!o.accepted||o.until>next.day)continue
-   const c=D.cover(next,o)
-   const q=c.missing?D.plan(next,o.p,c.missing,true):null
-   const start=Math.max(at,c.at,q?.finish||0)
-   const shadow={...next,today:{...next.today,minutes:Math.min(839,start%840)}}
-   const best=D.freight(shadow,o,'hire','fast')
-   const why=start+best.minutes>=o.until*840?'Даже на экспрессе можно опоздать':q?.why||
-    (q&&q.quality<D.standard(o)?'Новая партия не пройдет приемку по качеству':
-     c.ready>=o.q&&D.delivery(next,o).why||'')
-   if(why)risk.push({store:o.store,id:o.id,fine:D.penalty(o),why})
-  }
-  return {to:next.today.minutes,finish,risk,cash:next.cash,made:next.today.made-s.today.made,
+  const {risk,steps,failed}=D.sharedPlan(next)
+  const sequence=risk.length&&!failed.length?steps:[]
+  const show=s.festival&&D.festivalWindow(s)
+  const missedShow=show?.possible&&!show.job&&!D.festivalWindow(next)?.possible?show.by:null
+  return {to:next.today.minutes,finish,risk,sequence,missedShow,cash:next.cash,made:next.today.made-s.today.made,
    arrived:next.today.done.slice(s.today.done.length).map(o=>o.id),remaining:next.jobs.length}
  }
  function skipPreview(s,to){

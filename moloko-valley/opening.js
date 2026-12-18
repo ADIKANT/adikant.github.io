@@ -32,7 +32,7 @@ function openingVoice(){
 // file must never copy a long data URI into every toy and every animation.
 const previews=new Map()
 function previewArt(id){
- if(previews.has(id))return
+ if(previews.has(id)){previews.get(id)?.upgradeIfVisible?.();return}
  const key='--story-'+id
  const use=url=>document.body.style.setProperty(key,'url("'+url+'")')
  if(window.embedded||!window.Image){use(asset(id));previews.set(id,true);return}
@@ -62,7 +62,22 @@ function previewArt(id){
  painted.onload=()=>{fullReady=true;reveal(painted.src)}
  painted.onerror=failed
  quick.src=asset(id+'-quick')
- if(!window.navigator?.connection?.saveData)upgrade()
+ if(!window.navigator?.connection?.saveData){
+  // Skipping the introduction must not hold up the map behind two HD
+  // atlases. Start with the quick picture and upgrade while it is in use.
+  const selector=id==='opening'?'.tale-art':id==='stickers'?'.cartoon,.mini-fruit':null
+  let pending=false
+  painted.upgradeIfVisible=()=>{
+   if(requested||pending)return
+   if(!selector||!window.setTimeout)return upgrade()
+   pending=true
+   window.setTimeout(()=>{
+    pending=false
+    if(!document.hidden&&document.querySelector(selector))upgrade()
+   },1150)
+  }
+  painted.upgradeIfVisible()
+ }
 }
 function prefetchScene(id){
  if(previews.has(id)||window.embedded||!window.Image||window.navigator?.connection?.saveData)return
@@ -93,7 +108,7 @@ function intro({slide:i,listen,replay}){
     '<i></i><i></i><i></i><i></i><i></i></button>'+
   '<div class="tale-text">'+friendPortrait()+'<p aria-live="polite">'+AnyaLines[key]+'</p></div>'+
   '<div class="tale-road">'+nav+'</div>'+
-  btn('introVoice',icon(listen&&audioOn?'sound':'muted')+(listen&&audioOn?'Читать вслух · вкл.':'Читать вслух · выкл.'),'reading-toggle'),
+  btn('introVoice',icon(listen&&audioOn?'sound':'muted')+(!audioOn?'Включить звук и чтение':listen?'Остановить чтение':'Читать вступление'),'reading-toggle'),
   (more?btn(action,replay?'Вернуться':'Пропустить')+mainBtn('slide:'+(i+1),showPicture(i?'ride':'plant',['В цех','В магазин'][i])):mainBtn(action,showPicture(draft?.play==='little'?'stroke':'shed',text))),'Путь молока · '+(i+1)+' из 3')
 }
 function introAction(id,a){
@@ -135,7 +150,7 @@ function styleSettings(){
  return card(row('<b>Режим хозяйства</b>',flag(playName(s))),
   D.adult(s)?small(activitySummary(s))+group(btn('changeMode','Сменить режим'),btn('difficulty','Сложность занятий')):'',
   small(description),
-  toggleRow('narrate','Читать вслух',D.narrates(s)),toggleRow('spotlight','Подсвечивать шаги',D.pointsOut(s)),
+  toggleRow('narrate','Читать подсказки автоматически',D.narrates(s)),voicePausedNote(),toggleRow('spotlight','Подсвечивать шаги',D.pointsOut(s)),
   (D.junior(s)?small('До конца седьмого дня кооператив платит половину за содержание фермы. Вы сами решаете, когда идет время.'):''),
   btn('replayIntro',icon('play')+' Путь молока · вступление'))
 }
@@ -186,6 +201,7 @@ function mapCue(g){
 }
 function markMap(step){
  if(root.open||!s||s.booklet)return
+ if(GameAudio.reading())GameAudio.syncVoice('speakTask')
  const g=step||guideStep(),point=s.guide&&D.pointsOut(s)&&(g.training||juniorDays())
  previewStep(g)
  $('#task').classList.toggle('take-step',!!point&&!journey)
@@ -331,7 +347,7 @@ function markSheet(keep){
  const auto=id==='styles'?(!keep&&(newest()<0||D.young(vault.records[newest()]?.state))):showingIntro?view.listen:
   isOpening?draft?.narrate:D.narrates(s)&&!!s&&
    !['profile','about','slots','settings','manual','restore','textFarm','river','cherry'].includes(id)
- const token=id+'/'+key+(id==='workshop'?'/'+spokenWorkshop(view):'')
+ const token=id+'/'+key+(id==='workshop'?'/'+view.part:'')
  if(id==='mini'&&activity){
   if(activity.cues?.has(key))return
   ;(activity.cues??=new Set()).add(key)

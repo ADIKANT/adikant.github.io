@@ -7,6 +7,7 @@ const activitySummary=v=>'Дойка "'+levelLabel(v,'milk')+'", вопросы 
 let changingFarm=false
 function progressText(i){
  const t=vault.status(i)
+ if(t.reason==='invalid')return 'Проверка не прошла. Последние изменения нельзя загрузить как ферму. Можно вернуть последнюю рабочую запись.'
  if(t.reason==='conflict')return 'Копия только в этой вкладке. Другая вкладка уже записала изменения.'
  if(t.reason==='write'&&!t.dirty)return 'Запись не удалась. Прежняя ферма сохранилась. Повторите попытку.'
  if(t.reason)return 'Копия только в этой вкладке. Скачайте файл до выхода.'
@@ -35,6 +36,10 @@ function updateSaveIndicator(i=currentSlot){
 const statusLine=i=>'<small role="status" data-save-status="'+i+'" class="'+(vault.blocked(i)?'save-error':'')+'">'+progressText(i)+'</small>'
 function recoveryTools(i){
  const t=vault.status(i),free=vault.records.findIndex(v=>!v)
+ if(t.reason==='invalid')return statusLine(i)+group(
+  vault.committed[i]?.state?btn('checkpoint:'+i+':saved','Скачать последнюю рабочую ферму'):'',
+  i===currentSlot&&s?btn('checkpoint:'+i+':raw','Данные для разбора'):'')+
+  (vault.committed[i]?.state?btn('reloadSlot:'+i,'Вернуться к рабочей записи'):'')
  return statusLine(i)+(t.reason?
   group(t.reason==='conflict'?btn('reloadSlot:'+i,'Открыть записанную версию'):t.reason==='write'?btn('retrySave:'+i,t.dirty?'Повторить запись':'Вернуться к выбору'):'',
    btn('download:'+i,'Скачать мою копию'))+(free>=0&&(t.dirty||t.reason==='conflict')&&vault.records[i]?.state?btn('keepBoth:'+i,'Сохранить отдельно в месте № '+(free+1)):''):'')
@@ -54,10 +59,12 @@ function difficultyPage(){
  return sheet('Сложность занятий','tools',
   '<h2>Режим хозяйства. '+playName(s)+'</h2>'+small('Каждая настройка действует со следующего занятия. Время на ферме стоит, пока открыто это окно.')+
   Object.keys(labels).map(key=>card('<h3>'+labels[key]+'</h3>',
-   '<div class="activity-levels">'+D.challengeLevels.map((k,i)=>btn('challenge:'+key+':'+k,levelNames[key][i],D.difficulty(s,key)===k?'primary':'',false,labels[key]+'. '+levelNames[key][i]+(D.difficulty(s,key)===k?'. Выбрано':''))).join('')+'</div>',
+   '<div class="activity-levels">'+D.challengeLevels.map((k,i)=>btn('challenge:'+key+':'+k,levelNames[key][i],D.difficulty(s,key)===k?'primary':'',false,labels[key]+'. '+levelNames[key][i]+(D.difficulty(s,key)===k?'. Выбрано':''),D.difficulty(s,key)===k)).join('')+'</div>',
+   s.challenge?.[key]?small('Вы закрепили уровень "'+levelLabel(s,key)+'". Он сохранится при смене режима.')+link('challenge:'+key+':auto','Как в режиме фермы'):
+    small('Как в режиме фермы. При смене режима уровень изменится вместе с ним.')+link('pinLevel:'+key,'Закрепить "'+levelLabel(s,key)+'"'),
    small(({milk:{easy:'Капли без таймера.',normal:'Мишени меняются от дойки к дойке.',hard:'Меняются старт, интервалы и темп. Можно отключить таймер.'},
     questions:{easy:'Знакомство с продуктом по картинкам.',normal:'Выбор по условиям магазина.',hard:'Сравнение затрат, качества и срока поставки.'}})[key][D.difficulty(s,key)]) )).join('')+
-  card(toggleRow('guide','Советы Ани',s.guide),toggleRow('spotlight','Подсвечивать шаги',D.pointsOut(s)),toggleRow('narrate','Читать вслух',D.narrates(s)))+
+  card(toggleRow('guide','Советы Ани',s.guide),toggleRow('spotlight','Подсвечивать шаги',D.pointsOut(s)),toggleRow('narrate','Читать подсказки автоматически',D.narrates(s)))+
   btn('changeMode','Сравнить режимы фермы'),mainBtn('back','Готово'))
 }
 function changeMode(){
@@ -104,8 +111,16 @@ async function applyMode(where,mode){
 }
 function sessionSummary(v){
  const promise=v.orders.filter(o=>o.accepted).sort((a,b)=>a.until-b.until)[0]
- const job=v.jobs[0],research=v.research
- return (promise?'Заказ для магазина '+stores(promise.store).name+' до 22:00, день '+promise.until+'. ':'Обязательных заказов нет. ')+
+ const job=v.jobs[0],research=v.research,c=v.contract
+ const what=o=>plural(o.q,'ящик','ящика','ящиков')+' продукта "'+pr(o.p).name+'" в магазин "'+stores(o.store).name+'"'
+ const due=promise&&promise.until<=v.day,from=c&&Math.max(v.day+1,c.start)
+ const delivery=v.jobs.find(j=>j.type==='order'&&j.order?.accepted)
+ const future=[]
+ if(c&&from<=c.end)future.push([from,'По договору нужно доставить '+what(c)+'.'])
+ if(promise&&!due)future.push([promise.until,'Заказ до 22:00. Доставьте '+what(promise)+'.'])
+ future.sort((a,b)=>a[0]-b[0])
+ return (due?'Сегодня до 22:00 доставьте '+what(promise)+'. ':delivery?'Обязательная поставка в пути. ':'На сегодня обязательных заказов не осталось. ')+
+  future.map(([day,desc])=>'День '+day+'. '+desc+' ').join('')+
   (job?safe(job.title)+' к '+formatTime(job.end)+', день '+(1+Math.floor(job.end/840))+'. ':v.building?'Идет стройка. ':'')+
   (research?'Рецепт '+pr(research.p).name+(research.ready<=v.day?' готов к запуску.':' будет готов на '+research.ready+'-й день.'):'')
 }
@@ -115,7 +130,18 @@ function resumeCard(){
 }
 async function continuityAction(id,a,b){
  const i=Number(a)
- if(id==='challenge'&&s&&D.setDifficulty(s,a,b))return refresh()
+ if(id==='pinLevel'&&s&&D.setDifficulty(s,a,D.difficulty(s,a)))return refresh()
+ if(id==='challenge'&&s){
+  if(b!==D.difficulty(s,a)&&D.setDifficulty(s,a,b))return refresh()
+  return
+ }
+ if(id==='checkpoint'){
+  const record=vault.records[i]
+  if(b==='raw'&&i===currentSlot&&s)return downloadFarm(i,'raw',s)
+  const source=b==='saved'?vault.committed[i]?.state:['returnPoint','backup'].includes(b)?record?.[b]:null
+  if(source)return downloadFarm(i,b,source)
+  return
+ }
  if(id==='moveMode')return applyMode(a,b)
  if(id==='returnPoint'){
   pendingFarm=vault.records[i]?.returnPoint
@@ -125,7 +151,10 @@ async function continuityAction(id,a,b){
   const v=vault.branches[i]?.[Number(b)]
   if(v)return downloadFarm(i,v.item.state?'branch':'raw',v.item.state||v.raw)
  }
- if(id==='branch'&&await vault.select(i,b)){storeWarning='';return enterFarm(i)}
+ if(id==='branch')return switchSafely(async()=>{
+  if(await vault.select(i,b)){storeWarning='';return enterFarm(i)}
+  toast('Не удалось открыть эту копию. Другая ферма осталась на месте.','journal',true)
+ })
  if(id==='retrySave'&&await vault.retry(i)){storeWarning='';delete view.saveProblem;return render(true)}
  if(id==='reloadSlot')return show('reloadNotice',{slot:i})
  if(id==='openLatest'&&await vault.latest(i)){storeWarning='';return enterFarm(i)}
@@ -136,6 +165,8 @@ async function continuityAction(id,a,b){
  if(root.open)render(true)
 }
 function reloadNotice({slot}){
- return sheet('Открыть записанную версию?','journal',note('Изменения этой вкладки пропадут. Сохраните свою копию, если хотите продолжить обе фермы.','warn')+btn('download:'+slot,'Скачать мою копию'),
+ return sheet('Открыть записанную версию?','journal',vault.status(slot).reason==='invalid'?
+  note('Последние изменения этой вкладки не прошли проверку. При возврате они пропадут.','warn')+btn('checkpoint:'+slot+':raw','Скачать данные для разбора'):
+  note('Изменения этой вкладки пропадут. Сохраните свою копию, если хотите продолжить обе фермы.','warn')+btn('download:'+slot,'Скачать мою копию'),
   btn('back','Отмена')+mainBtn('openLatest:'+slot,'Открыть'))
 }

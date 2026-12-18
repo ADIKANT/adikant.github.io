@@ -5,7 +5,11 @@ const GameAudio=(()=>{
  let ac,master,channels={},timer,terrainUntil=0,zero=0,lastMoo=-20,moo=0,narrating=null,shortToken=0
  const decoded=new Map(),loops=new Map(),desired=new Map(),recent=new Map(),retryAfter=new Map()
  let generation=0,beatIndex=-1,priorCow=null,resume=false,playing=false
- const volume=k=>(s?.mix?.[k]??presets[k])/100
+ // Returning to the cover discards s. Keep just the displayed farm's
+ // channel levels until another farm is entered. Never write them back.
+ let menuMix=null
+ function setMenuMix(levels){menuMix=levels?{...levels}:null;mix()}
+ const volume=k=>((s?s.mix:menuMix)?.[k]??presets[k])/100
  // Only new takes of existing instructions need to bypass the audio cache.
  const newTakes=new Set('choosePlay tinyHay tinyApple tinyCarrot tinyWash tinyMilk tinyBottle tinyCup tinyTruck tinyGo tinyShop tinyThanks tinyStrawberry tinyPeach tinyCherry tinyShelf tinyWrong tinyStar juniorYes newFriend newLand newBottle newMilk newBreakfast newNight newShip'.split(' ').map(k=>'anya-'+k))
  const media=k=>window.embedded?.[k+'.m4a']||'assets/'+k+'.m4a'+(newTakes.has(k)?'?v=3.5.0':['anya-day2','anya-week'].includes(k)?'?v=3.3.0':'')
@@ -73,8 +77,9 @@ const GameAudio=(()=>{
   source.buffer=buf;source.loop=repeat;source.playbackRate.value=rate
   const marker=ac.currentTime+.015
   if(sync)source.loopEnd=Math.min(73.728,buf.duration)
-  source.start(marker,sync?(marker-zero)%source.loopEnd:0)
-  return {gain,source,stereo}
+  const offset=channel==='voice'?voiceStart(buf):0
+  source.start(marker,sync?(marker-zero)%source.loopEnd:offset)
+  return {gain,source,stereo,delay:channel==='voice'?Math.min(.15,Math.max(0,buf.duration/3))+.015:0}
  }
  function stem(k,channel,amount,rate=1,pan=0){
   if(!volume(channel))return
@@ -424,12 +429,25 @@ const GameAudio=(()=>{
   }
   timer=setTimeout(environment,rolling||onRoad?105:loading?160:w.rain&&ambienceOn&&volume('nature')?288:volume('music')?835:1750)
  }
+ // Only trim a contiguous, very quiet lead. Keep at least 110 ms
+ // before the first sample above -56 dBFS on ANY decoded channel.
+ function voiceStart(buf){
+  if(!buf?.sampleRate||!buf.numberOfChannels||!buf.getChannelData)return 0
+  let first=Math.min(buf.length,Math.floor(.6*buf.sampleRate))
+  for(let channel=0;channel<buf.numberOfChannels;channel++){
+   const samples=buf.getChannelData(channel)
+   for(let i=0;i<first;i++)if(Math.abs(samples[i])>.00158){first=i;break}
+  }
+  if(first>=buf.length)return 0
+  return Math.min(.4,Math.max(0,first/buf.sampleRate-.11))
+ }
  function speechState(on){
-  for(const b of document.querySelectorAll('button[data-act^="speak"]')){
+  for(const b of document.querySelectorAll('button[data-act^="speak"],button[data-act^="readDevice"]')){
    const active=on&&b.dataset.act===narrating?.target
    b.classList.toggle('speaking',active)
-   b.setAttribute('aria-label',active?'Остановить голос Ани':'Послушать Аню')
-   b.setAttribute('aria-pressed',String(active))
+   if(!b.dataset.voiceLabel)b.dataset.voiceLabel=b.getAttribute('aria-label')||b.textContent.trim()||'Послушать Аню'
+   b.setAttribute('aria-label',active?(narrating.os?'Остановить чтение':'Остановить голос Ани'):b.dataset.voiceLabel)
+   b.setAttribute('aria-pressed',String(!!active))
   }
   mix()
  }
@@ -438,15 +456,21 @@ const GameAudio=(()=>{
   if(!narrating)return
   const last=narrating;narrating=null
   if(last.node)try{last.node.source.stop()}catch{}
-  if(last.timer)clearTimeout(last.timer)
+  clearTimeout(last.timer);clearTimeout(last.ready)
   if(last.os)try{window.speechSynthesis?.cancel()}catch{}
-  speechState(false)
+  speechState(false);voiceHint()
  }
  function localVoice(){
   try{return window.speechSynthesis?.getVoices().find(v=>v.localService&&/^ru(?:-|_)/i.test(v.lang))}catch{}
  }
- function playSentence(clip,id,end,fallback){
-  if(!window.Audio||!ac?.createMediaElementSource||!window.URL?.createObjectURL)return fallback()
+ function audible(id){
+  if(id===shortToken&&narrating){
+   narrating.loading=false
+   voiceHint(narrating.os?'device':'')
+  }
+ }
+ function playSentence(clip,id,end){
+  if(!window.Audio||!ac?.createMediaElementSource||!window.URL?.createObjectURL)return end()
   const player=new Audio()
   let url,source,stall,closed=false
   const stop=()=>{
@@ -458,79 +482,85 @@ const GameAudio=(()=>{
    player.removeAttribute('src')
    if(url)URL.revokeObjectURL(url)
   }
-  const fail=()=>{
-   if(closed)return
-   stop()
-   if(id===shortToken&&narrating){narrating.node=null;fallback()}
-  }
+  const fail=()=>{if(!closed){stop();end()}}
   try{
    narrating.node={source:{stop}}
    url=URL.createObjectURL(clip)
    player.onended=()=>{stop();end(true)}
    player.onerror=fail
-   player.onplaying=()=>clearTimeout(stall)
+   player.onplaying=()=>{clearTimeout(stall);audible(id)}
    stall=setTimeout(fail,6000)
    player.src=url
-   // Keep the same voice volume, master mute and foreground policy.
    source=ac.createMediaElementSource(player)
    source.connect(channels.voice)
    player.play()?.catch(fail)
   }catch{fail()}
  }
- async function speak(k,exact='',target='speak:'+k,finished=null,replace=false,unavailable=null,exactOnly=false){
+ async function speak(k,exact='',target='speak:'+k,finished=null,replace=false,unavailable=null,dynamic=false,device=false){
   if(narrating){
    const same=narrating.target===target&&narrating.k===k&&!replace
    stopVoice()
    if(same)return
   }
-  if(!AnyaLines[k])return
+  if(document.hidden||!Object.hasOwn(AnyaLines,k))return
   if(!audioOn||!volume('voice')){voiceHint('muted');return}
-  voiceHint()
-  unlock()
+  const clip=dynamic?instructionRecording(k):k
+  if(!device&&!clip){
+   if(!replace)showVoiceText()
+   return
+  }
   const id=++shortToken
-  narrating={k,target};speechState(true)
+  narrating={k,target,revision:voiceRevision(target),os:device,loading:true}
+  speechState(true);voiceHint('loading')
   const end=(played=false)=>{
    if(id!==shortToken||!narrating)return
-   if(narrating.timer)clearTimeout(narrating.timer)
+   clearTimeout(narrating.timer);clearTimeout(narrating.ready)
    narrating=null;speechState(false)
    if(audioOn&&!document.hidden){
-    if(!played)voiceHint('unavailable')
+    voiceHint(played?'':'unavailable')
     ;(played?finished:unavailable)?.()
    }
   }
-  const fallback=()=>{
-   if(id!==shortToken||!audioOn||document.hidden||!volume('voice')){end();return}
+  // The OS is reached only by the separate one-shot control. Never
+  // fall back to it on missing audio, a slow request or a local voice.
+  if(device){
    const v=localVoice()
-   if(!v||!window.SpeechSynthesisUtterance)return end()
+   if(!exact||!v||!window.SpeechSynthesisUtterance||replace||!target.startsWith('readDevice'))return end()
    try{
-    const msg=new window.SpeechSynthesisUtterance(exact||AnyaLines[k])
-    msg.lang='ru-RU';msg.voice=v;msg.volume=volume('voice');msg.rate=.92
-    msg.onend=()=>end(true);msg.onerror=()=>end(false);narrating.os=true
+    const msg=new window.SpeechSynthesisUtterance(exact)
+    msg.lang='ru-RU';msg.voice=v;msg.volume=volume('voice');msg.rate=1
+    msg.onstart=()=>audible(id)
+    msg.onend=()=>end(true);msg.onerror=()=>end(false)
     narrating.timer=setTimeout(()=>{
-     if(id!==shortToken||!narrating?.os)return
-     end()
-     try{window.speechSynthesis.cancel()}catch{}
+     if(id===shortToken&&narrating?.os){stopVoice();voiceHint('unavailable')}
     },Math.max(6500,msg.text.length*155))
     window.speechSynthesis.speak(msg)
    }catch{end()}
+   return
   }
-  if(!ac||exactOnly||exact&&localVoice()){fallback();return}
-  if(!replace)retryAfter.delete('anya-'+k)
-  const track=await buffer('anya-'+k)
-  decoded.delete('anya-'+k)
-  if(id!==shortToken)return
-  if(document.hidden||!audioOn||!volume('voice')){end();return}
-  if(track?.clip)return playSentence(track.clip,id,end,fallback)
-  const node=play(track,'voice',1)
-  if(!node){fallback();return}
-  narrating.node=node
-  node.source.onended=()=>end(true)
+  unlock()
+  if(!ac)return end()
+  const key='anya-'+clip
+  if(!replace)retryAfter.delete(key)
+  const pending=buffer(key),track=await pending
+  if(decoded.get(key)===pending)decoded.delete(key)
+  if(id!==shortToken||!narrating)return
+  if(document.hidden||!audioOn||!volume('voice')||voiceRevision(target)!==narrating.revision){stopVoice();return}
+  if(track?.clip)return playSentence(track.clip,id,end)
+  try{
+   const node=play(track,'voice',1)
+   if(!node)return end()
+   narrating.node=node
+   narrating.ready=setTimeout(()=>audible(id),Math.round(1000*(node.delay||0)))
+   node.source.onended=()=>end(true)
+  }catch{end()}
  }
  function syncVoice(target){
   if(!narrating)return
-  if(target!==narrating.target)stopVoice()
-  else speechState(true)
+  if((!narrating.os&&target!==narrating.target)||narrating.revision!==voiceRevision(narrating.target))stopVoice()
+  else{speechState(true);if(narrating.loading)voiceHint('loading')}
  }
- return {unlock,effect,motor,environment,stopVoice,speak,localVoice,presets,mix,syncVoice,reading:()=>narrating?.k,canPlay:()=>!!ac&&ac.state!=='closed'&&!!volume('fx')}
+
+ return {setMenuMix,voiceStart,unlock,effect,motor,environment,stopVoice,speak,localVoice,presets,mix,syncVoice,reading:()=>narrating?.k,canPlay:()=>!!ac&&ac.state!=='closed'&&!!volume('fx')}
 })()
 function sound(name,id){GameAudio.effect(name,id)}

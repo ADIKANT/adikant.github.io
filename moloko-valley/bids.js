@@ -95,6 +95,8 @@ function DairyBids(D){
   const reserved=D.rawHold(s)
   const risk=min(D.raw(s),reserved,max(0,q.missing*D.products[p].raw-max(0,D.raw(s)-reserved)))
   const due=D.promises(s).find(r=>r.left)
+  forecast.lag=D.payment({store:b.id})
+  forecast.payDay=s.day+1+forecast.lag
   return {...q,forecast,risk,affected:risk&&due?D.shops[due.o.store].name:'',fine:D.penalty({unit:info.price,q:qty})}
  }
  const criteria={price:'цена',fresh:'качество и готовность партии',quality:'качество',trust:'надежность',size:'опыт крупных поставок'}
@@ -107,6 +109,24 @@ function DairyBids(D){
    history*(key==='size'?8:4),relation*3
   ]
   return {parts,total:D.sum(parts,x=>x)}
+ }
+ // The full offer and any reduced offer use the same reservations.
+ // Forecasts do not assume that a truck with an uncertain ETA arrives.
+ function bidPlan(s,p,qty,select=false,info=bidInfo(s,p)){
+  const q=bidQuote(s,p,qty,select,info),f=q.forecast
+  const claims=D.promises(s),joint=D.sharedPlan(s),reserved=D.rawHold(s)
+  const o={id:-1,p,q:qty,store:info.store,unit:info.price,until:s.day+1}
+  const grade=D.standard(o),keep=D.keepFor(s,p)
+  const current=D.stock(s,p,grade,keep),safe=D.stock(s,p,grade,keep,s.day+1)
+  const trip=D.freight(s,o,D.bestMode(s,o),'safe')
+  const unconfirmed=D.sum(s.inbound.filter(a=>a.kind==='raw'&&a.day<=s.day+1&&!a.late&&D.sellers[a.i].risk),a=>a.qty)
+  const expense=D.sum(joint.steps,x=>x.fee)
+  const reserve=Math.max(0,expense+trip.freight+f.extra-s.cash)
+  const plan={qty,grade,price:info.price,raw:D.raw(s),free:Math.max(0,D.raw(s)-reserved),reserved,unconfirmed,
+   ready:Math.min(current,qty),tomorrow:Math.min(safe,qty),promised:claims.length,previous:joint.risk,
+   deposit:expense,reserve,lag:f.lag,payDay:f.payDay,freight:trip.freight,minutes:trip.minutes,
+   possible:f.possible,extra:f.extra,withBuy:f.withBuy,why:f.why,waiting:q.queued,make:q.missing}
+  return plan
  }
  function bidMatch(s,p,unit,qty,score,select=false){
   const a=bidInfo(s,p),b=D.shops[a.store],key=b.priority
@@ -147,6 +167,7 @@ function DairyBids(D){
   return {won,other,reason,f,store:a.store}
  }
  function negotiate(s,p,unit,qty,score,select=false){
+  if(s.orders.length>=48&&qty)return false
   if(D.archive(s))return D.historicNegotiation(s,p,unit,qty,score)
   if(!s.recipes.includes(p)||s.today.bid||s.total.ship<2||!D.validScore(score))return false
   const a=bidInfo(s,p)
@@ -167,6 +188,6 @@ function DairyBids(D){
   }
   return true
  }
- return {bidInfo,bidQuote,bidForecast,bidMatch,criteria,negotiate}
+ return {bidInfo,bidQuote,bidPlan,bidForecast,bidMatch,criteria,negotiate}
 }
 if(typeof module!=='undefined')module.exports=DairyBids

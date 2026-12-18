@@ -99,6 +99,7 @@ const DairyNeighbors=D=>{
  function served(s,o,batch){
   const a=customer(s,o.store)
   D.courseService(s,o,batch)
+  D.festivalService(s,o,batch)
   const same=a.last===s.day
   const points=(same?1:4)+(batch.quality>=95?2:0)+(o.trial?4:0)+(o.shelf?3:0)
   const before=relation(s,o.store).level

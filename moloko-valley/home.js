@@ -9,8 +9,10 @@ let audioOn=true,ambienceOn=true,coverOverride=null
 const newest=()=>vault.records[lastOpened]?.state?lastOpened:vault.records.map((v,i)=>[i,v?.at||0]).filter(([i])=>vault.records[i]?.state).sort((a,b)=>b[1]-a[1])[0]?.[0]??-1
 function cover(){
  const last=newest(),farm=vault.records[last]?.state
+ if(!s)GameAudio.setMenuMix(farm?.mix)
  if(!s&&farm&&!farm.booklet&&!window.navigator?.connection?.saveData)Terrain.warm(farm)
  const greeting=audioOn?btn('speak:startMenu',img('guide','friend')+'<i>'+icon('sound')+'</i>','glass greet',false,'Послушать Аню'):''
+ $('#coverVoice').hidden=true
  $('#coverTools').innerHTML=greeting+btn('audio',icon(audioOn?'sound':'muted'),'glass',false,audioOn?'Выключить звук':'Включить звук')+btn('about',icon('info'),'glass',false,'Об игре')
  $('#startButtons').innerHTML=(farm?btn('enter:'+last,icon('play')+'<span class="resume-label">Продолжить'+small('<span>'+safe(farm.name)+'</span> · День '+farm.day)+'</span>','sun-btn',false,'Продолжить · '+safe(farm.name)+' · День '+farm.day):'')+
  btn('newgame',icon(farm?'plus':'play')+'Новая ферма',farm?'cream-btn':'sun-btn')+
@@ -61,28 +63,28 @@ function about(){
  return sheet('Молочная долина','cow',
   strip('pasture')+'<h2>От первой коровы до своего завода</h2><p>Ухаживайте за стадом, создавайте новые вкусы и везите свежие продукты в магазины. У каждого покупателя свои привычки, а у каждой коровы свой характер.</p>'+
   tip('Я Аня, ваша соседка. Помогу обустроить ферму и выполнить первый заказ.')+
-  btn('replayIntro',icon('play')+' Путь молока · вступление')+small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.7.1.'),
+  btn('replayIntro',icon('play')+' Путь молока · вступление')+small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.8.0.'),
   btn('river','Испытание «Ливень»')+mainBtn('close','Понятно'))
 }
 function slots({replaceMode}){
  const mode=replaceMode||''
  return sheet(mode?'Выберите место':'Мои хозяйства','journal', (storeWarning?note(safe(storeWarning),'warn'):'')+(vault.fallback?note('Браузер не открыл основное хранилище. В этом сеансе видны только запасные копии. Можно обновить страницу или скачать файл.','warn'):'')+
  vault.records.map((item,i)=>{
-  const v=item?.state
+  const v=currentSlot===i&&s&&vault.status(i).reason!=='invalid'?s:item?.state
   if(item?.diverged)return branchList(i)
   if(item?.broken)return card(note('Хозяйство № '+(i+1)+' не удалось прочитать. Исходные данные защищены от замены.','warn'),vault.damaged[i]?btn('salvage:'+i,'Скачать исходные данные'):'')
   if(!v)return line('shed','Здесь будет ваша ферма','Хозяйство '+(i+1),mode==='import'?'restore:'+i:'newgame:'+i,flag(mode==='import'?'Выбрать':'Создать'))
   const desc=(vault.status(i).dirty&&vault.blocked(i)?'Только в памяти вкладки · ':'')+playName(v)+' · День '+v.day+' · '+(v.booklet?plural(D.sum(v.booklet.delivered,n=>n),'доставка','доставки','доставок'):plural(v.cows.length,'корова','коровы','коров')+' · '+rub(v.cash))
   return card(`<div class="slot">${pictureCow({...v.cows[0],id:-1})}<div class="flex">${small('Хозяйство '+(i+1)+(i===currentSlot?' · Открыто':''))}<h2>${safe(v.name)}</h2>${small(desc)}</div></div>`,
    !mode?recoveryTools(i)+(v.booklet?'':details('Где остановились',small(sessionSummary(v)))):'',
-   !mode&&item.returnPoint?link('returnPoint:'+i,'До смены режима, день '+item.returnPoint.day):'',
+   !mode&&item.returnPoint?group(link('returnPoint:'+i,'До смены режима, день '+item.returnPoint.day),link('checkpoint:'+i+':returnPoint','Скачать до смены режима')):'',
    !mode?branchList(i):'',
-   mode?btn(mode==='import'?'restore:'+i:'newgame:'+i,'Заменить это хозяйство','',vault.blocked(i)):group(mainBtn('enter:'+i,i===currentSlot?'К игре':'Продолжить'),btn('download:'+i,icon('save'),'plain',false,'Скачать ферму № '+(i+1))),
+   mode?btn(mode==='import'?'restore:'+i:'newgame:'+i,'Заменить это хозяйство','',vault.blocked(i)):group(mainBtn('enter:'+i,i===currentSlot?'К игре':'Продолжить'),btn('download:'+i,icon('save'),'plain',vault.status(i).reason==='invalid','Скачать ферму № '+(i+1)+' без резервов')),
    !mode&&vault.originals[i]?row(link('original:'+i,'До обновления · день '+vault.originals[i].day),link('oldfile:'+i,'Скачать копию')):'',
    !mode&&vault.damaged[i]?link('salvage:'+i,'Скачать данные до восстановления'):'',
-   !mode?row(link('textFarm:'+i,'Текст копии'),link('newgame:'+i,'Начать заново')):'',!mode&&item.backup?link('backup:'+i,'Вернуть день '+item.backup.day):'')
- }).join('')+(!mode?btn('textFarm','Вставить текст сохранения')+line('trophy','Испытание «Реванш»','Вернуть «Черемуху» на пьедестал','cherry',flag('День 22','yellow'))+line('truck','Испытание «Ливень»','Попробовать развитую ферму','river',flag('День '+RiverFarm().day)):'')+small((vault.failed?'Скачивайте копию перед выходом. ':demo?'Демоверсия сохраняется только в этой вкладке. ':'Прогресс сохраняется после каждого действия. ')+'Для переноса на другое устройство скачайте хозяйство и загрузите файл там.'),
- mode?btn('back','Отмена'):btn('import',icon('save')+'Загрузить файл')+(s?btn('download:'+currentSlot,'Скачать ферму'):''))
+   !mode?row(vault.status(i).reason==='invalid'?'':link('textFarm:'+i,'Текст копии'),link('newgame:'+i,'Начать заново')):'',!mode&&item.backup?group(link('backup:'+i,'Вернуть день '+item.backup.day),link('checkpoint:'+i+':backup','Скачать резерв за день '+item.backup.day)):'')
+ }).join('')+(!mode?btn('textFarm','Вставить текст сохранения')+line('trophy','Испытание «Реванш»','Вернуть «Черемуху» на пьедестал','cherry',flag('День 22','yellow'))+line('truck','Испытание «Ливень»','Попробовать развитую ферму','river',flag('День '+RiverFarm().day)):'')+small((vault.failed?'Скачивайте копию перед выходом. ':demo?'Демоверсия сохраняется только в этой вкладке. ':'Прогресс сохраняется после каждого действия. ')+'Файл и текст переносят текущую ферму без резервов и истории повторов. Резерв и точку до смены режима можно скачать отдельно.'),
+ mode?btn('back','Отмена'):btn('import',icon('save')+'Загрузить файл')+(s&&vault.status(currentSlot).reason!=='invalid'?btn('download:'+currentSlot,'Скачать ферму без резервов'):''))
 }
 function confirmSlot({slot}){
  const old=vault.records[slot]
@@ -90,7 +92,7 @@ function confirmSlot({slot}){
   (old?.state?link('download:'+slot,'Скачать текущую ферму'):''),btn('back','Отмена')+mainBtn('setup:'+slot,'Новая ферма'))
 }
 function startOrConfirm(slot,farm){
- if(!vault.records[slot])return enterFarm(slot,farm,true,true)
+ if(!vault.records[slot])return switchSafely(()=>enterFarm(slot,farm,true,true))
  if(!vault.records[slot].state||vault.blocked(slot))return show('slots')
  pendingFarm=farm
  return show('restore',{slot,creating:true})
@@ -113,7 +115,10 @@ async function replaceFarm(i,farm,creating){
   if(coverOverride!==null)next.sound=coverOverride
   await vault.flush()
   if(vault.blocked(i)||view.id!=='restore'||view.slot!==i)return
-  if(i===currentSlot&&s&&!await vault.save(i,s))return
+  if(s&&currentSlot>=0&&(vault.blocked(currentSlot)||!await vault.save(currentSlot,s))){
+   view.saveProblem='Сначала сохраните открытую ферму. Проверьте запись в разделе "Мои хозяйства".'
+   return
+  }
   if(!await vault.save(i,next,true,true))return
   changingFarm=false
   storeWarning=''
@@ -141,10 +146,44 @@ function firstCow(){
  return sheet('Кто поселится на ферме?','cow',chooseBreed(draft.breed,draft.coat,[0,1,2],'choose')+
  nicknameInput(draft.cow),mainBtn('startFarm',draft.play==='junior'?icon('heart')+' Заселить бесплатно':'Заселить бесплатно'),'Новая ферма · 2 из 2')
 }
+// Snapshot the live clock even between the half-hour autosaves. Both
+// export paths use the same round-trip check as a file import.
+function portableFarm(i,source){
+ const farm=source||(i===currentSlot&&s?s:vault.records[i]?.state)
+ if(!farm)return null
+ try{
+  const data=ValleySaves.pack(farm)
+  if(new Blob([data]).size>2000000)throw Error('size')
+  ValleySaves.read(data)
+  return {farm,data}
+ }catch{
+  toast('Копия не прошла проверку. Откройте "Мои хозяйства" и выберите рабочую запись.','journal',true)
+  return null
+ }
+}
+function switchSafely(next){
+ if(!s||currentSlot<0)return next()
+ const previous=s,index=currentSlot
+ if(!vault.blocked(index)&&!vault.status(index).saving&&JSON.stringify(s)===JSON.stringify(vault.records[index]?.state))return next()
+ const writing=persist()
+ changingFarm=true
+ return Promise.resolve(writing).then(async ok=>{
+  await vault.flush()
+  if(previous!==s||currentSlot!==index)return
+  if(ok===false||vault.blocked(index)){
+   show('slots',{},true)
+   toast('Не удалось сохранить последние изменения. Открытая ферма осталась в этой вкладке.','journal',true)
+   return
+  }
+  changingFarm=false
+  return next()
+ }).finally(()=>{changingFarm=false})
+}
 function downloadFarm(i,source='current',override){
  const a=override|| (source==='original'?vault.originals[i]:source==='raw'?vault.damaged[i]:source==='current'&&currentSlot===i&&s?s:vault.records[i]?.state)
  if(!a)return
- const data=source==='raw'?(typeof a==='string'?a:JSON.stringify(a)):ValleySaves.pack(a)
+ const data=source==='raw'?(typeof a==='string'?a:JSON.stringify(a)):portableFarm(i,a)?.data
+ if(!data)return
  const url=URL.createObjectURL(new Blob([data],{type:'application/json'}))
  const el=document.createElement('a');el.href=url;el.download='Moloko_'+(i+1)+'_'+source+(a.day?'_day_'+a.day:'')+'.json'
  document.body.append(el);el.click();el.remove();setTimeout(()=>URL.revokeObjectURL(url),2000)
@@ -186,17 +225,17 @@ function enterFarm(i,initial=null,replace=false,creating=false){
  else if(!initial)toast('С возвращением! '+guideStep().title+'. Сводка в профиле фермы.','shed')
 }
 function leaveFarm(){
- persist();closePanel(true);resetCues();Valley.suspend?.();mapScreen.hidden=true;home.hidden=false
+ closePanel(true);resetCues();Valley.suspend?.();mapScreen.hidden=true;home.hidden=false
  audioOn=s.sound;ambienceOn=s.ambient
  document.body.classList.remove('reduce','story-open');s=null;currentSlot=-1;cover();butterflies();GameAudio.environment()
 }
 
 function textFarm({slot}){
- const source=Number.isInteger(slot)?vault.records[slot]?.state:null
+ const snapshot=Number.isInteger(slot)?portableFarm(slot):null,source=snapshot?.farm
  return sheet(source?'Текст копии':'Перенос фермы','journal',
-  (source?line('shed',safe(source.name),'День '+source.day+' · '+rub(source.cash))+small('Скопируйте весь текст. На другом устройстве откройте «Мои хозяйства» и выберите «Вставить текст сохранения».'):
+  (source?line('shed',safe(source.name),'День '+source.day+' · '+rub(source.cash))+small('Текст переносит текущую ферму без резервов. На другом устройстве откройте "Мои хозяйства" и выберите "Вставить текст сохранения".'):
    small('Вставьте сюда текст сохранения целиком. После проверки можно будет выбрать место для фермы.'))+
-  '<textarea id="farmText" dir="ltr" aria-label="Текст сохранения" maxlength="2000000" autocomplete="off" autocorrect="off" spellcheck="false" '+(source?'readonly':'')+'>'+escapeValue(source?ValleySaves.pack(source):'')+'</textarea>',
+  '<textarea id="farmText" dir="ltr" aria-label="Текст сохранения" maxlength="2000000" autocomplete="off" autocorrect="off" spellcheck="false" '+(source?'readonly':'')+'>'+escapeValue(snapshot?.data||'')+'</textarea>',
   btn('back','Назад')+(source?mainBtn('copyText','Скопировать'):mainBtn('readText','Проверить')))
 }
 async function copyFarmText(){

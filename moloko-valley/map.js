@@ -370,7 +370,11 @@ function paint(ms=performance.now()){
  if(!state||!graphics)return
  const W=innerWidth,H=innerHeight
  if(!W||!H)return
- const ratio=Math.min(Math.max(1,quality*(window.devicePixelRatio||1)),3,Math.sqrt(6800000/W/H))
+ // A moving valley redraws two full-screen layers. At 3x this can stall
+ // a zoom step in WebKit. Keep text, buttons and hit areas at native
+ // resolution and keep the same backing stores throughout a gesture.
+ const density=Math.min(window.devicePixelRatio||1,reduce()?3:2)
+ const ratio=Math.min(Math.max(1,quality*density),Math.sqrt(6800000/W/H))
  const pw=Math.round(W*ratio),ph=Math.round(H*ratio)
  if(cv.width!==pw||cv.height!==ph){cv.width=pw;cv.height=ph}
  cv.style.width=W+'px';cv.style.height=H+'px'
@@ -414,7 +418,7 @@ function draw(ms){
  const elapsed=performance.now()-start
  slow=limit(slow+(elapsed>22?2:-1),0,45)
  if(slow>38){
-  if(quality*(window.devicePixelRatio||1)>1.12)quality=Math.max(.62,quality*.87)
+  if(quality*Math.min(2,window.devicePixelRatio||1)>1.12)quality=Math.max(.62,quality*.87)
   busy=true;slow=8
  }
  if(!slow&&elapsed<13){

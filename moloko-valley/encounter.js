@@ -784,6 +784,25 @@ function mount(host,cow,options={}){
  v.image.onerror=()=>{if(live===v){v.ready=false;fit(true)}}
  v.image.src=options.barn||win.embedded?.barn||'assets/barn.webp'
  if(v.image.complete&&v.image.naturalWidth>0)v.ready=true
+ // The cow picker already loaded the 720px barn. Keep that painting if
+ // the visit is short, or if the larger background fails to decode.
+ if(options.detail&&win.setTimeout){
+  const detail=new win.Image()
+  const upgrade=()=>{
+   if(live!==v||detail.src||doc.hidden)return
+   detail.fetchPriority='low';detail.decoding='async'
+   detail.onload=()=>{
+    if(live!==v)return
+    v.image.onload=v.image.onerror=null
+    v.image=detail;v.ready=true;fit(true)
+   }
+   detail.src=options.detail
+  }
+  const delay=win.setTimeout(upgrade,1250)
+  const fallback=v.image.onerror
+  v.image.onerror=()=>{fallback();upgrade()}
+  v.cleanup.push(()=>{win.clearTimeout(delay);detail.onload=null})
+ }
  fit();queue()
  return {destroy(){if(live===v)destroy()}}
 }

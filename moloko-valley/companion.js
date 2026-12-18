@@ -1,6 +1,6 @@
 // Family guidance belongs to the open screen. A recorded sentence may turn a
 // story page, never pay a bill, move time on the farm or earn a reward.
-let companionDelay=0,companionToken=0
+let companionDelay=0,companionToken=0,mapVoiceTimer=0,coverVoiceTimer=0
 function stopCompanion(){
  clearTimeout(companionDelay)
  companionToken++
@@ -12,37 +12,134 @@ function afterStory(f,delay=530){
   if(token===companionToken&&root.open&&view===at&&!document.hidden&&audioOn&&!GameAudio.reading())f()
  },delay)
 }
-// Dynamic tasks use the device's local Russian voice. Never read the
+// Keep the current condition separate from the explanation. Never read the
 // recorded food explanation while the player is still solving the riddle.
 function spokenWorkshop(v){
  const a=foodLibrary.notes[v.curd?12:v.p]
  if(v.hint)return v.hint
- if(!v.part)return useCase(v)?D.situation(s,v.p).prompt:a[1]
- if(v.part===1&&v.done<3&&!v.curd&&D.adult(s)&&D.attempts(s,v.p)>0)return 'Восстановите пропущенный шаг. Выберите действие для пропуска.'
+ if(!v.part)return useCase(v)?D.situation(lessonState(v),v.p).prompt:a[1]
+ if(v.part===1&&v.done<3&&!v.curd&&D.adult(s)&&D.attempts(lessonState(v),v.p)>0)return 'Восстановите пропущенный шаг. Выберите действие для пропуска.'
  if(v.part===1)return v.done===3?'Все готово. Можно продолжать.':v.done?'Какой шаг следующий?':'Какой этап идет первым?'
  if(v.part===2&&v.curd)return 'Из творога можно сделать сырок, а из сыворотки напиток. В лаборатории за опыт ничего не списали.'
  if(v.part===2)return 'Для опыта все есть. Закупку можно пропустить.'
- const q=D.prototypes(s,v.p,v.track)
- if(v.part===3)return q.brief
+ const q=sampleProblem(v)
+ if(v.part===3)return v.drill?.checked?q.reason:q.brief
  return q.reason+' Можно завершить без оплаты или проверить условия исследования.'
 }
-function voiceHint(state=''){
- const status=root.open?panel.querySelector('#voiceStatus'):null
- const disabled=state==='muted'
- const text=disabled?'Голос выключен.':state?'Голос пока недоступен.':''
- if(status){status.hidden=!text;status.textContent=text}
- const area=root.open?panel:mapScreen
- area.querySelectorAll('.silent-cue').forEach(b=>b.classList.remove('silent-cue'))
- const control=root.open?panel.querySelector('.voice-control'):$('#taskAudio')
- if(control)control.title=text||'Послушать Аню'
- if(!root.open&&s){
-  const label=$('#task .mission small')
-  if(label&&text){
-   label.dataset.before??=label.textContent
-   label.textContent=text
-  }else if(label?.dataset.before)label.textContent=label.dataset.before
+// Dynamic numbers stay on screen. Only an explicit one-shot action can
+// pass this text to a local system voice. The farm never stores consent.
+function instructionRecording(k){
+ if(view.id==='workshop'){
+  if(!view.part||view.part===1&&(view.done>0||D.attempts(lessonState(view),view.p)>0))return 'lab'
+  return ['lab','stage','materials','testing','outcome'][view.part]
  }
- if(!text||disabled)return
+ if(view.id==='kitchen')return 'work'
+ if(view.id==='mini')return activity?.recording===undefined?k:activity.recording
+ return k
+}
+function voiceRevision(target){
+ if(target==='speak:startMenu')return 'cover'
+ if(target==='speakTask')return s?s.day+'-'+guideStep().action:''
+ const v=view
+ if(v.id==='workshop')return JSON.stringify([v.id,v.p,v.part,v.done,v.found,v.mistakes,v.sample,v.revealed,v.hint,v.drill?.n,v.drill?.checked])
+ if(v.id==='kitchen')return JSON.stringify([v.id,v.p,v.stage,v.index,v.code,v.feedback,v.argument,v.edited])
+ if(v.id==='mini')return activity?.voiceStep||''
+ if(v.id==='excursion'){
+  const r=s?.pathsBook?.run
+  return [r?.id,r?.visit,r?.i,r?.stage,r?.miss,r?.help].join('/')
+ }
+ if(v.id==='book')return [s.day,s.booklet?.page,s.booklet?.n,s.booklet?.p].join('/')
+ return v.id
+}
+function spokenCondition(){
+ if(view.id==='workshop')return spokenWorkshop(view)
+ if(view.id==='kitchen')return kitchenPrompt(view)
+ if(view.id==='mini')return activity?.instruction||''
+ return ''
+}
+function voicePausedNote(){
+ return '<small data-voice-pause role="status"'+(D.narrates(s)&&(!s.sound||s.mix?.voice===0)?'':' hidden')+'>Автоподсказки приостановлены, пока выключен звук или голос Ани.</small>'
+}
+function syncVoiceControls(){
+ const muted=!audioOn||s?.mix?.voice===0
+ panel.querySelectorAll('[data-voice-pause]').forEach(el=>{el.hidden=!s||!D.narrates(s)||!muted})
+ panel.querySelectorAll('.device-choice').forEach(el=>{
+  const preview=el.hasAttribute('data-preview')
+  const button=el.querySelector('button')
+  const available=!!(GameAudio.localVoice()&&window.SpeechSynthesisUtterance)
+  if(available!==!!button)el.innerHTML=deviceButton(preview)
+  else if(button)button.disabled=muted
+ })
+ if(!muted&&panel.querySelector('#voiceStatus')?.dataset?.voiceState==='muted')voiceHint()
+}
+// A browser can populate its local voices after the panel has opened.
+try{window.speechSynthesis?.addEventListener?.('voiceschanged',()=>{if(root.open)syncVoiceControls()})}catch{}
+function deviceButton(preview=false){
+ if(!GameAudio.localVoice()||!window.SpeechSynthesisUtterance)return ''
+ return btn(preview?'readDevice:preview':'readDevice:once',preview?'Пример системного голоса':'Прочитать устройством один раз','quiet',!audioOn||s?.mix?.voice===0)
+}
+function readDeviceOnce(type){
+ if(!root.open||!audioOn||!GameAudio.localVoice())return
+ const preview=type==='preview'&&['settings','parents'].includes(view.id)
+ const line=preview?'Так звучит голос устройства. Он прочитает задание только по вашему запросу.':type==='once'?spokenCondition():''
+ if(!line)return
+ stopCompanion()
+ return GameAudio.speak('welcome',line,'readDevice:'+type,null,false,null,false,true)
+}
+function voiceDetails(){
+ if(!D.adult(s)||!['workshop','kitchen','mini'].includes(view.id))return ''
+ const k=voiceKey(),clip=instructionRecording(k)
+ const label=clip?'Инструкция Ани и текст задания':'Текст задания'
+ return '<details class="voice-text"><summary>'+label+'</summary><p>'+safe(spokenCondition())+'</p><div class="device-choice">'+deviceButton()+'</div></details>'
+}
+function showVoiceText(){
+ const block=panel.querySelector('.voice-text')
+ if(!block)return voiceHint('text')
+ block.open=true
+ block.scrollIntoView?.({block:'nearest'})
+}
+function updateInstruction(a,text,step,recording){
+ if(activity!==a||view.id!=='mini')return
+ if(a.voiceStep&&a.voiceStep!==step){stopCompanion();if(GameAudio.reading())GameAudio.stopVoice()}
+ a.instruction=text;a.voiceStep=step;a.recording=recording
+ const body=panel.querySelector('.voice-text')
+ if(!body)return
+ const k=voiceKey(),clip=instructionRecording(k),speaker=panel.querySelector('.head .voice-control')
+ const contents=body.querySelector('p')
+ if(contents&&contents.textContent!==text)contents.textContent=text
+ const summary=body.querySelector('summary')
+ if(summary)summary.textContent=clip?'Инструкция Ани и текст задания':'Текст задания'
+ if(speaker&&!GameAudio.reading()){
+  speaker.dataset.act=clip?'speak:'+clip:'showVoiceText'
+  speaker.dataset.voiceLabel=clip?'Послушать инструкцию Ани':'Открыть текст задания'
+  speaker.setAttribute('aria-label',speaker.dataset.voiceLabel)
+  speaker.innerHTML=clip?icon('sound'):img('journal','')
+ }
+}
+function voiceHint(state=''){
+ const onCover=!root.open&&!home.hidden
+ const status=root.open?panel.querySelector('#voiceStatus'):onCover?$('#coverVoice'):$('#mapVoice')
+ const disabled=state==='muted'
+ const message={loading:'Готовлю подсказку',device:'Читает устройство',muted:'Голос выключен.',text:'Условие показано на экране.',unavailable:'Голос пока недоступен. Нажмите еще раз.'}
+ let text=message[state]||''
+ if(onCover&&state==='muted'&&audioOn)text='Голос выключен. Громкость можно изменить в настройках фермы.'
+ if(onCover&&state==='unavailable')text='Запись не загрузилась. Нажмите на Аню еще раз. '+AnyaLines[newest()<0?'coverStart':'coverMore']
+ if(onCover){
+  clearTimeout(coverVoiceTimer)
+  if(status)status.scrollTop=0
+  if(disabled&&status)coverVoiceTimer=setTimeout(()=>{status.hidden=true},6500)
+ }
+ if(status){status.hidden=!text;status.textContent=text;if(status.dataset)status.dataset.voiceState=state}
+ const area=root.open?panel:onCover?home:mapScreen
+ area.querySelectorAll('.silent-cue').forEach(b=>b.classList.remove('silent-cue'))
+ const control=root.open?panel.querySelector('.voice-control'):onCover?home.querySelector('.greet'):$('#taskAudio')
+ if(control)control.title=text||control.dataset.voiceLabel||'Послушать Аню'
+ if(!root.open&&!onCover){
+  clearTimeout(mapVoiceTimer)
+  if(text&&state!=='loading')mapVoiceTimer=setTimeout(()=>{const el=$('#mapVoice');if(el)el.hidden=true},4500)
+ }
+ if(!text||disabled||onCover||state!=='unavailable')return
+
  const kid=newVisit()?draft&&D.young(draft):s&&D.young(s)
  if(!kid)return
  const choice=view.id==='intro'?'.tale-stop.here':view.id==='workshop'&&!view.revealed&&(!view.part&&!view.found||view.part===1&&view.done<3)?'[data-act="labClue"]':
@@ -453,7 +550,7 @@ function workshopCue(v,cue){
  if(part===1)return done===3?cue('labNext'):cue(labActions[curd?12:p][done],'[data-act="labStep:'+done+'"]')
  if(curd)return cue('juniorBack')
  if(part===2)return cue('labShops')
- const recipe=D.prototypes(s,p,k)
+ const recipe=sampleProblem(v)
  if(part===3){
   if(sample===-1)return cue(recipe.expected===-1?'labTie':({cost:'labPrice',life:'labLife',quality:'labQuality'})[recipe.aim],'.samples')
   return cue('labNext')

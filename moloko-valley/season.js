@@ -44,7 +44,8 @@ function startScenes(){
   const host=$('#encounter'),c=D.cow(s,view.cowId)
   if(host&&c){
    host.replaceChildren()
-   Encounter.mount(host,c,{barn:asset('barn'),reduce:reduced(),climate:D.sky(s),
+   Encounter.mount(host,c,{barn:asset(window.embedded?'barn':'barn-small'),
+    detail:!window.embedded&&!window.navigator?.connection?.saveData?asset('barn'):null,reduce:reduced(),climate:D.sky(s),
     fed:c.lastFeed===s.day,milked:c.lastMilk===s.day,pet:c.lastCare===s.day,tapPet:D.junior(s),onTap:id=>sound('moo',id),onStroke:id=>sound('moo',id),onPet:id=>careFor(id)})
   }
  }

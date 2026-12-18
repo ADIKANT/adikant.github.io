@@ -70,11 +70,13 @@ const paths={
  info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7v.4"/>'
 }
 function icon(name){return '<svg aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">'+paths[name]+'</svg>'}
-function btn(action,label,cls='quiet',disabled=false,title=''){
- return '<button type="button" data-act="'+action+'" class="'+cls+'" '+(disabled?'disabled ':'')+(title?'aria-label="'+title+'"':'')+'>'+label+'</button>'
+function btn(action,label,cls='quiet',disabled=false,title='',pressed){
+ return '<button type="button" data-act="'+action+'" class="'+cls+'" '+(disabled?'disabled ':'')+(title?'aria-label="'+escapeValue(title)+'"':'')+(typeof pressed==='boolean'?' aria-pressed="'+pressed+'"':'')+'>'+label+'</button>'
 }
 const mainBtn=(a,t,d=false)=>btn(a,t,'primary',d)
 const link=(a,t)=>btn(a,t,'link')
+const upToBoxes=n=>'до '+num(n)+' '+(n%10===1&&n%100!==11?'ящика':'ящиков')
+const tripCapacity=(n,seats)=>'На сегодня '+plural(n,'рейс','рейса','рейсов')+'. За рейс '+upToBoxes(seats)+'.'
 const track=p=>'<div class="track"><i style="width:'+D.clamp(p,0,100)+'%"></i></div>'
 const note=(t,cls='')=>'<p class="note '+cls+'">'+t+'</p>'
 const flag=(t,c='')=>'<span class="flag '+c+'">'+t+'</span>'
@@ -85,7 +87,7 @@ function line(pic,name,other,action='',right='',extra=''){
  const t=action?'button':'div'
  return '<'+t+' class="line '+(action?'action ':'')+extra+'" '+(action?'data-act="'+action+'"':'')+'>'+(pic?img(pic):'')+'<div class="flex"><b>'+name+'</b>'+(other?small(other):'')+'</div>'+right+'</'+t+'>'
 }
-function tabs(options,selected){return '<div class="tabs">'+options.map(([a,l])=>btn(a,l,'tab '+(a===selected?'selected':''))).join('')+'</div>'}
+function tabs(options,selected){return '<div class="tabs">'+options.map(([a,l])=>btn(a,l,'tab '+(a===selected?'selected':''),false,'',a===selected)).join('')+'</div>'}
 const priceText=n=>'<b class="'+(n<0?'neg':'pos')+'">'+signed(n)+'</b>'
 
 Object.assign(paths,{
@@ -128,7 +130,7 @@ const shelfPack=i=>img('p'+i,'')+'<strong class="pack-name">'+safe(shelfNames[i]
 function shelf(ids,p,action,locked=false){
  return '<div class="shelf inventory">'+ids.map(i=>btn(action+':'+i,shelfPack(i)+(locked&&!s.recipes.includes(i)?'<span>'+icon('lock')+'</span>':D.stock(s,i)?'<span>'+D.stock(s,i)+'</span>':''),'product '+(p===i?'selected ':'')+(!s.recipes.includes(i)?'closed':''),false,pr(i).name+' · '+pr(i).brand)).join('')+'</div>'
 }
-const fieldInput=(id,label,value,len=28)=>`<label>${label}<input type="text" autocomplete="off" id="${id}" value="${escapeValue(value)}" maxlength="${len}" placeholder="${safe(value)}"></label>`
+const fieldInput=(id,label,value,len=28)=>`<label>${label}<input type="text" autocomplete="off" id="${id}" value="${escapeValue(value)}" data-name-limit="${len}" maxlength="256" placeholder="${safe(value)}"></label>`
 const pictureCow=(c,state='idle',className='')=>`<canvas class="portrait-cow ${className}" data-cow="${c.id}" data-breed="${c.breed}" data-coat="${c.coat}" data-state="${state}" aria-hidden="true"></canvas>`
 const makePortrait=(breed,coat=0)=>({id:-breed-1,breed,coat,name:D.breeds[breed].name,trust:40,mood:80})
 const reduced=()=>s?.animationChoice?s.reduce:s?.reduce||mediaMotion.matches
@@ -224,10 +226,10 @@ function voiceKey(id=view.id,ref){
 }
 function speechButton(){
  const key=voiceKey()
- return Object.hasOwn(AnyaLines,key)?btn('speak:'+key,icon('sound'),'voice-control',false,'Послушать Аню'):''
+ return Object.hasOwn(AnyaLines,key)?btn('speak:'+key,icon('sound'),'voice-control',false,D.adult(s)&&['mini','workshop','kitchen'].includes(view.id)?'Послушать инструкцию Ани':'Послушать Аню'):''
 }
 function sheet(title,pic,body,buttons='',caption=''){
- return `<div class="head">${historyStack.length?btn('back',icon('back'),'plain',false,'Назад'):''}${pic?img(pic,'headpic'):''}<div class="flex"><h1 id="title">${title}</h1>${caption?small(caption):''}<small id="voiceStatus" role="status" hidden></small></div>${speechButton()}${closeSign()}</div><div class="content">${coachCard(view.id)}${body}</div>${buttons?'<div class="bar">'+buttons+'</div>':''}`
+ return `<div class="head">${historyStack.length?btn('back',icon('back'),'plain',false,'Назад'):''}${pic?img(pic,'headpic'):''}<div class="flex"><h1 id="title">${title}</h1>${caption?small(caption):''}<small id="voiceStatus" role="status" hidden></small></div>${speechButton()}${closeSign()}</div><div class="content">${coachCard(view.id)}${body}${voiceDetails()}</div>${buttons?'<div class="bar">'+buttons+'</div>':''}`
 }
 let focusReturn=null
 function render(keep=false){

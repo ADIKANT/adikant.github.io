@@ -64,13 +64,28 @@ function validate(s){
   walk(s)
   s=JSON.parse(JSON.stringify(s));s.v=3
  }
- ensure(s?.v===3&&num(s.day,1,1e7)&&str(s.name,28)&&s.name.trim()&&num(s.seq,1)&&num(s.nextCow,1)&&num(s.seed,0,4294967295))
+ // Prior builds could truncate the final emoji in names. Repair
+ // just that incomplete character on a copy, keeping the original file.
+ const broken=t=>typeof t==='string'&&/[\ud800-\udfff]/u.test(t)
+ const herd=v=>[...(Array.isArray(v.cows)?v.cows:[]),...(Array.isArray(v.away)?v.away.map(a=>a?.cow):[])]
+ if(s?.v===3&&(broken(s.name)||herd(s).some(c=>broken(c?.name)))){
+  s=JSON.parse(JSON.stringify(s))
+  if(broken(s.name))s.name=D.clean(s.name)||'Молочная долина'
+  for(const c of herd(s))if(broken(c?.name))c.name=D.clean(c.name,18)||'Буренка'
+ }
+ ensure(s?.v===3&&num(s.day,1,1e7)&&str(s.name,112)&&D.nameLimit(s.name,28)===s.name&&s.name.trim()&&num(s.seq,1)&&num(s.nextCow,1)&&num(s.seed,0,4294967295))
  walk(s)
  const size=D.products.length,pid=p=>num(p,0,size-1)
  const exact=(a,n)=>arr(a,n)&&a.length===n
  ensure(num(s.cash,-1e12)&&num(s.feed,0,2400)&&num(s.feedValue)&&num(s.loan)&&num(s.invested)&&num(s.xp)&&num(s.rep,0,100))
  ensure(num(s.today.minutes,0,839)&&[0,1,3].includes(s.speed)&&range(s.feedIdx,.3,2)&&range(s.rawIdx,.3,2))
  ensure(num(s.budget,0,20000)&&num(s.seasonGoal,1)&&num(s.base,-1e12)&&num(s.streak)&&num(s.bestStreak))
+ if(s.recentRhythm!==undefined)ensure(D.validRhythm(s.recentRhythm,6))
+ if(s.checkRhythm!==undefined)ensure(D.validRhythm(s.checkRhythm,3))
+ if(s.helpDebt!==undefined||s.priorDebt!==undefined){
+  ensure(num(s.helpDebt,0,s.loan)&&num(s.priorDebt,0,s.loan-s.helpDebt)&&D.debtProfile(s).principal<=30000)
+ }
+ if(s.today?.helpReceived!==undefined)ensure(num(s.today.helpReceived,1))
  ensure(D.pathValid(s))
  if(s.masterDay!==undefined)ensure(num(s.masterDay,1,s.day))
  const storeId=i=>num(i,0,D.shops.length-1)
@@ -95,6 +110,18 @@ function validate(s){
   ensure(a.choice===''||Object.hasOwn(D.stretch,a.choice))
   if(a.key!==undefined)ensure(Object.hasOwn(D.courses,a.key)&&num(a.count,0,D.courses[a.key].goal)&&typeof a.won==='boolean')
  }
+ if(s.festival!==undefined){
+  const f=s.festival
+  ensure(f&&D.hasFestival(s)&&Object.hasOwn(D.festivals,f.key)&&num(f.start,1,s.day+14)&&D.seasonStart(f.start)===f.start&&num(f.until,s.day)&&f.until===f.start+13)
+  ensure(arr(f.marks,D.festivals[f.key].goal)&&unique(f.marks)&&f.marks.every((m,i)=>num(m,f.start,s.day)&&(!i||m>f.marks[i-1])))
+  if(f.day!==undefined)ensure(num(f.day,f.start,s.day))
+  if(f.marks.length)ensure(f.day>=f.marks.at(-1))
+ }
+ if(s.seasonResult?.festival!==undefined){
+  const f=s.seasonResult.festival
+  ensure(f&&Object.hasOwn(D.festivals,f.key)&&num(f.count,0,D.festivals[f.key].goal)&&f.prize===(f.count===D.festivals[f.key].goal?D.festivals[f.key].prize:0))
+ }
+ if(s.festivalCups!==undefined)ensure(s.festivalCups&&!Array.isArray(s.festivalCups)&&Object.entries(s.festivalCups).every(([key,n])=>Object.hasOwn(D.festivals,key)&&num(n,1)))
  if(s.direction!==undefined){
   const a=s.direction
   ensure(a&&Object.hasOwn(D.courses,a.key)&&num(a.joined,1,s.day)&&num(a.start,1,s.day+14)&&a.until===a.start+13&&a.until>=s.day)
@@ -121,6 +148,9 @@ function validate(s){
  if(s.practice!==undefined){
   const a=s.practice
   if(a?.recent!==undefined)ensure(arr(a.recent,3)&&unique(a.recent)&&a.recent.every(v=>D.exercises.includes(v)))
+  if(a?.log!==undefined)ensure(arr(a.log,24)&&a.log.every(r=>r&&pid(r.p)&&num(r.day,1,s.day)&&num(r.visit,1,9999999)&&
+   D.problemIds.includes(r.aim)&&['first','retry','guided','review','skipped'].includes(r.method)&&
+   typeof r.right==='boolean'&&typeof r.corrected==='boolean'&&num(r.score,0,100)))
   if(a?.step!==undefined)ensure(num(a.step,0,4))
   if(a?.places!==undefined)ensure(arr(a.places,2)&&a.places.every(v=>num(v,0,2)))
   if(a?.keys!==undefined)ensure(arr(a.keys,3)&&a.keys.every(v=>num(v,0,3)))
@@ -141,6 +171,7 @@ function validate(s){
   const a=s.booklet
   ensure(a&&typeof a==='object'&&!Array.isArray(a)&&D.tinyPages.includes(a.page)&&D.tinyRecipes(s).includes(a.p))
   ensure(num(a.n,0,['milk','fill'].includes(a.page)?2:0)&&s.today.minutes===D.tinyTimes[D.tinyPages.indexOf(a.page)])
+  if(a.lastPuzzle!==undefined)ensure(D.riddleKeys.includes(a.lastPuzzle))
   if(a.puzzles!==undefined)ensure(a.page==='star'&&num(a.puzzles,0,99999999))
   if(a.road!==undefined)ensure(num(a.road,0,2))
   ensure(a.n===0?a.touched===undefined:num(a.touched,1,6)&&[1,2,4].filter(v=>v&a.touched).length===a.n)
@@ -215,10 +246,15 @@ function validate(s){
  if(s.today.tidy!==undefined)ensure(arr(s.today.tidy,3)&&unique(s.today.tidy)&&s.today.tidy.every(i=>num(i,0,2)))
  for(const c of activeAndAway){
   if(c.basis!==undefined)ensure(num(c.basis,0,8000))
-  ensure(num(c.id,1,s.nextCow-1)&&num(c.breed,0,5)&&num(c.coat,0,3)&&str(c.name,18)&&c.name.trim()&&num(c.temper,0,3)&&num(c.favorite,0,2))
+  ensure(num(c.id,1,s.nextCow-1)&&num(c.breed,0,5)&&num(c.coat,0,3)&&str(c.name,112)&&D.nameLimit(c.name,18)===c.name&&c.name.trim()&&num(c.temper,0,3)&&num(c.favorite,0,2))
   ensure(c.forage===undefined||range(c.forage,60,100))
   ensure(c.ribbon===undefined||num(c.ribbon,1,2))
   ensure(c.breakfast===undefined||typeof c.breakfast==='boolean')
+  if(c.lastRhythm!==undefined)ensure(D.validRhythm(c.lastRhythm,6))
+  if(c.breakfastLog!==undefined)ensure(arr(c.breakfastLog,9)&&c.breakfastLog.every((a,i,log)=>
+   a&&num(a.day,1,s.day)&&(!i||a.day>log[i-1].day)&&['heart','wish','missing'].includes(a.task)&&
+   num(a.answer,0,2)&&num(a.requested,0,2)&&[a.gesture,a.order].every(x=>str(x,4)&&/^[012]{4}$/.test(x))&&
+   str(a.tray,3)&&a.tray.split('').sort().join('')==='012'))
   ensure(c.outings===undefined||num(c.outings,0,s.day))
   if(c.nextMeal!==undefined){
    const v=c.nextMeal
@@ -320,15 +356,16 @@ function validate(s){
   ensure(o.standard===undefined||num(o.standard,0,100))
   ensure(o.grade===undefined||num(o.grade,0,100))
   for(const field of ['full','pressure','move'])ensure(o[field]===undefined||num(o[field],-100,100))
+  if(o.festival!==undefined)ensure(Object.hasOwn(D.festivals,o.festival)&&!o.accepted&&o.q===D.festivals[o.festival].q&&o.standard===D.festivals[o.festival].grade)
   if(o.shelf!==undefined)ensure(num(o.shelf,15,s.day)&&o.accepted&&num(o.stop,o.shelf,o.shelf+6)&&o.standard!==undefined)
-  if(o.trial!==undefined)ensure(o.trial===true&&o.q===1&&o.store===1&&o.lag===0&&!o.shelf)
+  if(o.trial!==undefined)ensure(o.trial===true&&o.q===1&&o.store===1&&o.lag===0&&!o.shelf&&!o.accepted)
  }
  for(const l of s.lots){lot(l);ensure(num(l.day,1,s.day)&&num(l.end,s.day,s.day+48)&&num(l.id,1,s.seq-1))}
  for(const o of [...s.orders,...s.today.done])order(o)
  if(s.focusOrder!==undefined)ensure(num(s.focusOrder,1,s.seq-1)&&s.orders.some(o=>o.id===s.focusOrder))
- ensure(arr(s.orders,48)&&arr(s.jobs,480)&&arr(s.inbound,400)&&unique([...s.orders,...s.jobs,...s.lots,...s.inbound].map(a=>a.id)))
- for(const b of s.inbound)ensure(num(b.i,0,D.sellers.length-1)&&D.sellers[b.i].kinds.includes(b.kind)&&num(b.qty,1,2400)&&num(b.cost)&&num(b.day,s.day)&&num(b.quality,0,100))
- for(const x of s.due)ensure(num(x.value)&&num(x.day,s.day)&&str(x.name))
+ ensure(arr(s.orders,48)&&arr(s.jobs,480)&&arr(s.inbound,400)&&unique([...s.orders,...s.jobs,...s.lots,...s.inbound,...s.jobs.filter(j=>j.type==='boxes').map(j=>j.lot)].map(a=>a.id)))
+ for(const b of s.inbound)ensure(num(b.id,1,s.seq-1)&&num(b.i,0,D.sellers.length-1)&&D.sellers[b.i].kinds.includes(b.kind)&&num(b.qty,1,2400)&&num(b.cost)&&num(b.day,s.day)&&num(b.quality,0,100))
+ for(const x of s.due)ensure(num(x.value)&&num(x.day,s.day)&&str(x.name,160-'Поступление · '.length))
  if(s.contract){const a=s.contract;ensure(pid(a.p)&&num(a.store,0,D.shops.length-1)&&num(a.q,1,30)&&num(a.unit,1)&&num(a.start)&&a.end===a.start+2)}
  if(s.tastingDay!==undefined)ensure(num(s.tastingDay,5,s.day))
  if(s.debuts!==undefined)ensure(arr(s.debuts,size)&&unique(s.debuts)&&s.debuts.every(p=>pid(p)&&s.recipes.includes(p)&&!s.orders.some(o=>o.p===p&&o.trial)))
@@ -377,6 +414,10 @@ function validate(s){
   ensure(r&&num(r.count,1,s.total.ship)&&num(r.saved,-1e12)&&num(r.max,2,4))
   checkTour(r.last);ensure(num(r.last.day,2,s.day)&&r.last.stores.length<=r.max)
  }
+ // A delivery can outlive its source order. Its receipt must never collide
+ // with an outstanding request, another van or a previous receipt.
+ const unserved=[...s.orders,...s.jobs.filter(j=>j.type==='order').map(j=>j.order)].map(o=>o.id)
+ ensure(unique([...unserved,...(s.receipts||[]).map(r=>r.id)]))
  const convoys=new Map()
  for(const j of s.jobs){
   ensure(num(j.id,1,s.seq-1)&&str(j.title)&&num(j.start)&&num(j.end,D.now(s)+1,D.now(s)+2000)&&j.end>j.start&&Object.hasOwn(D.paths,j.route)&&num(j.qty,1,2400))
@@ -394,20 +435,25 @@ function validate(s){
    convoys.set(t.id,j)
   }
   if(['make','boxes'].includes(j.type)){
-   lot(j.lot);ensure(j.lot.qty===j.qty&&j.kind==='boxes'&&num(j.lot.life,1,40))
+   lot(j.lot);ensure(pid(j.lot.p)&&j.lot.qty===j.qty&&j.kind==='boxes'&&num(j.lot.life,1,40))
+   // A batch on its way to the warehouse already carries a lot number and dates.
+   // An unfinished run gets them from pack() when production ends.
+   if(j.type==='boxes')ensure(num(j.lot.id,1,s.seq-1)&&num(j.lot.day,1,s.day)&&num(j.lot.end,j.lot.day,s.day+48))
   }else if(['order','sale'].includes(j.type)){
    if(j.type==='order'){order(j.order);ensure(j.order.q===j.qty&&j.p===j.order.p&&j.value===j.order.q*j.order.unit)}
+   else ensure(j.order==null)
    ensure(['own','hire','pool','stall','pickup'].includes(j.mode)&&num(j.batch.quality,0,100)&&j.batch.missing===0)
    ensure((j.batch.cowIds===undefined||cowIds(j.batch.cowIds))&&validParts(j.batch.parts,j.qty))
    ensure(j.batch.edition===undefined||num(j.batch.edition,1,s.day))
    if(j.batch.seriesQty!==undefined||j.batch.seriesGrade!==undefined)
     ensure(j.batch.edition&&num(j.batch.seriesQty,1,j.qty)&&num(j.batch.seriesGrade,0,100))
    ensure(j.batch.loss===undefined||num(j.batch.loss,0,8))
-   ensure(str(j.name)&&pid(j.p)&&num(j.value)&&num(j.freight)&&num(j.lag,0,5)&&num(j.batch.cost))
+   ensure(str(j.name,160-'Поступление · '.length)&&pid(j.p)&&num(j.value)&&num(j.freight)&&num(j.lag,0,5)&&num(j.batch.cost))
   }else{
    ensure(['feed','raw','milk'].includes(j.type)&&Object.hasOwn(D.materials,j.kind)&&num(j.cost)&&num(j.quality,0,100))
-   if(j.type==='milk')ensure(j.kind==='raw'&&arr(j.lots,12)&&j.lots.length&&D.sum(j.lots,r=>r.liters)===j.qty&&j.lots.every(r=>D.cow(s,r.id)&&num(r.liters,1,75)))
-   else ensure(str(j.origin)&&(j.kind!=='raw')===(j.type==='feed'))
+   if(j.kind==='raw')ensure(range(j.fat,0,12))
+   if(j.type==='milk')ensure(j.kind==='raw'&&arr(j.lots,12)&&j.lots.length&&unique(j.lots.map(r=>r.id))&&D.sum(j.lots,r=>r.liters)===j.qty&&j.lots.every(r=>D.cow(s,r.id)&&num(r.liters,1,75)))
+   else ensure(j.lots==null&&str(j.origin)&&(j.kind!=='raw')===(j.type==='feed'))
   }
  }
  for(const j of convoys.values())ensure(j.tour.index===j.tour.stores.length-1&&j.end===j.tour.end)
@@ -442,16 +488,19 @@ function read(text){
   if(!D.adult(state)||state.day<8)return
   const prior=old?.weeks||{}
   const start=state.league?.start??(state.day-(state.day-1)%7)
-  if(start!==state.day||prior.open?.day===state.day)return old?.weeks
+  // A snapshot from the middle of the first day would include opening
+  // transactions twice in profit, but omit them from the number of cases.
+  if(start!==state.day||state.today.minutes!==0||prior.open?.day===state.day)return old?.weeks
+  if(!old&&(state.today.done?.length||state.today.sent||state.today.made||state.today.milked))return
   const weeks={open:state}
-  if(prior.open?.day===state.day-7&&prior.open.seed===state.seed){
+  if(prior.open?.day===state.day-7&&prior.open.today.minutes===0&&prior.open.seed===state.seed){
    weeks.last={state:prior.open,score:D.weekStats(D.weekBase(prior.open),state)}
   }else if(prior.last)weeks.last=prior.last
   return weeks
  }
  function checkWeeks(a,state){
   for(const start of [a.open,a.last?.state].filter(Boolean)){
-   ensure(start.day<=state.day&&start.seed===state.seed&&start.day>=8&&D.adult(start))
+   ensure(start.today?.minutes===0&&start.day<=state.day&&start.seed===state.seed&&start.day>=8&&D.adult(start))
    validate(start)
   }
   if(a.last){

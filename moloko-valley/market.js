@@ -253,7 +253,7 @@ const DairyMarket=E=>{
  }
  function accept(s,id){
   const o=s.orders.find(a=>a.id===id)
-  if(!o||o.accepted||o.trial)return false
+  if(!o||o.accepted||o.trial||o.festival||E.orderWindow(s,o).late)return false
   o.accepted=true;return true
  }
  function tender(s,p){

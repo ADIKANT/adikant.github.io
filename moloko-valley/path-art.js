@@ -262,8 +262,8 @@ function pathInside(p,r){
  if(q.type==='weather')body=host+probe(({hat:'star',umbrella:'wash',mittens:'snow',boots:'wash'})[q.key])+
   (q.key==='boots'?'<span class="path-splash"></span>':'')
  if(q.type==='memory')body=pathSeries(q.set.map(k=>r.stage==='look'||k!==q.key?k:null),'path-memory')+host
- if(q.type==='steps')body=pathSeries(p.chain.map((k,i)=>i<r.i||r.help&&i===r.i?k:null),'path-recipe')+
-   (p.chain[r.i-1]==='clock'?'<span class="ready-cup">'+pathToy('yogurt')+'</span>':'')
+ if(q.type==='steps')body=pathSeries(p.chain.map((k,i)=>(q.gap===undefined?i<r.i||r.help&&i===r.i:i!==q.gap||r.help)?k:null),'path-recipe')+
+   (q.gap===undefined&&p.chain[r.i-1]==='clock'?'<span class="ready-cup">'+pathToy('yogurt')+'</span>':'')
  if(q.type==='shadow')body=host+'<div class="shadow-lamp">'+pathToy(q.key)+'</div>'
  if(q.type==='compare')body=pathCompare(q,r)
  return pathBackdrop(p,q,pathLocation(p,r))+body

@@ -43,7 +43,10 @@ function careSummary(a,team,quick){
 }
 function milkRoom(c,base){
  const best=D.milkInfo(s,c.id,100,6)
- return best.excess?note(base.free===base.qty?'В танке место только для обычного удоя. Можно сначала разлить молоко.':'В танк войдет до '+best.qty+' л. Для полного бонуса нужно еще '+best.excess+' л.','warn')+link('factory','К розливу'):small('При точной дойке до '+best.qty+' л. На время игры часы остановятся.')
+ const baseline=D.milkInfo(s,c.id,100,0),row=baseline.rows[0]
+ const reason=row?.capped?'Множитель достиг предела 1,58. ':baseline.qty===base.qty?'После округления число литров не меняется. ':''
+ const mastery='За шестое попадание в центр корова получит еще один балл опыта.'
+ return best.excess?note(base.free===base.qty?'В танке место только для обычного удоя. Можно сначала разлить молоко.':'В танк войдет до '+best.qty+' л. Для полного бонуса нужно еще '+best.excess+' л.','warn')+small(mastery)+link('factory','К розливу'):small(reason+'За ритм до '+baseline.qty+' л. С шестью золотыми попаданиями до '+best.qty+' л. '+mastery)
 }
 function walkRecap(c=s.cows.find(a=>a.nextMeal?.day===s.day)){
  const a=D.walkEffect(s,c)
