@@ -70,6 +70,63 @@ function milkPattern(m,rng){
  return (m.beats===3?[0,7,11]:[0,12,7,0,14,6]).map((k,i)=>place(a+k,i))
 }
 function freshRhythm(m,rng){
+ const first=candidateRhythm(m,rng)
+ if(m.c.check||!m.c.adult)return first
+ const history=[...(m.cow.rhythms||[]),m.cow.lastRhythm,m.c.recentRhythm]
+  .filter(a=>a?.length===m.beats).filter((a,i,rows)=>rows.findIndex(b=>b.join()===a.join())===i)
+ if(!history.length)return first
+ const radius=milkWidth(m)
+ // Score the old finger positions and their mirror against the new bands.
+ // A repeated perfect score costs more than any number of smaller changes.
+ const cost=line=>{
+  let worst=0,sum=0
+  for(const old of history)for(const reverse of [false,true]){
+   const diff=line.map((x,i)=>abs(x-(reverse?100-old[i]:old[i])))
+   const hits=diff.filter(x=>x<=radius).length,gold=diff.filter(x=>x<=4).length
+   const moves=line.filter((x,i)=>i&&abs((x-line[i-1])-(reverse?-1:1)*(old[i]-old[i-1]))<9).length
+   const loss=Number(hits===line.length)*400+gold*12+hits*3+moves*4
+   worst=max(loss,worst);sum+=loss
+  }
+  return worst*100+sum
+ }
+ let best=first,low=cost(first)
+ // Keep the timing stream independent of how many boards we compared.
+ const variants=randomFor(m.machine?'pulseHistory':'handHistory',{seed:m.c.seed,day:m.c.day,cow:m.cow})
+ for(let j=1;j<24;j++){
+  const line=candidateRhythm(m,variants,j>=12&&low>=40000),score=cost(line)
+  if(score<low){best=line;low=score}
+ }
+ // A broad band may accept every old tap. Try a bounded search over
+ // the remaining space, preferring coordinates that break several runs.
+ if(low>=40000){
+  const last=[m.cow.lastRhythm,m.c.recentRhythm].filter(Boolean)
+  const pools=best.map((_,i)=>shuffle(Array.from({length:99-2*radius},(_,j)=>j+radius+1)
+    .filter(x=>last.every(a=>abs(x-a[i])>=5)),variants))
+  const traces=history.flatMap(a=>[a,a.map(x=>100-x)])
+  const backwards=traces.map(a=>a.slice().reverse()),revPools=pools.slice().reverse()
+  for(let k=0;k<192&&low>=40000;k++){
+   const line=[]
+   const reversed=k%2===1,deck=reversed?revPools:pools
+   for(const pool of deck){
+    const i=line.length
+    const valid=pool.filter(x=>freeTarget(m,radius,line,x)&&
+      (i===best.length-1||deck[i+1].some(y=>freeTarget(m,radius,[...line,x],y))))
+    if(!valid.length)break
+    const alive=(reversed?backwards:traces).filter(a=>line.every((x,j)=>abs(x-a[j])<=radius))
+    const breaking=valid.filter(x=>alive.some(a=>abs(a[i]-x)>radius))
+    const choices=i&&breaking.length&&variants(3)?breaking:valid
+    line.push(choices[variants(choices.length)])
+   }
+   if(line.length===best.length){
+    if(reversed)line.reverse()
+    const score=cost(line)
+    if(score<low){best=line;low=score}
+   }
+  }
+ }
+ return best
+}
+function candidateRhythm(m,rng,more=false){
  const first=milkPattern(m,rng)
  const previous=[m.c.check?null:m.cow.lastRhythm,m.c.recentRhythm].filter(a=>a?.length===m.beats)
  if(!previous.length)return first
@@ -117,7 +174,7 @@ function freshRhythm(m,rng){
  if(previous.every(old=>first.every((x,i)=>abs(old[i]-x)>=9))&&varied(first,0))return first
  // Keep the initial side if feasible. Always try the wider gap first.
  // Even five ticks puts the old centre outside the new gold target.
- for(const right of [startRight,1-startRight])for(const gap of [9,7,5]){
+ for(const right of [startRight,1-startRight])for(const gap of (more?[5]:[9,7,5])){
   const choices=first.map((_,i)=>{
    const pool=[]
    for(let x=radius+1;x<=44;x++){
@@ -208,6 +265,25 @@ function breakfast(m,c,rng){
    return
   }
   const history=m.cow.breakfastLog||[],last=history.at(-1),recent=history.slice(-4)
+  // Two decisions on one tray. The first pair is given. Remember the
+  // request, then complete the three food groups. The tray stays solvable
+  // after a reload, even when the cow asks for the same treat as before.
+  if(c.expert&&turn%3===1&&last?.task!=='pair'){
+   const request=m.requested
+   for(const missing of shuffle([0,1,2].filter(v=>v!==request),rng)){
+    const rest=3-request-missing
+    for(const given of shuffle([[request,rest],[rest,request]],rng)){
+     const want=given.concat([request,missing])
+     if(want.join('')===last?.order)continue
+     const tray=shuffle(orders([0,1,2]),rng).find(t=>t.join('')!==last?.tray&&want.map(v=>t.indexOf(v)).join('')!==last?.gesture)
+     if(!tray)continue
+     m.task='pair';m.recipes=[want];m.trays=[tray];m.heart=[2]
+     m.pairs=shuffle([[request,missing],rng(2)?[rest,missing]:[request,rest]],rng)
+     m.meal={day:c.day,task:m.task,answer:request,requested:request,order:want.join(''),gesture:want.map(v=>tray.indexOf(v)).join(''),tray:tray.join('')}
+     return
+    }
+   }
+  }
   const foods=shuffle([0,1,2],rng),tasks=shuffle(['heart','wish','missing'],rng)
   // A remembered request may be any of the three foods. The visible tray
   // never tells which one was on the card. Only a deduction has a missing kind.
@@ -396,7 +472,7 @@ function loadCheck(m){
  const box=placements[bad]
  const problem=m.c.tour?!box.order?'Следующий груз для магазина "'+m.c.tour.groups[size-bad-1].buyer+'".':
    'Магазину "'+box.crate.buyer+'" нужен отсек +'+box.crate.temp+' °C.':!box.order?'На место '+(bad+1)+' нужен груз № '+(size-bad)+'.':'Грузу № '+box.crate.stop+' нужно +'+box.crate.temp+' °C.'
- return {score,problem,bad}
+ return {score,problem,bad,errors:placements.flatMap((x,i)=>x.order&&x.cold?[]:[i])}
 }
 function crateInfo(rng){
  const temps=shuffle([2,2,5,5],rng)
@@ -418,7 +494,7 @@ function deliveryQuestions(m,rng){
   return [name,body,names.indexOf(key),names,why]
  }
  const n=abs(left),time=left<0?'Опоздание':left===0?'Точно в срок':'Есть запас'
- const start=route+'. До конца приемки '+limit+' мин. Дорога займет '+mins+' мин. '
+ const start=(c.expert&&c.deadline?c.deadline+'. ':'')+route+'. До конца приемки '+limit+' мин. Дорога займет '+mins+' мин. '
  const times=()=>question('Учебная очередь',start+'Если ждать еще '+queue+' мин, успеем?',
   ['Есть запас','Точно в срок','Опоздание'],time,'На дорогу и очередь уйдет '+(mins+queue)+' мин. '+(left<0?'Опоздаем на '+n+' мин.':left?'В запасе '+n+' мин.':'Успеем впритык.'))
  const wait=()=>{
@@ -450,7 +526,7 @@ function deliveryQuestions(m,rng){
  const options=[wait,waitLimit]
  if(abs(left)<=15)options.push(times)
  if(alternatives.length)options.push(cost)
- const a=options[rng(options.length)]()
+ const a=c.expert&&Number.isFinite(c.timeLeft)?waitLimit():options[rng(options.length)]()
  const label=c.product||'Заказ',cap=1+rng(max(2,min(6,q))),trips=Math.ceil(q/cap)
  const load=()=>{
   const values=trips>1&&rng(2)?[trips-1,trips,trips+1]:trips>2&&rng(2)?[trips-2,trips-1,trips]:[trips,trips+1,trips+2]
@@ -551,7 +627,14 @@ function create(kind,c={}){
     const value=millSpeed(w,s,g)
     if(value>=36&&value<=100&&abs(value-(i?prior:rpm(m)))>=9)targets.push(value)
    }
-   prior=targets[rng(targets.length)]
+   const changed=c.expert&&i===1?targets.filter(target=>{
+    for(let s=0;s<3;s++)for(let g=0;g<3;g++){
+     if(abs(millSpeed(m.winds[0],s,g)-prior)<=5&&abs(millSpeed(w,s,g)-target)<=5)return false
+    }
+    return true
+   }):[]
+   const choices=changed.length?changed:targets
+   prior=choices[rng(choices.length)]
    return prior
   })
   break
@@ -612,6 +695,17 @@ function press(m,action){
  case 'feed':{
   const want=m.recipes[step]
   if(action==='recall'){m.recall=!m.recall;m.feedback='';return}
+  if(m.pairs){
+   if(action==='basket0'||action==='basket1'){
+    const chosen=Number(action.slice(-1))
+    m.basket=chosen
+    picks.splice(0,picks.length,...want.slice(0,2),...m.pairs[chosen])
+    m.feedback=picks[2]!==want[2]?'Проверьте просьбу на сегодня.':picks[3]!==want[3]?'Соберите все три вида корма.':''
+    return
+   }
+   if(undo){m.basket=undefined;picks.length=0;m.feedback=''}
+   if(!confirm)return
+  }
   if(pick||undo)m.feedback=''
   if(m.c.helper&&pick&&picks.length<want.length&&want[picks.length]!==i){
    m.retry=action;m.flash=''
@@ -648,8 +742,9 @@ function press(m,action){
    if(action==='clean'){m.training=2;return}
    if(action==='prepare'){m.training=m.machine?3:0;return}
    if(m.training===3&&i>=0&&i<4){
+    if(m.cups&1<<i)return
     m.cups|=1<<i
-    if(m.cups===15){m.training=0;flash(m,'Все четыре стакана на месте!',true)}
+    if(m.cups===15){m.training=0;flash(m,m.manual?'Поставьте каплю в рамку и дайте импульс.':'Капля в рамке? Дайте первый импульс.',true)}
    }
    return
   }
@@ -668,13 +763,20 @@ function press(m,action){
   const {diff,score}=pulse(m)
   m.grip=null
   scores.push(score)
-  if(!m.hands)m.usedSlider=true
+  if(m.hands){m.handSteps=(m.handSteps||0)+1;if(diff<=4)m.handGold=(m.handGold||0)+1}
+  else m.usedSlider=true
   if(diff<=4)m.gold++
   const count=scores.filter(v=>v===100).length
-  if(scores.length===m.beats)return answer(average(scores),'Точных попаданий '+count+' из '+m.beats+'. Золотых '+m.gold+'.',{gold:m.gold,...(m.usedSlider?{rhythm:m.rhythm.slice()}:{})})
+  if(scores.length===m.beats){
+   const hands=m.handSteps||0,slider=m.beats-hands
+   const summary=(hands?'Правильный порядок '+hands+' из '+hands+'. '+
+    (m.c.reduced?'Золотых капель '+(m.handGold||0)+'.':'Точных удержаний '+(m.handGold||0)+' из '+hands+'.'):'')+
+    (slider?(hands?' ':'')+'Попаданий в полосу '+(count-hands)+' из '+slider+'. Золотых '+(m.gold-(m.handGold||0))+'.':'')
+   return answer(average(scores),summary,{gold:m.gold,...(m.usedSlider?{rhythm:m.rhythm.slice()}:{})})
+  }
   if(m.interval===scores.length)m.paused=true
   // The next target is already on screen when the result appears.
-  const feedback=diff<=4?'Золотое попадание!':score===100?'Точно в ритм!':score>=70?'Чуть мимо рамки.':'За пределами рамки.'
+  const feedback=diff<=4?'Золотое попадание!':m.hands?'Порядок верный.':score===100?'Точно в ритм!':score>=70?'Чуть мимо рамки.':'За пределами рамки.'
   flash(m,milkLabel(m)+' '+scores.length+'. '+feedback,score===100)
   break
  }
@@ -687,7 +789,7 @@ function press(m,action){
   const score=percent(100-max(0,gap-5)*5)
   scores.push(score)
   if(scores.length===3)return answer(average(scores),'Смололи три мешка зерна. '+(average(scores)>90?'Отличный помол!':'Еще немного практики и помол будет ровнее.'))
-  flash(m,score===100?'Ровный помол! Ветер изменился.':delta>0?'Обороты были выше цели. Добавляйте зерно, чтобы замедлить жернова.':'Обороты были ниже цели. Раскрывайте крылья, чтобы ускорить жернова.',score===100)
+  flash(m,score===100?(abs(rpm(m)-ideal(m))<=5?'Ветер изменился. Настройка подходит.':rpm(m)>ideal(m)?'Теперь обороты выше цели. Сложите крылья или добавьте зерна.':'Теперь обороты ниже цели. Раскройте крылья или убавьте зерно.'):delta>0?'Обороты были выше цели. Добавляйте зерно, чтобы замедлить жернова.':'Обороты были ниже цели. Раскрывайте крылья, чтобы ускорить жернова.',score===100)
   break
  }
  case 'drive':{
@@ -703,7 +805,7 @@ function press(m,action){
   m.motion={from:truckPosition(m).x,to:132+80*(step+1),at:m.t,duration:bays?1.23:[1.52,1.23,.92][i],rough:!bays&&i>goal}
   scores.push(score);picks.push(i)
   const clue=bays?m.road[step][4]:' Лучше выбрать '+speedNames[goal]+'.'
-  flash(m,goal===i?'Участок '+(step+1)+' пройден отлично!':(bays?'':goal>i?'На этом участке можно было ехать ровнее.':'Ящики встряхнуло.')+clue,goal===i)
+  flash(m,'Участок '+(step+1)+'. '+(goal===i?'Верно!':(bays?'':goal>i?'Можно было ехать быстрее.':'Ящики встряхнуло.')+clue),goal===i)
   if(scores.length===4)return drivingReport(m)
   break
  }
@@ -726,7 +828,18 @@ function press(m,action){
   }
   if(confirm&&picks.length===m.crates.length){
    const {score,problem}=loadCheck(m)
-   return answer(score,problem?problem+' Кладовщик помог все поправить.':'Груз в нужном порядке и при нужной температуре.')
+   const fixes=[]
+   if(problem){
+    // Freeze the score before showing the warehouse worker's correction.
+    for(const [index,{i,temp}] of picks.entries()){
+     const c=m.crates[i],position=m.crates.length-c.stop+1
+     if(c.temp!==temp||position!==index+1)fixes.push({stop:c.stop,from:temp,to:c.temp,old:index+1,position})
+    }
+    m.original=picks.slice()
+    m.picks=m.crates.map((c,i)=>({i,temp:c.temp})).sort((a,b)=>m.crates[b.i].stop-m.crates[a.i].stop)
+    m.flash=''
+   }
+   return answer(score,problem?'Кладовщик исправил погрузку. На рисунке итоговая расстановка.':'Груз в нужном порядке и при нужной температуре.',{fixes})
   }
   break
  }
@@ -737,7 +850,7 @@ function press(m,action){
    const {cost,base,score,diff,fits}=tasteResult(m,picks)
    const summary=m.band?(!fits?'Смесь вышла за границы вкуса.':diff?'Вкус подошел. Самый дешевый вариант стоил '+m.minimum+' ₽.':'Вкус подошел, и вы нашли самый дешевый состав.'):diff===0?'Все три свойства совпали с заданием.':m.correction?'Последняя нотка не подошла.':diff===4?'Одна нотка отличается от нужной.':'Вкус отличается от заданного.'
    return answer(score,summary+
-    (m.budget?' Смесь стоит '+cost+' ₽ при лимите '+m.budget+' ₽.'+(score<base?' Из-за превышения оценка снизилась с '+base+' до '+score+'.':''):''),{taste:m.taste,blend:m.band?'range':m.budget?'precise':undefined})
+    (m.budget?' Смесь стоит '+cost+' ₽ при лимите '+m.budget+' ₽.'+(score<base?' Из-за превышения оценка снизилась с '+base+' до '+score+'.':''):''),{cost,base,diff,fits,budget:m.budget,minimum:m.minimum,taste:m.taste,blend:m.band?'range':m.budget?'precise':undefined})
   }
   break
  }

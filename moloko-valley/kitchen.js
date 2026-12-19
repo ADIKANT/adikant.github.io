@@ -84,20 +84,21 @@ function DairyKitchen(D){
  }
  function kitchenPair(s,p,guided=false){
   if(!D.expert(s)||!D.products[p]||!Object.keys(s.editions||{}).length||!guided&&recipeNotes(s,p).length)return null
-  const {aim,target,parts}=shopBrief(s,p)
+  const {aim,target}=shopBrief(s,p)
   // A repeat letter can value a nearby sale, tomorrow's delivery,
   // the actual batch grade or the recipe. The shop alone is not the answer.
   const draw=n=>D.roll(s.seed,s.day,p,n,8121)
   let criterion=['cost','life','taste','quality'][Math.floor(draw(1)*4)]
-  const component=Number(draw(2)<.5)
-  const alternate=mixPart(target,component,(parts[component]+1+Number(draw(3)<.5))%3)
-  const changed=criterion==='life'?mixPart(alternate,2,aim===2?0:2):
-   criterion==='cost'?mixPart(alternate,2,aim===0?1:0):alternate
+  // The alternative always has a genuine advantage. A protective lid
+  // buys a day, a simpler lid cuts the actual bottling bill.
+  const cap=aim===0||aim===1&&(criterion==='life'||criterion!=='cost'&&draw(2)<.5)?2:0
+  const changed=mixPart(target,2,cap)
   const codes=[target,changed]
   if(draw(4)<.5)codes.reverse()
   const litres=s.recipes.includes(p)?2+D.products[p].lab:D.project(s,p,-1).litres
   const offers=codes.map(code=>({...blendPlan(s,p,code,s.day,litres),taste:blendStats(s,p,code).rating}))
   const [a,b]=offers
+  if(cap===0&&a.fee===b.fee)return null
   if(criterion==='cost'&&a.fee===b.fee||criterion==='quality'&&(a.quality===b.quality||a.missing||b.missing))criterion='taste'
   const best=Number(criterion==='cost'?b.fee<a.fee:b[criterion]>a[criterion])
   const brief={
@@ -118,7 +119,6 @@ function DairyKitchen(D){
   const reserve=D.rawHold(s)
   const why=pair&&(pair.codes[pair.best]!==code||argument!==pair.criterion)?'Проверьте выбранную серию и причину выбора по письму':
    !pair&&!record.includes(code)?'Сначала сохраните образец':
-   !pair&&D.expert(s)&&record.length<2?'Сравните два разных образца':
    !pair&&!b.acceptable?'Магазин просит изменить рецепт':
    edition(s,p)?.current?'Такая серия уже идет':
    !open?a.why:s.research?'Лаборатория занята':

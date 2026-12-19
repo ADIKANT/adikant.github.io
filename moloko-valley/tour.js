@@ -92,7 +92,10 @@ function tour({ids,route,confirm=false}){
  const saveShow=best&&best.misses<a.misses
  const reordered=best&&(saveShow||best.freight<a.freight||a.why)
  const festivalStop=a.stops.find(x=>x.o.festival)
+ const breakfastStop=a.stops.find(x=>D.breakfastOrder(s,x.o))
+ const breakfastSaved=breakfastStop?.missed&&best?.stops.some(x=>x.o.id===breakfastStop.o.id&&!x.missed)
  function showNotice({o,show,end,missed}){
+  if(D.breakfastOrder(s,o))return note('<b>Завтрак до 12:00. Прибудем в '+eta(end)+'.</b> '+(missed?'Кафе примет товар, но на витрину не поставит.':'Успеем на витрину.'),missed?'warn':'')
   const r=D.festivals[o.festival],f=s.festival
   const atRisk=f&&f.marks.length+f.until-s.day+1===r.goal
   const outcome=missed?'Магазин заплатит, отметки не будет.'+(atRisk?' Потеряем премию '+rub(r.prize)+'.':''):
@@ -104,7 +107,7 @@ function tour({ids,route,confirm=false}){
   const qualityText='Качество '+quality+(loss?' (−'+loss+')':'')
   const timing=(lag?'Оплата в день '+(arrival+lag):'Платят сразу')+' · '+qualityText
   const actions=confirm?flag(eta(end)):group(i?btn('tourUp:'+i,'↑','tour-up',false,'Раньше · '+name):'',btn('tourPick:'+o.id,'×','tour-up',false,'Убрать · '+name))
-  const deadline=!confirm&&o.festival?showNotice({o,show,end,missed}):''
+  const deadline=!confirm&&Number.isFinite(show)?showNotice({o,show,end,missed}):''
   return card(row('<b>'+Number(i+1)+'. '+name+'</b>',actions),row(small(goods),small(km+' км · '+eta(end))),
     problem?whyNote(problem)+link('order:'+o.id,'Открыть заказ'):small(timing),deadline,confirm?count('За товар',rub(value))+count('За дорогу','−'+rub(freight)):'')
  }).join('')
@@ -113,8 +116,9 @@ function tour({ids,route,confirm=false}){
  const compare=a.saved>0?note('Один рейс дешевле на '+rub(a.saved)+'. По отдельности по той же дороге вышло бы '+rub(a.separate)+'.'):
   a.saved<0?whyNote('По отдельности на '+rub(-a.saved)+' дешевле. Измените порядок остановок.'):''
  const footer=(a.mode==='pool'?'Машина кооператива':'Свой фургон')+' · '+a.minutes+' мин'
- if(confirm)return sheet(festivalStop?.missed?'Опоздаем на показ':'Отправить рейс?','truck',
-    (festivalStop?showNotice(festivalStop)+(saveShow?btn('tourHint','Переставить остановки и успеть'):''):'')+map+dashboard+compare+flow+
+ if(confirm)return sheet(festivalStop?.missed?'Опоздаем на показ':breakfastStop?.missed?'Не успеем к завтраку':'Отправить рейс?','truck',
+    (festivalStop?showNotice(festivalStop):'')+(breakfastStop?showNotice(breakfastStop):'')+
+    (saveShow?btn('tourHint','Переставить остановки'):'')+map+dashboard+compare+flow+
     card(count('Поступит от магазинов',rub(a.revenue)),row('<b>Заработаем</b>',priceText(a.net)),small('За вычетом дороги и себестоимости. Расходы на весь путь спишем при отправке.'))+
     whyNote(a.why),btn('tourEdit','Изменить')+mainBtn('tourGo',kidAction('ride','В путь · '+rub(a.freight)),!!a.why),footer)
  const choices=shops.filter(o=>!ids.includes(o.id)).map(o=>{
@@ -122,7 +126,7 @@ function tour({ids,route,confirm=false}){
   return line('p'+o.p,stores(o.store).name,pr(o.p).name+' · '+plural(o.q)+(o.accepted?' · Обещали':''),ok?'tourPick:'+o.id:'order:'+o.id,flag(!ok?'Подготовить':chosen?'Заменить':'+ В рейс',ok?'':'yellow'))
  }).join('')
  const reorder=ids.length===2?row(small('Сначала · '+stores(a.stops[0].o.store).name),link('tourFlip','Поменять местами')):''
- const hint=reordered?line('map',saveShow?'Успеем на показ':a.why?'Есть подходящий порядок':'Можно сэкономить еще '+rub(a.freight-best.freight),saveShow?'Первая остановка '+stores(best.stops[0].o.store).name+'. Дорога обойдется в '+rub(best.freight)+'.':'Проверьте, в какой магазин удобнее заехать первым.','tourHint',flag(saveShow?'Выбрать':'Подсказать','yellow')):
+ const hint=reordered?line('map',saveShow?(breakfastSaved?'Успеем к завтраку':'Успеем на показ'):a.why?'Есть подходящий порядок':'Можно сэкономить еще '+rub(a.freight-best.freight),saveShow?'Первая остановка '+stores(best.stops[0].o.store).name+'. Дорога обойдется в '+rub(best.freight)+'.':'Проверьте, в какой магазин удобнее заехать первым.','tourHint',flag(saveShow?'Выбрать':'Подсказать','yellow')):
   best&&!a.why&&!a.misses?row('<b>Удачный порядок!</b>',flag('Финиш в '+eta(a.end))):''
  return sheet('Развозка за один рейс','van',
   map+dashboard+tabs(Object.entries(D.paths).map(([k,b])=>['tourRoad:'+k,b[0]]),'tourRoad:'+route)+

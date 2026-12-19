@@ -68,6 +68,13 @@ function powerAction(id,value){
   const later=value==='next'
   return update({later,wait:undefined,key:(later?s.nextGrid:s.today.grid)||'flat'})
  }
+ if(id==='gridOffer'&&!view.later){
+  const [k,m]=value.split('-')
+  if(!D.tariffs.includes(k)||s.today.made&&k!==(s.today.grid||'flat')||D.tariffQuote(s,k).why)return
+  update({key:k,wait:m?Number(m):undefined})
+  panel.querySelector('#time-quote')?.scrollIntoView?.({block:'nearest',behavior:reduced()?'instant':'smooth'})
+  return
+ }
  if(id==='gridSelect'&&!view.later){
   const m=Number(value)
   if(!Number.isInteger(m)||m<s.today.minutes||m>839)return
@@ -92,6 +99,12 @@ function powerAction(id,value){
 function deadlineNote(w){
  if(!w)return ''
  const f=w.show
+ if(f?.breakfast){
+  const title='<b>'+stores(w.store).name+'. Завтрак до 12:00.</b> '
+  if(f.onTime)return note(title+'Приедем в '+eta(f.actual)+'. Успеем на витрину.')
+  if(f.actual!==null)return note(title+'Приедем в '+eta(f.actual)+'. До 22:00 кафе примет заказ по обычной цене без витрины.','warn')
+  return note(title+(w.slack<0?'К закрытию в 22:00 уже не успеть.':w.why||'Проверьте партию и доставку. До 22:00 можно привезти заказ без витрины.'),'warn')
+ }
  const extra=!f?'':note('<b>Показ до '+eta(f.deadline)+'.</b> '+(f.onTime?'По подходящему маршруту приедем в '+eta(f.actual)+'.':
   f.earliest>=f.deadline?'Даже с быстрой погрузкой приедем не раньше '+eta(f.earliest)+'. Отметки за показ не будет.':
   f.actual?'Сейчас приедем в '+eta(f.actual)+'. Попробуйте ускорить погрузку или начать розлив раньше.':'Пока нет подходящего рейса. Проверьте партию и время выезда.'),f.onTime?'':'warn')
@@ -119,16 +132,27 @@ function powerPage({later=false,key,p,n,select,wait,forOrder,example}){
  }).join('')
  const times=later?[0,180,300,480,600,765]:D.gridTimes(s)
  const waiting=wait&&!later&&D.gridAhead(s,key,p,n,select,wait,forOrder)
- const cheap=!later&&!waiting&&D.cheaperSlot(s,key,p,n,select,forOrder)
- const offer=cheap?line('sun',formatTime(cheap.minute)+' · на '+rub(cheap.save)+' дешевле',
-  'Розлив за '+num(cheap.fee)+' вместо '+num(a.fee)+' ₽. На складе к '+eta(cheap.finish)+'.'+(cheap.show?' К показу приедем в '+eta(cheap.show.actual)+'.':''),
-  'gridSelect:'+cheap.minute,flag('Сравнить'),'power-offer'):''
+ const compare=!later&&D.tariffComparison(s,p,n,select,forOrder)
+ const best=compare?.now
+ const cheap=compare?.later
+ const saving=best&&cheap?best.fee-cheap.fee:null
+ const label=q=>'"'+gridNames[q.key]+'"'
+ const offer=later||waiting||!best&&!cheap?'':cheap&&(!best||saving>0)?
+  line('sun',label(cheap)+' в '+formatTime(cheap.minute)+' за '+rub(cheap.fee),
+   (best?'Сейчас '+label(best)+' за '+rub(best.fee)+'. Ожидание сэкономит '+rub(saving)+'. ':'')+'На складе к '+eta(cheap.finish)+'.'+(cheap.show?.onTime?(cheap.show.breakfast?' К завтраку':' К показу')+' приедем в '+eta(cheap.show.actual)+'.':''),
+   cheap.key===key?'gridSelect:'+cheap.minute:'gridOffer:'+cheap.key+'-'+cheap.minute,flag('Сравнить'),'power-offer'):
+  line('sun',label(best)+' сейчас за '+rub(best.fee),cheap?
+   'Позже выгоднее всего '+label(cheap)+' в '+formatTime(cheap.minute)+' за '+rub(cheap.fee)+'. '+(saving?'Сейчас дешевле на '+rub(-saving)+'.':'Ожидание не даст скидки.'):'Выгоднее начать сейчас.',
+   best.key===key?'':'gridOffer:'+best.key,flag(best.key===key?'Выбран':'Сравнить'),'power-offer')
+ const chosen=compare?.laterChoices?.find(x=>x.key===key)
+ const sameRate=chosen&&best&&chosen.fee>best.fee&&chosen.fee<a.fee?
+  small(label(chosen)+' в '+formatTime(chosen.minute)+' за '+rub(chosen.fee)+'. '+label(best)+' сейчас дешевле на '+rub(chosen.fee-best.fee)+'.'):''
  const current=!!locked&&!later
- const extra=waiting?waiting.grid.fee-a.fee:0
+ const extra=waiting&&best?waiting.grid.fee-best.fee:0
  const preview=waiting?'<div class="card" id="time-quote">'+
   row('<b>Начать в '+formatTime(waiting.grid.minute)+'</b>',flag(rub(waiting.grid.fee)))+
-  small(extra<0?'Дешевле на '+rub(-extra)+' по сравнению с запуском сейчас.':extra?'Дороже на '+rub(extra)+' по сравнению с запуском сейчас.':'Цена не изменится.')+
-  (waiting.why?note(waiting.why,'warn'):small('Партия будет на складе к '+eta(waiting.finish)+'. '+(waiting.finish>=s.day*840?'Сегодня отправить не успеете.':'До вечера останется '+(s.day*840-waiting.finish)+' мин. Проверьте, хватит ли на рейс.')))+
+  (best&&(!waiting.window?.show||waiting.window.show.onTime)?small(label(best)+' сейчас за '+rub(best.fee)+'. '+(extra<0?'Ожидание сэкономит '+rub(-extra)+'.':extra?'Сейчас дешевле на '+rub(extra)+'.':'Цена та же.')):'')+
+  (waiting.why?note(waiting.why,'warn'):small('Партия будет на складе к '+eta(waiting.finish)+'.'+(waiting.finish>=s.day*840?' Сегодня отправить не успеете.':waiting.window?'':' До вечера останется '+(s.day*840-waiting.finish)+' мин. Проверьте, хватит ли на рейс.')))+
   deadlineNote(waiting.window)+waitSummary(waiting.changes,true)+small('Нажмите "Дождаться", чтобы перевести часы. '+(waiting.pending?'Начатые дела продолжатся. ':'')+
     (waiting.auto?'Помощники запустят еще '+plural(waiting.auto)+'. ':'')+'Розлив этой партии подтвердите отдельно.')+'</div>':''
  const schedule=times.map(m=>{
@@ -144,7 +168,7 @@ function powerPage({later=false,key,p,n,select,wait,forOrder,example}){
   (current?small('Первая партия закрепила тариф до вечера. Можно выбрать время или тариф на завтра.'):'')+
   (later?small('Пример для одного ящика в 08:00. После события погода и цены могут измениться.'):row('<b>'+plural(n)+' · '+pr(p).name+'</b>',flag(formatTime(morning))))+
   (current?row('<b>Тариф · '+gridNames[key]+'</b>',flag('До вечера')):'<div class="grid-choices">'+chooser+'</div>')+
-  (!later&&!waiting?deadlineNote(D.launchWindow(s,p,n,select,forOrder)):'')+offer+tip(explain[key])+
+  (!later&&!waiting?deadlineNote(D.launchWindow(s,p,n,select,forOrder)):'')+offer+sameRate+details('Как считаем цену',small(explain[key]))+
   (!later?card(count('Базовый розлив',rub(a.regular)),count('С тарифом',rub(a.fee)),small('Включая ваши запасы сырья для цеха. Цена розлива не опустится ниже 35 ₽ за ящик.')):'')+
   (key==='flat'?'':'<h2>Разница в цене за ящик</h2>'+
    small((later?'':'Выберите время для сравнения. ')+ 'Минус означает скидку. Аренда в таблицу не входит.')+

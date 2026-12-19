@@ -62,7 +62,46 @@ function DairyGoals(D){
   const p=pool[Math.floor(D.roll(s.seed,s.day,shop,4520)*pool.length)]
   s.orders.push(D.offer(s,p,north?3:2,shop,{special:true,standard:north?90:94,until:s.day}))
  }
+ // Optional return visit from the breakfast room. Opening a letter is
+ // free. Only a real, normally priced order can put a product on display.
+ function breakfastService(s,o){
+  const a=s.breakfastLetter
+  if(a?.id===o.id&&s.day===a.date){
+   a.arrived=s.today.minutes
+   if(a.arrived<240){
+    s.breakfastDisplay={p:o.p,day:s.day}
+    D.note(s,'В отеле подали ваш продукт к завтраку. Загляните к витрине на карте.','p'+o.p)
+   }
+   return
+  }
+  if(!D.adult(s)||s.day<14||s.rep<D.shops[5].rep||o.trial||a&&a.date+13>=s.day)return
+  const options=[1,10,7,3].filter(p=>s.recipes.includes(p))
+  if(!options.length)return
+  const p=options.find(p=>p!==a?.p)??options[0]
+  s.breakfastLetter={p,date:s.day+1,q:2}
+ }
+ function breakfastNight(s){
+  const a=s.breakfastLetter
+  if(!a||a.date!==s.day||a.arrived!==undefined||a.retry||!s.today.spot.includes(a.p))return
+  // After a wholesale sale the hotel can take a smaller batch tomorrow.
+  s.breakfastLetter={p:a.p,date:s.day+1,q:1,retry:true}
+ }
+ function breakfastOffer(s){
+  const a=s.breakfastLetter
+  if(!a||!D.adult(s)||s.day<a.date-1||s.day>a.date+1)return null
+  const canOpen=s.day===a.date&&!a.id&&s.today.minutes<240&&s.orders.length<46
+  return {...a,canOpen,order:a.id&&s.orders.some(o=>o.id===a.id),done:a.arrived!==undefined,early:a.arrived<240}
+ }
+ function openBreakfast(s){
+  const a=breakfastOffer(s)
+  if(!a?.canOpen)return false
+  const o=D.offer(s,a.p,a.q,5,{personal:true,standard:D.shops[5].standard,until:s.day})
+  s.orders.unshift(o)
+  s.breakfastLetter.id=o.id
+  return true
+ }
  function courseService(s,o,batch){
+  breakfastService(s,o)
   if(o.personal){
    s.souvenir={day:s.day,p:o.p,store:o.store,q:o.q,grade:batch.quality,count:1+(s.souvenir?.count||0)}
    D.note(s,D.shops[o.store].name+'. Покупатель благодарит за поставку. Качество '+batch.quality+'.','trophy')
@@ -108,7 +147,10 @@ function DairyGoals(D){
  // The shop accepts paid deliveries through closing time. A festival
  // counts only earlier arrivals. A van already in transit still counts
  // towards the attainable number of show days, even on the final day.
- const showDeadline=(s,o)=>o?.festival?(s.day-1)*840+festivals[o.festival].by:Infinity
+ // There are two voluntary windows. Missing either still allows a normal sale.
+ const breakfastOrder=(s,o)=>!!o&&s.breakfastLetter?.id===o.id&&s.breakfastLetter.date===s.day
+ const showDeadline=(s,o)=>o?.festival?(s.day-1)*840+festivals[o.festival].by:
+  breakfastOrder(s,o)?(s.day-1)*840+240:Infinity
  function festivalWindow(s){
   const a=s.festival
   if(!a||s.day<a.start||a.marks.length>=festivals[a.key].goal)return null
@@ -225,7 +267,40 @@ function DairyGoals(D){
   if(!Object.hasOwn(clubRules,key))return null
   const r=clubRules[key],f=s.club,marks=f?.marks[key]||[]
   const done=s.today.done.filter(o=>!o.trial),last=seasonStart(s.day)+13
-  const start=f?.start??(last-s.day+1<r.goal?last+1:last-13)
+  const doneEarly=done.some(o=>o.clubDay==='early'&&o.arrived<240)
+  // An arrival made before joining cannot be claimed retroactively.
+  const traveling=s.jobs.filter(j=>j.order&&!j.order.trial&&j.end<s.day*840)
+  const trips=new Set([...done.map(o=>o.departure??-o.id),...traveling.map(j=>j.tour?.id??j.id)])
+  const carePossible=()=>{
+   if(s.pasture||s.cows.some(c=>c.lastMilk===s.day&&c.lastFeed!==s.day))return false
+   let walks=0
+   for(const c of s.cows){
+    const after=c.health+(c.lastRest===s.day?0:20)
+    if(after>=85)continue
+    if(s.day<4||s.walk?.day===s.day||++walks>1||after+D.walkInfo(s,c.id,2).health<85)return false
+   }
+   return true
+  }
+  // If the player can still ask for a new order, give them the benefit of
+  // the shortest possible trip. An actual departure has its own fixed ETA.
+  const canArrive=(pair=false)=>{
+   const limit=pair?840:240,remaining=limit-s.today.minutes
+   if(remaining<=0)return false
+   if(!pair&&traveling.some(j=>j.end<(s.day-1)*840+limit))return true
+   const first={store:0,q:1,id:0}
+   const road=D.firstRoad(s,first)
+   if(!pair||road.first>=remaining)return road.first<remaining
+   const v={...s,today:{...s.today,minutes:s.today.minutes+road.first,load:{0:100}}}
+   const second={store:1,q:1,id:0}
+   return Object.keys(D.paths).some(route=>road.first+D.freight(v,second,'own',route,D.roadLeg(0,1).km,true).minutes<remaining)
+  }
+  const low=key==='pair'&&(done.some(o=>o.grade<96)||traveling.some(j=>j.batch?.quality<96))
+  const possible=key==='early'?!s.today.ordered?.['0_raw']&&(doneEarly||canArrive()):
+   key==='pair'?trips.size<=1&&!low&&!done.some(o=>o.clubDay!=='pair')&&
+    (!trips.size?canArrive(true):new Set([...done,...traveling.map(j=>j.order)].map(o=>o.store)).size>=2):carePossible()
+  const left=last-s.day+Number(possible)
+  const short=left<r.goal-marks.length
+  const start=f?.start??(short?last+1:last-13)
   const active=f?.active===key,ready=active&&s.day>=start,won=marks.length>=r.goal
   let reason=''
   if(won)reason='Цель выполнена. Открыт постоянный покупатель.'
@@ -237,18 +312,19 @@ function DairyGoals(D){
    else if(s.cows.some(c=>c.health<85))reason='Кому-то из стада нужен отдых.'
   }else if(key==='early'){
    if(s.today.ordered?.['0_raw'])reason='Сегодня купили молоко срочно. Попробуйте завтра.'
-   else if(!done.some(o=>o.clubDay===key&&o.arrived<240))reason=s.today.minutes>=240?'Сегодня не успели. Следующая попытка завтра до полудня.':'Нужна поставка до 12:00.'
+   else if(!doneEarly)reason=possible?'Нужна поставка до 12:00.':'Машина уже не успеет к полудню. Следующая попытка завтра.'
   }else{
-   const trips=new Set(done.map(o=>o.departure??-o.id))
    if(trips.size>1)reason='Сегодня было несколько рейсов. Попробуйте завтра.'
-   else if(done.some(o=>o.grade<96))reason='В сегодняшней поставке оценка ниже 96.'
+   else if(low)reason='В сегодняшней поставке оценка ниже 96.'
+   else if(!possible)reason=trips.size?'Сегодняшний рейс не подходит. Попробуйте завтра.':'До закрытия не успеть в два магазина.'
    else if(new Set(done.filter(o=>o.clubDay===key).map(o=>o.store)).size<2)reason='Нужны две остановки в одной развозке.'
   }
   const today=ready&&!won&&!reason
-  const lock=!hasClub(s)?'Улучшите цех до второго уровня или выберите режим "Эксперт".':
-   key==='pair'&&!s.buildings.garage?'Сначала постройте гараж.':
-   !won&&f&&f.until-s.day+1<r.goal-marks.length?'До конца сезона не хватит дней. Заработанные отметки останутся до подведения итогов.':''
-  return {...r,key,start,until:start+13,marks:marks.slice(),active,won,today,reason,lock}
+  const blocked=!hasClub(s)?'Улучшите цех до второго уровня или выберите режим "Эксперт".':
+   key==='pair'&&!s.buildings.garage?'Сначала постройте гараж.':''
+  const lock=blocked||(!won&&f&&start<=s.day&&short?'До конца сезона доступно '+left+' из нужных '+(r.goal-marks.length)+' дней. Отметки сохранятся до дня '+last+'.':'')
+  const next=short&&!won&&!blocked?last+1:0
+  return {...r,key,start,until:start+13,marks:marks.slice(),active,won,today,reason,lock,left,possible,next,queued:f?.next===key||s.day<start&&active}
  }
  function chooseClub(s,key){
   if(!hasClub(s))return false
@@ -261,6 +337,15 @@ function DairyGoals(D){
   if(!a||a.lock||a.won||a.active)return false
   s.club??={start:a.start,until:a.until,marks:{early:[],pair:[],care:[]}}
   s.club.active=key
+  return true
+ }
+ function nextClub(s,key){
+  const c=s.club
+  if(!c||s.day<c.start)return false
+  if(key==='off'&&c.next){delete c.next;return true}
+  const a=clubPlan(s,key)
+  if(!a?.next||a.queued)return false
+  c.next=key
   return true
  }
  function clubNight(s){
@@ -276,7 +361,11 @@ function DairyGoals(D){
    }
    D.note(s,a.name+'. Зачтено '+n+' из '+a.goal+'. '+(success?'Теперь вы выбираете продукт для заказа. Покупатель '+D.shops[a.store].name+'.':'День зачтен.'),'trophy')
   }
-  if(s.day===f.until)delete s.club
+  if(s.day===f.until){
+   const next=f.next
+   delete s.club
+   if(next)s.club={start:s.day+1,until:s.day+14,active:next,marks:{early:[],pair:[],care:[]}}
+  }
  }
  // One non-binding call per buyer each week. The player selects a product.
  // Ordinary stock allocation, deadlines, payment and transport still apply.
@@ -314,7 +403,7 @@ function DairyGoals(D){
    D.note(s,'Повтор недели завершен. Сравните продажи, прибыль и место в профиле.','trophy')
   }
  }
- return {regularBonus,clubRules,hasClub,clubPlan,chooseClub,clubNight,regularOffer,callRegular,festivals,festivalMenu,showDeadline,festivalWindow,hasFestival,festivalQuote,enterFestival,festivalRequest,festivalOrder,festivalService,seasonStart,premiumCases,targetAfter,seasonPlan,stretch,chooseBonus,courses,courseUnlocked:unlocked,
+ return {breakfastOrder,breakfastNight,breakfastOffer,openBreakfast,regularBonus,clubRules,hasClub,clubPlan,chooseClub,nextClub,clubNight,regularOffer,callRegular,festivals,festivalMenu,showDeadline,festivalWindow,hasFestival,festivalQuote,enterFestival,festivalRequest,festivalOrder,festivalService,seasonStart,premiumCases,targetAfter,seasonPlan,stretch,chooseBonus,courses,courseUnlocked:unlocked,
   courseStart,chooseCourse,addCourseOrder,courseService,finishSeason,awardSeason,inviteMaster,claimInvite,
   weekStats,weekBase,rematch,finishRematch}
 }

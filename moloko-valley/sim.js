@@ -199,7 +199,7 @@ function closeDay(s){
  if(s.direction?.key==='north'&&s.direction.start<=s.day&&D.missingOrders(s).some(o=>o.store===3))s.direction.failed=true
  const season=s.day%14===0?D.finishSeason(s):null
  const care=s.pasture?'shared':s.cows.every(c=>c.lastFeed===s.day)?'home':'missed'
- D.clubNight(s);D.herdNight(s);D.closeCompetition(s);D.clientsNight(s)
+ D.breakfastNight(s);D.clubNight(s);D.herdNight(s);D.closeCompetition(s);D.clientsNight(s)
  s.lots=s.lots.filter(l=>l.end>s.day);s.total.profit+=a.profit;s.total.waste+=a.waste
  s.streak=t.done.length&&!a.fines?s.streak+1:0;s.bestStreak=Math.max(s.streak,s.bestStreak)
  const record={...a,rainEnd:D.climate(s,839).rain,expire:a.expire.length,day:s.day,quotes:products.map((_,i)=>D.quote(s,i)),event:s.story?.id??-1,

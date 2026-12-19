@@ -113,7 +113,7 @@ function validate(s){
  if(s.club!==undefined){
   const c=s.club,keys=Object.keys(D.clubRules)
   ensure(D.adult(s)&&c&&num(c.start,1,s.day+14)&&D.seasonStart(c.start)===c.start&&c.until===c.start+13&&c.until>=s.day&&
-   (c.active===''||keys.includes(c.active))&&c.marks&&Object.keys(c.marks).length===keys.length)
+   (c.active===''||keys.includes(c.active))&&(c.next===undefined||keys.includes(c.next))&&c.marks&&Object.keys(c.marks).length===keys.length)
   const all=[]
   for(const k of keys){
    const rows=c.marks[k]
@@ -149,6 +149,17 @@ function validate(s){
   ensure(typeof a.failed==='boolean'&&arr(a.marks,D.courses[a.key].goal)&&unique(a.marks)&&a.marks.every(i=>a.key==='north'?num(i,a.start,s.day):storeId(i)))
  }
  if(s.distinctions!==undefined)ensure(s.distinctions&&Object.entries(s.distinctions).every(([key,n])=>Object.hasOwn(D.courses,key)&&num(n,1)))
+ if(s.breakfastLetter!==undefined){
+  const a=s.breakfastLetter
+  ensure(a&&D.adult(s)&&num(a.date,1,s.day+1)&&[1,10,7,3].includes(a.p)&&s.recipes.includes(a.p)&&
+   (a.retry===undefined||a.retry===true)&&a.q===(a.retry?1:2)&&
+   (a.id===undefined||num(a.id,1,s.seq-1)&&a.date<=s.day)&&
+   (a.arrived===undefined||!!a.id&&num(a.arrived,0,839)))
+ }
+ if(s.breakfastDisplay!==undefined){
+  const a=s.breakfastDisplay
+  ensure(a&&num(a.day,1,s.day)&&[1,10,7,3].includes(a.p)&&s.recipes.includes(a.p))
+ }
  if(s.invitation!==undefined){
   const a=s.invitation
   ensure(a&&num(a.day,1,s.day)&&num(a.until,s.day,s.day+6)&&storeId(a.store)&&pid(a.p)&&num(a.q,1,3)&&num(a.unit,1,1e6))
@@ -275,9 +286,10 @@ function validate(s){
   ensure(c.forage===undefined||range(c.forage,60,100))
   ensure(c.ribbon===undefined||num(c.ribbon,1,2))
   ensure(c.breakfast===undefined||typeof c.breakfast==='boolean')
+  if(c.rhythms!==undefined)ensure(arr(c.rhythms,4)&&c.rhythms.every(row=>D.validRhythm(row,6)))
   if(c.lastRhythm!==undefined)ensure(D.validRhythm(c.lastRhythm,6))
   if(c.breakfastLog!==undefined)ensure(arr(c.breakfastLog,9)&&c.breakfastLog.every((a,i,log)=>
-   a&&num(a.day,1,s.day)&&(!i||a.day>log[i-1].day)&&['heart','wish','missing'].includes(a.task)&&
+   a&&num(a.day,1,s.day)&&(!i||a.day>log[i-1].day)&&['heart','wish','missing','pair'].includes(a.task)&&
    num(a.answer,0,2)&&num(a.requested,0,2)&&[a.gesture,a.order].every(x=>str(x,4)&&/^[012]{4}$/.test(x))&&
    str(a.tray,3)&&a.tray.split('').sort().join('')==='012'))
   ensure(c.outings===undefined||num(c.outings,0,s.day))

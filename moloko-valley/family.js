@@ -19,6 +19,7 @@ function speakerOptions(){
   }),btn('speak:welcome',icon('sound')+' Послушать Аню','quiet demo-voice'),'<div class="device-choice" data-preview>'+deviceButton(true)+'</div>')
 }
 function speakMission(){
+ cancelMapPrompt()
  const g=guideStep(),cmd=g.action.split(':')[0],spoken=mapCue(g)
  if(spoken)return GameAudio.speak(spoken,'','speakTask')
  let key=voiceKey(cmd,g.action.split(':')[1])
@@ -52,12 +53,25 @@ function cleanItem(a){
  if(a.found)return '<span class="yard-taken" aria-hidden="true" style="left:'+x+'%;top:'+y+'%">'+icon('check')+'</span>'
  return '<button type="button" class="pick-waste" data-act="tidy:'+a.i+'" style="left:'+x+'%;top:'+y+'%;animation-delay:-'+slot+'s" aria-label="Убрать · '+a.name+'"><svg aria-hidden="true" viewBox="0 0 52 52">'+shape+'</svg></button>'
 }
+// Focus belongs to this visit. It never changes the order in the save.
+let locatedCow=null
+function collar(c){
+ const colors=['#dc5435','#12886e','#3774c2','#d74271','#8561c9','#ecaa27']
+ const i=Math.abs(c.id)%colors.length
+ return '<i class="collar" aria-label="Ошейник № '+c.id+'" style="--band:'+colors[i]+'">'+c.id+'</i>'
+}
+function careList(){
+ if(s.pasture)return s.cows.slice()
+ const next=D.careNext(s)
+ const priority=c=>c.lastMilk===s.day?4:c===next&&(c.lastFeed===s.day||c.lastCare===s.day)?0:c.unfed||c.health<80?1:c.lastFeed===s.day?2:3
+ return s.cows.slice().sort((a,b)=>priority(a)-priority(b)||a.health-b.health||a.trust-b.trust)
+}
 function yard(){
  if(!s.buildings.barn)return buildPage({key:'barn'})
  const l=s.buildings.barn,next=D.buildInfo(s,'barn'),items=D.litter(s),left=items.filter(a=>!a.found)
  const names=['','Лужайка у сарая','Двор с поилкой','Пастбище с навесом']
- const animals=s.cows.map(c=>btn('cow:'+c.id,'','yard-animal',false,'К корове · '+cowName(c))+
-  '<span class="yard-tag" aria-hidden="true">'+cowName(c)+' · '+D.breeds[c.breed].name+'</span>').join('')
+ const animals=s.cows.map(c=>btn('cow:'+c.id,'','yard-animal',false,'К корове '+cowName(c)+', номер '+c.id)+
+  '<span class="yard-tag" aria-hidden="true">'+collar(c)+cowName(c)+'</span>').join('')
  const weather=D.climate(s),n=s.cows.filter(c=>c.lastCare===s.day).length
  return sheet('Наш загон','shed','<div class="yard-scene"><div id="paddock"><canvas aria-hidden="true"></canvas>'+animals+'</div>'+
   (items.length?'<div class="yard-edge season-'+weather.season+'" style="--shade:'+Math.min(.65,weather.night*.52+weather.rain*.23)+'">'+items.map(cleanItem).join('')+'</div>':'')+'</div>'+
@@ -78,12 +92,11 @@ function strokeYard(id){
  if(view.id!=='yard')return
  const c=D.cow(s,id),before=c.trust
  sound('moo',id)
- if(D.pet(s,id)){
-  persist();hud()
-  const n=s.cows.filter(c=>c.lastCare===s.day).length
-  $('#yardCare').textContent='Сегодня погладили '+n+' из '+s.cows.length
-  toast(c.name+' · '+(c.trust>before?'доверие +'+(c.trust-before):'полное доверие!'),'cow')
- }
+ const cared=D.pet(s,id)
+ if(cared){persist();hud()}
+ const n=s.cows.filter(c=>c.lastCare===s.day).length
+ const reply=!cared?'сегодня уже гладили':c.trust>before?'доверие +'+(c.trust-before):'полное доверие'
+ $('#yardCare').textContent=c.name+', '+reply+'. Погладили '+n+' из '+s.cows.length+'.'
 }
 function rawDoor(){
  if(s.day<2||!s.total.ship)return ''
@@ -209,8 +222,17 @@ function productionCoach({p=0,n=1,select=false,forOrder}){
 }
 
 // Show a small explanation once per topic. Closing it only changes this farm's tutorial state.
+function saleHint(p,mark){
+ const {all,best,volume}=D.priceOptions(s,p,view.release),a=all[(mark??0)+25]
+ if(!best||!a)return 'Сравните доступный остаток с заказами магазинов.'
+ if(a.n<volume.n&&volume.markup<a.markup)return 'Если снизить цену, можно продать еще '+plural(volume.n-a.n)+'. Сравните прибыль.'
+ if(best.markup>a.markup&&best.n===a.n)return all.some(b=>b.markup>best.markup&&b.n<a.n)?
+  'Эту партию купят и дороже. Где начнет падать спрос?':'Покупателей хватит и при более высокой цене.'
+ if(best.markup===a.markup)return 'Сравните оплату сегодня с выгодой от доставки в магазин.'
+ return 'Больше проданных ящиков не всегда дают больше прибыли. Сравните два предложения.'
+}
 function coachCard(id){
- if(!s?.guide||s.day<2||s.tips.includes('help:'+id)||id==='market'||id==='factory'&&view.forOrder)return ''
+ if(!s?.guide||s.day<2||s.tips.includes('help:'+id)||id==='market'||id==='factory'&&(view.forOrder||D.edition(s,view.p)?.enabled))return ''
  if(id==='tour'&&view.confirm&&view.ids?.some(i=>orderFor(i)?.festival))return ''
  const hints={
   orders:s.day<4?'Свободный заказ можно пропустить. Если пообещали поставку, проверьте срок. За опоздание есть штраф.':'Сначала выполните обещания. Несколько близких заказов можно объединить в один рейс.',
@@ -218,7 +240,7 @@ function coachCard(id){
   factory:id==='factory'?productionCoach(view):'',
   tour:view.confirm?'Посмотрите, что останется после оплаты рейса. Если все подходит, отправляйте машину.':view.ids?.length>1?'Магазины уже в маршруте. Можно поменять очередность или сразу проверить рейс.':'Добавьте магазины. Порядок остановок влияет на расходы и время в дороге.',
   market:'Когда у магазина полная полка, он не заказывает товар. Проверьте оптовую цену или дождитесь утра.',
-  spot:'Попробуйте снизить цену на пару делений. Сравните, сколько ящиков купят и сколько денег останется.',
+  spot:id==='spot'?'<span class="sale-hint">'+saleHint(view.p??0,view.markup)+'</span>':'',
   buy:'Недорогой товар может приехать только завтра. Сравните дату поставки со сроком заказа.',
   lab:!s.buildings.lab?'В лаборатории откроются новые продукты. А пока можно бесплатно пройти опыт с Аней.':
    s.research?s.day>=s.research.ready?'Опыт завершен. Внедрите технологию, чтобы применить ее в цехе.':'Лаборатория занята до дня '+s.research.ready+'. Пока можно сравнивать бесплатные образцы.':

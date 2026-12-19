@@ -3,7 +3,7 @@ const plays={
  little:{age:'3+',name:'Вместе с малышом',icon:'cow',copy:'Игра в картинках без спешки. До 3 лет — вместе со взрослым.'},
  junior:{age:'7+',name:'Юный фермер',icon:'shed',copy:'Аня покажет каждый шаг. Часы на паузе, расходы меньше.'},
  classic:{age:'12+',name:'Хозяин долины',icon:'truck',copy:'Развивайте ферму, торгуйте и открывайте рецепты.'},
- expert:{age:'Взрослым',name:'Эксперт',icon:'lab',copy:'Сравните тарифы и время розлива. Выберите из двух проб для кафе. Сложность занятий меняется отдельно.'}
+ expert:{age:'Взрослым',name:'Эксперт',icon:'lab',copy:'Сравните тарифы и время розлива. Подберите рецепт для кафе. Сложность занятий меняется отдельно.'}
 }
 const tales=[
  ['firstMorning','Знакомство на лугу','cow','Аня гладит корову у утреннего пастбища'],
@@ -13,6 +13,7 @@ const tales=[
 const newVisit=()=>['styles','intro','tinyPick','setup','firstCow'].includes(view.id)
 const dailyEnvelope=s=>s.day>=2&&s.pathsBook?.lastDay!==s.day&&s.pathsBook?.opened!==s.day
 function openingVoice(){
+ if(view.id==='milkStory')return momentVoice(view)
  if(view.id==='riddle')return puzzleVoice(view)
  if(view.id==='book'&&view.gift)return view.mistake?'guessAgain':'shapeGame'
  if(view.id==='parents')return 'tinyMenu'
@@ -120,7 +121,11 @@ function introAction(id,a){
   prefetchScene('barn-small')
   if(a==='little')previewArt('stickers')
   else if(!window.navigator?.connection?.saveData)Terrain.warm(null)
-  return show('intro',{slide:0,listen:draft.narrate&&audioOn,follow:draft.narrate})
+  if(a==='little'||a==='junior'){
+   stopCompanion();GameAudio.stopVoice()
+   return show(a==='little'?'tinyPick':'firstCow')
+  }
+  return show('intro',{slide:0,listen:false,follow:false})
  }
  if(view.id!=='intro')return
  if(id==='slide'){
@@ -146,13 +151,13 @@ function introAction(id,a){
 }
 function styleSettings(){
  const m=plays[D.style(s)]
- const description=D.expert(s)?'Вы выбираете тариф и время розлива. На кухне сравниваете две пробы.':m.name+'. '+m.copy
+ const description=D.expert(s)?'Вы выбираете тариф и время розлива. На кухне можно сравнить две пробы.':m.name+'. '+m.copy
  return card(row('<b>Режим хозяйства</b>',flag(playName(s))),
-  D.adult(s)?small(activitySummary(s))+group(btn('changeMode','Сменить режим'),btn('difficulty','Сложность занятий')):'',
+  D.adult(s)?(s.challenge?pinnedSettings()+Object.entries(activityNamesShort).filter(([k])=>!s.challenge[k]).map(([k,name])=>small(name+'. '+levelLabel(s,k)+'. По режиму фермы.')).join(''):small(activitySummary(s)))+group(btn('changeMode','Сменить режим'),btn('difficulty','Сложность занятий')):'',
   small(description),
   toggleRow('narrate','Читать подсказки автоматически',D.narrates(s)),voicePausedNote(),toggleRow('spotlight','Подсвечивать шаги',D.pointsOut(s)),
   (D.junior(s)?small('До конца седьмого дня кооператив платит половину за содержание фермы. Вы сами решаете, когда идет время.'):''),
-  btn('replayIntro',icon('play')+' Путь молока · вступление'))
+  btn('replayIntro',icon('play')+' Путь молока')+(D.junior(s)?storiesDoor():''))
 }
 function tinyPick(){
  prefetchScene('barn')
@@ -162,9 +167,13 @@ function tinyPick(){
 }
 
 // Guided attention is decorative. No overlay intercepts touches, no clock is started here.
-let cueFrame=0,spokenMap='',previousCue=''
+let mapPrompt=null,spokenMap='',previousCue=''
+function cancelMapPrompt(){
+ if(mapPrompt)clearTimeout(mapPrompt.timer)
+ mapPrompt=null
+}
 function resetCues(){
- cancelAnimationFrame(cueFrame)
+ cancelMapPrompt()
  spokenMap=previousCue=''
  $('#task').classList.remove('take-step','silent-cue')
  $('#taskAudio').title='Послушать Аню'
@@ -206,16 +215,23 @@ function markMap(step){
  previewStep(g)
  $('#task').classList.toggle('take-step',!!point&&!journey)
  previousCue=''
- if(!s.guide||!D.narrates(s)||journey)return
+ if(!s.guide||!D.narrates(s)||journey||!audioOn||document.hidden)return cancelMapPrompt()
  const key=mapCue(g)||(!g.training&&(s.day<=3||juniorDays())?voiceKey(...g.action.split(':')):'')
- if(!key||!Object.hasOwn(AnyaLines,key))return
+ if(!key||!Object.hasOwn(AnyaLines,key))return cancelMapPrompt()
  const id=s.day+'-'+g.action+'-'+key
+ if(id===mapPrompt?.id)return
+ cancelMapPrompt()
  if(id===spokenMap)return
- cancelAnimationFrame(cueFrame)
- cueFrame=requestAnimationFrame(()=>{
-  if(root.open||!s||s.booklet||journey||!D.narrates(s)||!s.guide)return
+ // Consecutive "next job" taps should not start a syllable for each stop.
+ // Redrawing the same badge must neither restart nor defer the timer.
+ const owner=s,day=s.day
+ mapPrompt={id,timer:setTimeout(()=>{
+  if(mapPrompt?.id!==id)return
+  mapPrompt=null
+  if(root.open||s!==owner||s.day!==day||s.booklet||journey||!D.narrates(s)||!s.guide||!audioOn||document.hidden||
+   guideStep().action!==g.action||GameAudio.reading())return
   spokenMap=id;autoRead(key,'speakTask')
- })
+ },470)}
 }
 function pageCue(){
  if(view.id==='excursion'||view.id==='fieldBook')return
@@ -270,7 +286,7 @@ function pageCue(){
   if(view.id==='factory'){
    const a=D.plan(s,view.p??0,view.n??1,!!view.select)
    if(a.why&&view.coopTip)return cue(view.coopTip)
-   if(!a.why)return cue(a.max>1&&!s.buildings.works?'juniorMany':'juniorCrate','[data-act="produce"]')
+   if(!a.why)return cue(view.p||a.max>1&&!s.buildings.works?'juniorMany':'juniorCrate','[data-act="produce"]')
   }
   if(view.id==='order'&&!simpleVisit()){
    const o=orderFor(view.orderId)
@@ -281,7 +297,7 @@ function pageCue(){
   if(view.id==='result'){
    const kind=currentResult?.kind
    if(kind==='feed')return cue('juniorFed')
-   if(kind==='milk')return cue(currentResult.next==='farm'?'pathSpeed':'juniorMilked')
+   if(kind==='milk')return cue(currentResult.next==='farm'?'pathSpeed':currentResult.companion?'juniorMilked':'juniorMilkWait')
    if(kind==='load'||kind==='drive')return cue('juniorRide')
   }
   if(view.id==='field'&&D.carePlan(s).shortage&&(s.today.cut||D.harvestInfo(s).why))return careCue(D.carePlan(s),cue)
@@ -325,7 +341,7 @@ function pageCue(){
  }
 }
 function markSheet(keep){
- cancelAnimationFrame(cueFrame)
+ cancelMapPrompt()
  $('#task').classList.remove('take-step')
  const id=view.id,isOpening=newVisit(),cue=pageCue()
  const showingIntro=id==='intro'
@@ -343,8 +359,11 @@ function markSheet(keep){
  }
  const b=panel.querySelector('.head .voice-control')
  const key=b?.dataset.act?.split(':')[1]||openingVoice()
+ if(view.quietReturn){delete view.quietReturn;return}
  if(!key||!audioOn)return
- const auto=id==='styles'?(!keep&&(newest()<0||D.young(vault.records[newest()]?.state))):showingIntro?view.listen:
+ // On the mode picker, the parent can ask for both descriptions.
+ // The first automatic greeting belongs to the child's actual choice.
+ const auto=id==='styles'?false:showingIntro?view.listen:
   isOpening?draft?.narrate:D.narrates(s)&&!!s&&
    !['profile','about','slots','settings','manual','restore','textFarm','river','cherry'].includes(id)
  const token=id+'/'+key+(id==='workshop'?'/'+view.part:'')
@@ -353,9 +372,14 @@ function markSheet(keep){
   ;(activity.cues??=new Set()).add(key)
  }
  // Repainting after a slider or a quantity change must not repeat speech.
- if(!auto||keep&&token===previousCue&&id!=='intro')return
+ if(!auto||keep&&token===previousCue&&id!=='intro'||id==='milkStory'&&view.done&&!view.reply)return
  previousCue=token
  if(id==='riddle'&&view.listen&&!view.done){playPuzzle(true);return}
+ // Let a fast player pass through a transient card without the beginning
+ // of a new sentence. The speaker itself always works immediately.
+ if(s&&D.young(s)&&['book','result','factory','order','cow','farm','parents','milkStory'].includes(id)){
+  return afterStory(()=>autoRead(key),id==='book'||id==='milkStory'?270:490)
+ }
  autoRead(key)
 }
 
@@ -374,7 +398,7 @@ function firstFill(a){
   lineHost()+pictureSum('bucket',a.litres+' л молока','pack','1 ящик')+
   tip('В магазине ждут один ящик. В нем 20 бутылок по литру. Соседи помогут нам с розливом.')+
   row('<b>Работа цеха</b>',flag(rub(a.fee)))+row('Останется молока','<b>'+a.after+' л</b>')+
-  link('fullDetails','Показать все расчеты'),
+  storyDoor('Pack')+link('fullDetails','Показать все расчеты'),
   mainBtn('produce',showPicture('pack','Наполнить ящик · '+rub(a.fee))),'Кооператив')
 }
 function firstTripPage(o,a,b){
@@ -395,7 +419,7 @@ function firstEvening(a){
  return sheet('Первая доставка!','trophy',
   '<div class="tale-frame tale-2 first-stamp" role="img" aria-label="Аня вручает первый ящик магазину"><div class="tale-art"></div><i></i><i></i><i></i><i></i>'+
   '<span>'+img('trophy','')+'</span></div>'+
-  tip('Молоко в магазине! Завтра поглядим, кто еще хочет у нас покупать.')+
+  tip('Молоко в магазине! Завтра узнаем, кому оно еще нужно.')+storyDoor('Van')+
   discoveryDoor()+metrics(['Доставили',plural(s.today.sent)],['За день',signed(a.profit)],['В кассе',rub(a.cash)])+
   small('До конца седьмого дня соседи оплачивают половину содержания фермы. Сегодня с нас '+rub(a.overhead)+'.')+
   link('fullDetails','Как получилась эта сумма?'),
@@ -480,6 +504,6 @@ function discoveryPage({index}){
   }
  }
  return sheet('Мои открытия','journal',
-  '<div class="weekly-tiles">'+row+'</div>'+info+small('Собирайте в любом порядке. Срока нет. Альбом всегда можно открыть через логотип фермы.'),
+  '<div class="weekly-tiles">'+row+'</div>'+info+storiesDoor()+small('Собирайте в любом порядке. Срока нет. Альбом всегда можно открыть через логотип фермы.'),
   btn('back','Назад')+next,'Наклейки · '+count+' из '+stamps.length)
 }

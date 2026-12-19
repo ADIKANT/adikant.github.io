@@ -1,6 +1,6 @@
 // Browser controller. Only this layer connects player input and the simulation clock.
 'use strict'
-const pages={receipt,sharedCare,clubPage,seasonGoals,repeatWeek,reassign,splitPage,labReceipt,difficulty:difficultyPage,changeMode,reloadNotice,excursion,fieldBook:pathBookPage,riddle:riddlePage,sampleOffer:pickupPage,discoveries:discoveryPage,kitchen:kitchenPage,power:powerPage,book,parents,stickers,styles,intro,tinyPick,cupPlan,tasting,roadmap,workshop,eveChoice,yard,surplus,neighborsPage,weekResult,tour,ride,cherry,buyers,showcase,reviewPlan,team,outing,showWinner,textFarm,lineView,about,river:riverPage,village,slots,confirmSlot,restore,setup,firstCow,legacy,shop,farm,cow:cowPage,skills,renameCow:renamePage,
+const pages={milkStory,milkStories,planPaused,receipt,sharedCare,clubPage,seasonGoals,repeatWeek,reassign,splitPage,labReceipt,difficulty:difficultyPage,changeMode,reloadNotice,excursion,fieldBook:pathBookPage,riddle:riddlePage,sampleOffer:pickupPage,discoveries:discoveryPage,kitchen:kitchenPage,power:powerPage,book,parents,stickers,styles,intro,tinyPick,cupPlan,tasting,roadmap,workshop,eveChoice,yard,surplus,neighborsPage,weekResult,tour,ride,cherry,buyers,showcase,reviewPlan,team,outing,showWinner,textFarm,lineView,about,river:riverPage,village,slots,confirmSlot,restore,setup,firstCow,legacy,shop,farm,cow:cowPage,skills,renameCow:renamePage,
  field,mill:millPage,upgrades,build:buildPage,factory,warehouse,lot:lotPage,lab:labPage,staff:staffPage,buy:supplies,
  orders,order:orderPage,logistics,garage,planner,market,competition,cup,spot,fair,contract:contractPage,negotiate,
  mini:miniPage,result:resultPage,weather:weatherPage,event:eventPage,end:endPage,morning,finance,loan,profile,journal,manual,settings,map:directory}
@@ -10,8 +10,8 @@ function updateClock(){
  const c=D.climate(s),m=s.today.minutes
  const running=D.mapClock(s)&&!mapPeek
  const idle=!mapPeek&&s.speed&&!running&&m<839
- const status=mapPeek?'Пауза':m>=839?'Вечер':running?'Время идет'+(s.speed===3?' ×3':''):idle?'Время стоит':'Пауза'
- const reason=idle?' В первый день часы идут только во время работы или рейса.':''
+ const status=journey?journey.paused?'План на паузе':'План идет':mapPeek?'Пауза':m>=839?'Вечер':running?'Время идет'+(s.speed===3?' ×3':''):idle?'Время стоит':'Пауза'
+ const reason=idle&&!journey?' В первый день часы идут только во время работы или рейса.':''
  clockBadge.innerHTML=weatherIcon(c)+'<span><b>День '+s.day+' '+formatTime(m)+'</b>'+small(status)+'</span>'
  clockBadge.setAttribute('aria-label','День '+s.day+', '+formatTime(m)+'. '+status+'.'+reason+' '+c.name+', '+c.temp+'°C. Погода и скорость')
  const j=activeJobs()[0],el=$('#enroute')
@@ -20,13 +20,14 @@ function updateClock(){
   el.innerHTML=btn('newsBack',icon('back')+'<span><b>'+safe(mapPeek.title)+'</b>'+small(mapPeek.view.id==='receipt'?'К поставке':'К записи в дневнике')+'</span>','news-back')
   return
  }
+ if(journey)return journeyControls(el)
  if(j){
   const percent=D.clamp(Math.floor((D.now(s)-j.start)*100/(j.end-j.start)),0,100)
   const time=j.end>=s.day*840?'Завтра':eta(j.end)
   if(el.dataset.flight!==j.id+':'+j.start){
    el.dataset.flight=j.id+':'+j.start
    const caption=j.type==='boxes'?j.qty+' ящ. на склад':!j.type?D.buildings[j.id].name:j.title
-   el.innerHTML=btn(j.type==='make'?'seeLine:'+j.id:j.type?'seeRide:'+j.id:'logistics',img(j.pic,'')+'<span><b>'+safe(caption)+'</b><small>'+time+'</small>'+track(percent)+'</span>','eta')+btn('fast',icon('next'),'rush',false,'До следующего события')
+   el.innerHTML=btn(j.type==='make'?'seeLine:'+j.id:j.type?'seeRide:'+j.id:'logistics',img(j.pic,'')+'<span><b>'+safe(caption)+'</b>'+(j.end>=s.day*840?small(time):'')+track(percent)+'</span>','eta',false,caption+'. '+time)+btn('fast',j.end>=s.day*840?'К вечеру':'К '+time,'rush',false,'До следующего события. '+time)
   }
   el.querySelector('.track i').style.width=percent+'%'
  }else{delete el.dataset.flight;el.replaceChildren()}
@@ -79,11 +80,11 @@ function followTime(minutes,manual=false){
   if(s.total.ship>last){
    sound('sell')
    const msg=!last?'Первая поставка! Магазин получил заказ.':entry?.text||'Доставлено!'
-   toast(msg,'coin')
+   if(!journey)toast(msg,'coin')
    if(!reduced()&&completed?.value)Valley.burst('orders',completed.lag?'Доставлено':'+'+rub(completed.value),'coin')
-  }else if(entry?.id>=seq){
+  }else if(!journey&&entry?.id>=seq){
    toast(entry.text,entry.pic);sound('tick')
-  }else if(completed?.type==='make'&&moment<=now+minutes)toast('Розлив готов. Ящики едут на склад.','case')
+  }else if(!journey&&completed?.type==='make'&&moment<=now+minutes)sound('tick')
   else if(s.today.minutes===839)toast('Вечер. Можно подвести итоги дня.','sun')
  }else{
   updateClock()
@@ -144,9 +145,21 @@ function act(action){
  if(mapPeek)finishPeek(false)
  if(id==='focusNews')return peekNews(a,b)
  if(journey){
-  if(id==='fast')return journeyTick(true)
-  if(id==='stopPlan'||id==='speed')return clearJourney('План остановлен. Уже начатые дела продолжатся.')
-  if(!['plus','minus','view','center'].includes(id))clearJourney()
+  if(id==='togglePlan'||id==='speed'&&!root.open)return journey.paused?resumeJourney():pauseJourney()
+  if(id==='finishPlan')return resumeJourney(true)
+  if(id==='stopPlan'){
+   if(view.id==='planPaused')closePanel()
+   return clearJourney('План остановлен. Начатые дела сохранены.')
+  }
+  if(id==='replan'){
+   const {buy,fromCup}=journey
+   clearJourney();closePanel()
+   return show(fromCup?'cupPlan':'planner',{allowBuy:buy})
+  }
+  if(id==='fast'&&!root.open)return journey.paused?resumeJourney():journeyTick(true)
+  if(id==='runPlan'||id==='runCup')return show('planPaused',{stale:true})
+  if(!['plus','minus','view','center'].includes(id))pauseJourney()
+  if(id==='planPaused')return show('planPaused')
  }
  switch(id){
  case 'pinLevel':case 'checkpoint':case 'challenge':case 'moveMode':case 'returnPoint':case 'branch':case 'branchFile':
@@ -159,6 +172,10 @@ function act(action){
  case 'serveGift':case 'giftPick':return giftAction(id,k)
  case 'riddle':case 'solve':case 'nextPuzzle':case 'hearPuzzle':case 'showClue':case 'finishPuzzle':return puzzleAction(id,a)
  case 'askAnya':return askAnya()
+ case 'milkStories':if(D.young(s))return show('milkStories');return
+ case 'story':if(D.young(s)&&Object.hasOwn(momentList,a))return show('milkStory',{topic:a,friend:view.cowId??currentResult?.companion});return
+ case 'tryStory':return tryStory()
+ case 'storyFind':if(view.id==='milkStory'&&D.junior(s))return act('yardFind:'+storyCow().id);return
  case 'helpBook':if(view.id==='book')return helpBook();return
  case 'sceneKid':if(view.id==='book'&&s.booklet?.page===a)return bookTouch(a,D.littleChoice(s));return
  case 'touch':return bookTouch(a,b)
@@ -219,6 +236,7 @@ function act(action){
  case 'tryGrid':return gridExample(k)
  case 'skipGrid':return gridExample(0)
  case 'firstBarn':
+  if(view.id!=='setup')return
   draft.name=D.clean($('#farmname').value)||draft.name
   show('firstCow');return
  case 'choose':case 'coat':case 'selectCow':{
@@ -226,9 +244,12 @@ function act(action){
   target[buying?'name':'cow']=$('#nickname').value
   if(id==='coat')target.coat=(target.coat+1)%4
   else target.breed=k
+  if(!buying&&target.play==='junior')target.name=D.clean($('#farmname').value)||target.name
   render(true);return
  }
  case 'startFarm':{
+  if(view.id!=='firstCow')return
+  if(draft.play==='junior')draft.name=D.clean($('#farmname').value)||draft.name
   draft.cow=D.clean($('#nickname').value,18)||D.nickname({seed:draft.seed,cows:[]},1,draft.roll)
   const seed=draft.seed
   return startOrConfirm(draft.slot,D.create(seed,{...draft,build:true}))
@@ -288,6 +309,12 @@ function act(action){
  case 'district':return update({districtId:k})
  case 'invest':if(D.invest(s,k)){sound('new');refresh('Первый шаг сделан.','trophy')}return
  case 'weekResult':return show('weekResult',{index:k})
+ case 'shopTour':{
+  if(view.id!=='spot')return
+  const trip=D.bestTour(s,[k,Number(b)])
+  if(trip)return show('tour',{ids:trip.ids,route:trip.route})
+  return
+ }
  case 'tour':return newTour()
  case 'tourPin':return tourPick(k,true)
  case 'tourPick':return tourPick(k)
@@ -329,7 +356,8 @@ function act(action){
  case 'place':return update({place:k})
  case 'stroll':if(D.stroll(s,view.cowId,view.place)){sound('moo',view.cowId);persist();hud();update({finished:true},false)}return
  case 'focusProject':closePanel();Valley.focusProject(k);return
- case 'focusCow':closePanel();Valley.focusCow(k);return
+ case 'yardFind':locatedCow=k;return show('yard')
+ case 'focusCow':locatedCow=k;closePanel();Valley.focusCow(k);return
  case 'view':mapScreen.classList.toggle('scenic');return
  case 'whole':Valley.whole();return
  case 'center':Valley.reset();return
@@ -427,7 +455,10 @@ function act(action){
   return
  }
  case 'approveStudy':if(view.id==='labReceipt')return confirmStudy(view);return
- case 'labDrill':case 'drillCheck':case 'labAgain':case 'labClue':case 'labSkip':case 'labFree':case 'labPart':case 'labPick':case 'labStep':case 'tasteTest':case 'labVendor':case 'fundLab':return workshopAction(id,k,b)
+ case 'labDrill':case 'drillCheck':case 'labAgain':case 'labClue':case 'labSkip':case 'labFree':case 'labPart':case 'labPick':case 'labStep':case 'tasteTest':case 'retryTaste':case 'fundLab':return workshopAction(id,k,b)
+ case 'plantVendor':
+  if(view.id==='factory'&&pr(view.p??0).needs.includes(b)&&D.sellers[k]?.kinds.includes(b))return show('buy',{kind:b,vendor:k,n:1})
+  return
  case 'mini':case 'easy':return beginRound(a,b===undefined?undefined:Number(b),id==='easy')
  case 'confirmTrip':{
   const go=currentResult?.go
@@ -443,7 +474,7 @@ function act(action){
   return
  case 'herdMilk':{
   const q=D.herdHelp(s).qty
-  return success(D.helpMilk(s),'Молоковоз везет '+q+' л на завод.','milk','farm','+'+q+' л')
+  return success(D.helpMilk(s),D.adult(s)?milkProgress():'Молоковоз везет '+q+' л на завод.','milk','farm','+'+q+' л')
  }
  case 'buildNow':
   if(success(D.build(s,a),'Бригада начала работу.','tools')){Valley.center(atSite[a],true);sound('wood')}
@@ -452,10 +483,10 @@ function act(action){
   const info=D.dryHayInfo(s)
   return success(D.harvest(s,0,true),'Сено сохнет. Привезем через '+info.time+' мин. Качество '+info.quality+' из 100.','hay','field','+'+s.today.harvested+' кг')
  }
- case 'power':case 'tariff':case 'gridTime':case 'gridSelect':case 'waitGrid':case 'saveGrid':return powerAction(id,a)
+ case 'power':case 'tariff':case 'gridTime':case 'gridSelect':case 'gridOffer':case 'waitGrid':case 'saveGrid':return powerAction(id,a)
  case 'harvest':return success(D.harvest(s),'Трактор везет сено в коровник.','hay','field','+'+s.today.harvested+' кг')
  case 'less':case 'more':case 'max':return changeQuantity(id==='max'?k:Math.max(1,n+(id==='less'?-1:1)))
- case 'makeChoice':return update({p:k,n:1})
+ case 'makeChoice':if(s.recipes.includes(k))return update({p:k,n:1,select:false,forOrder:orderFor(view.forOrder)?.p===k?view.forOrder:undefined,fromStudy:undefined},false);return
  case 'premium':case 'ordinary':return update({select:id==='premium'})
  case 'tech':return update({track:k})
  case 'launch':{
@@ -476,7 +507,7 @@ function act(action){
  case 'careDecision':return careDecision(a)
  case 'dinner':return quickFeed()
  case 'prepTomorrow':case 'buyTomorrow':return tomorrowAction(id==='buyTomorrow')
- case 'selectClub':case 'clubCall':case 'callProduct':case 'callRegular':case 'clubBack':return clubAction(id,a)
+ case 'nextClub':case 'selectClub':case 'clubCall':case 'callProduct':case 'callRegular':case 'clubBack':return clubAction(id,a)
  case 'festivalEnter':case 'festivalOrder':case 'festivalChoose':case 'pickBonus':case 'claimInvite':case 'chooseCourse':case 'startRematch':case 'saveRematch':return goalsAction(id,a,b)
  case 'weekGoal':
   if(Routes.chooseGoal(s,a)){persist();hud();if(view.id==='planner')return update({});return show('planner')}
@@ -498,7 +529,7 @@ function act(action){
  case 'vendor':return update({vendor:k,n:Math.max(1,Math.min(n,D.supply(s,k,view.kind).max))})
  case 'purchaseSupply':{
   const m=D.materials[view.kind],q=D.buyInfo(s,view.vendor,view.kind,n)
-  if((view.experiment&&historyStack.at(-1)?.id==='workshop'||historyStack.at(-1)?.id==='factory')&&!q.why&&D.buy(s,view.vendor,view.kind,n)){
+  if(historyStack.at(-1)?.id==='factory'&&!q.why&&D.buy(s,view.vendor,view.kind,n)){
    const ticket=historyStack.at(-1)?.forOrder&&view.kind==='raw'
    hud();persist();back()
    if(!ticket)toast(m.name+'. Оплачено '+rub(q.cost)+'. '+(q.day===s.day?'Машина в пути.':'Поставка на '+q.day+'-й день.'),m.pic)
@@ -535,6 +566,22 @@ function act(action){
   return show('factory',{p:o.p,n,forOrder:k,select:!!gold||q.quality<D.standard(o)})
  }
  case 'sign':if(D.sign(s,p)){refresh('Договор подписан!','journal');sound('success')}return
+ case 'hotelOffer':
+  if(D.openBreakfast(s)){
+   persist();hud();return show('order',{orderId:s.breakfastLetter.id})
+  }
+  return update({})
+ case 'compareShift':if(view.id==='planner')return update({compareShift:!view.compareShift});return
+ case 'applyShift':
+  if(view.id==='planner'&&view.compareShift&&Routes.objective(s)===a&&D.configure(s,'goal',a)){
+   persist();hud();return update({allowBuy:!!b||view.allowBuy,compareShift:false},false)
+  }
+  return
+ case 'keepMark':
+  if(!routePlan(false).club?.today)return
+  if(view.id==='reviewPlan')return update({buy:false},false)
+  if(view.id==='planner')return update({allowBuy:false},false)
+  return
  case 'allow':return update({allowBuy:!!k})
  case 'priceMark':return changePrice(k)
  case 'spotBid':{
@@ -551,7 +598,7 @@ function act(action){
   success(true,'Решение принято.','journal')}return
  case 'skipDecision':case 'tomorrow':
   if(s.story?.chosen===null&&(id!=='skipDecision'||view.id!=='eveChoice'))return show('eveChoice')
-  persist();D.closeDay(s);persist();closePanel();hud();Valley.reset();sound('new');GameAudio.environment();show('morning');return
+  journey=null;persist();D.closeDay(s);persist();closePanel();hud();Valley.reset();sound('new');GameAudio.environment();show('morning');return
  default:
   if(Object.hasOwn(pages,id))openGamePage(id,a)
  }
@@ -597,6 +644,8 @@ function changePrice(markup){
  if(marker){marker.setAttribute('x1',priceX(markup));marker.setAttribute('x2',priceX(markup))}
  $('#markup').setAttribute('aria-valuetext',plusPct(markup/100)+' · '+plural(a.n)+' · '+signed(a.net))
  view.markup=markup
+ const coach=$('.coach .sale-hint')
+ if(coach)coach.textContent=saleHint(p,markup)
  $('#markupText').textContent=plusPct(markup/100)
  $('#estimate').innerHTML=spotEstimate(p,markup)
  const warning=view.release&&panel.querySelector('[data-reserve-warning]')
@@ -618,7 +667,7 @@ document.addEventListener('keydown',e=>{
   return
  }
  if(!s||s.booklet)return
- if(e.key==='Escape'&&journey)return clearJourney('План остановлен.')
+ if(e.key==='Escape'&&journey&&!root.open)return pauseJourney()
  if(e.key==='Escape')mapScreen.classList.remove('scenic')
  if(e.key==='+'||e.key==='=')act('plus')
  if(e.key==='-')act('minus')
@@ -630,15 +679,15 @@ function saveBeforeLeaving(){
  persist()
  vault.shelter(currentSlot)
 }
-window.addEventListener('pagehide',saveBeforeLeaving)
+window.addEventListener('pagehide',()=>{stopCompanion();GameAudio.stopVoice();saveBeforeLeaving()})
 document.addEventListener('visibilitychange',()=>{
- if(document.hidden)saveBeforeLeaving()
+ if(document.hidden){stopCompanion();GameAudio.stopVoice();saveBeforeLeaving()}
  GameAudio.environment()
 })
 mediaMotion.addEventListener?.('change',()=>{if(s)hud();else butterflies()})
 $('#gear').innerHTML=icon('settings')
 for(const name of ['plus','minus','center'])$('[data-act='+name+']').innerHTML=icon(name)
-$('.endturn').innerHTML='Завершить день '+icon('next')
+$('.endturn').innerHTML=icon('night')+' Завершить день'
 butterflies()
 if(!tryAdventures())vault.open().then(()=>{
  const last=vault.records[newest()]?.state

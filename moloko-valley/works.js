@@ -79,7 +79,7 @@ const DairyWorks=E=>{
  function buy(s,i,kind,n=1){
   const a=buyInfo(s,i,kind,n)
   if(a.why||!Number.isInteger(i))return false
-  book(s,-a.cost,materials[kind].name+' · '+E.sellers[i].name)
+  book(s,-a.cost,materials[kind].name+', '+E.sellers[i].name,'stock')
   if(a.day===s.day)inboundJob(s,a)
   else s.inbound.push({...a,id:s.seq++})
   const allocation=supply(s,i,kind)
@@ -173,7 +173,7 @@ const DairyWorks=E=>{
   if(a.why)return false
   const base=take(s,-1,a.litres,true)
   for(const x of a.ingredients){const m=s.supplies[x.kind];m.qty-=x.qty;m.cost-=x.cost}
-  book(s,-a.fee,'Розлив · '+products[p].name)
+  book(s,-a.fee,'Розлив, '+products[p].name,'stock')
   // A tariff chosen but never used may be recalled until the first standard batch.
   if(s.today.agreement&&!s.today.made&&!a.grid)s.today.agreement.grid='flat'
   if(a.grid&&s.today.agreement)s.today.agreement.delta+=a.grid.delta

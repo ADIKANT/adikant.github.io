@@ -211,6 +211,27 @@ function DairyInquiry(D){
  function jointOffer(s,p,track,[a,b],aim,want){
   const count=sampleCount(s,p),diff=(b.cost-a.cost)*count
   if(diff<=0)return null
+  // If both grades are capped, choose constraints the samples can
+  // actually differ on. Never reduce the player's milk quality for a quiz.
+  if(a.quality===b.quality&&aim==='limit'){
+   const raw=D.products[p].raw,litres=raw*count+Math.floor(draw(s,p,94)*(raw-1))
+   const budget=b.cost*count+(want?1:-1)*(1+Math.floor(draw(s,p,95)*Math.min(50,diff)))
+   const price=Math.max(D.quote(s,p),b.cost+200),extra=b.cost-a.cost+20
+   const units=[a,b].map(x=>Math.min(Math.floor(litres/raw),Math.floor(budget/x.cost)))
+   const values=[units[0]*(price-a.cost),units[1]*(price+extra-b.cost)]
+   const expected=Number(values[1]>values[0])
+   const brief='Есть '+litres+' л и '+budget+' ₽. На ящик уйдет '+raw+' л. Лавка платит за обычный '+price+' ₽, за отборный '+(price+extra)+' ₽. Какой один сорт даст больше прибыли?'
+   const reason='Обычных ящиков можно сделать '+units[0]+', отборных '+units[1]+'. Прибыль за обычные '+values[0]+' ₽, за отборные '+values[1]+' ₽. Учитываем и деньги, и молоко.'
+   return {aim,brief,reason,expected,rule:{measure:'budget',raw,litres,budget,price,extra,units,values,count}}
+  }
+  if(a.quality===b.quality&&aim==='margin'){
+   const paid=count-1,threshold=Math.ceil(diff/paid)
+   const unit=Math.max(0,threshold+(want?5:-5)),premium=unit*paid
+   const expected=Number(premium>diff)
+   const brief='Кафе берет '+crateCount(count)+' по общей цене за ящик. За каждый отборный доплатит '+unit+' ₽, кроме одного пробного. Что выгоднее?'
+   const reason='Доплата за '+crateCount(paid)+' составит '+premium+' ₽. Все отборные обойдутся на '+diff+' ₽ дороже. Для прибыли выше обычной нужна доплата от '+(Math.floor(diff/paid)+1)+' ₽ за каждый оплачиваемый ящик.'
+   return {aim,brief,reason,expected,rule:{measure:'premium',count,paid,unit,premium,diff}}
+  }
   const grade=aim==='grade'&&b.quality>a.quality
   const measure=grade?'quality':'life',value=a[measure]
   if(b[measure]<=value)return null
@@ -232,16 +253,16 @@ function DairyInquiry(D){
   const brief=names[aim]+' примет '+crateCount(count)+' по '+price+' ₽. '+terms+
    (storage?' За хранение обычной партии заплатим '+storage+' ₽.':'')+
    ' За всю отборную партию доплатят '+premium+' ₽. Какую партию выгоднее отправить с учетом условий приемки?'
-  const reason=why+' у обычного образца '+quantity(value-loss)+', у отборного '+quantity(b[measure]-loss)+'. '+
-   'Обычная партия принесла бы '+values[0]+' ₽, отборная '+values[1]+' ₽.'+
-   (!allowed[0]?' Обычный вариант не пройдет приемку.':' Оба подходят, сравниваем прибыль.')
-  return {aim,brief,reason,expected,rule:{measure,minimum,loss,price,count,storage,premium}}
+  const reason=(allowed[0]?'Магазин примет обе партии. '+(expected?'Отборная':'Обычная')+' принесет на '+Math.abs(values[0]-values[1])+' ₽ больше. ':
+    'Обычная не пройдет по '+(grade?'качеству':'сроку')+'. '+why+' у нее '+quantity(value-loss)+', нужно '+quantity(minimum)+'. ')+
+   (allowed[0]?'Прибыль за обычную '+values[0]+' ₽, за отборную '+values[1]+' ₽.':'Прибыль за отборную '+values[1]+' ₽.')
+  return {aim,brief,reason,expected,rule:{measure,minimum,loss,price,count,storage,premium,allowed,values}}
  }
  function problem(s,p,track,samples,requested=''){
   const [a,b]=samples,hard=D.difficulty(s,'questions')==='hard',simple=D.difficulty(s,'questions')==='easy'
   const options=[],recent=s.practice?.topics||[],diff=b.cost-a.cost
   const keys=s.practice?.keys||[]
-  const streak=fn=>keys.length===3&&keys.every(k=>fn(k)===fn(keys[0]))
+  const streak=fn=>keys.length>=2&&fn(keys.at(-1))===fn(keys.at(-2))
   function add(aim,expected,brief,reason){
    const advanced=hard&&jointOffer(s,p,track,samples,aim,expected)
    options.push(advanced||{aim,expected,brief,reason})
@@ -251,7 +272,7 @@ function DairyInquiry(D){
    if(b.quality!==a.quality)add('quality',Number(b.quality>a.quality),'У какого образца выше оценка?','У обычного образца '+a.quality+' из 100, у отборного '+b.quality+' из 100.')
    if(b.life!==a.life)add('life',Number(b.life>a.life),'Какой образец дольше сохранит свежесть?','Обычный хранится '+a.life+' дн., отборный хранится '+b.life+' дн.')
   }else{
-   const strict=streak(k=>k>>1)?!(keys[0]>>1):draw(s,p,(hard?193:41)+track)<.5
+   const strict=streak(k=>k>>1)?!(keys.at(-1)>>1):draw(s,p,(hard?193:41)+track)<.5
    const count=sampleCount(s,p)
    const fee=diff*count
    if(fee>0){
@@ -283,8 +304,13 @@ function DairyInquiry(D){
    const next=pool.filter(x=>x.aim!==id)
    if(next.length)pool=next
   }
+  if(hard&&a.quality===b.quality&&recent.length){
+   const bySkill=id=>['storage','distance'].includes(id)?'life':id
+   const fresh=pool.filter(x=>bySkill(x.aim)!==bySkill(recent.at(-1)))
+   if(fresh.length)pool=fresh
+  }
   const pick=options.find(q=>q.aim===requested)||pool[Math.floor(draw(s,p,52+track)*pool.length)]
-  const first=streak(k=>k&1)?pick.expected^(1-(keys[0]&1)):Number(draw(s,p,48+track)>=.5)
+  const first=streak(k=>k&1)?pick.expected^(1-(keys.at(-1)&1)):Number(draw(s,p,48+track)>=.5)
   const order=[first,1-first]
   return {...pick,order,eligible:options.map(x=>x.aim)}
  }
@@ -298,7 +324,7 @@ function DairyInquiry(D){
   const premium=90+5*((round*7+Math.floor(draw(s,p,129)*21))%21)
   const base=q.samples[0].cost+10*(1+round%7)
   const a={cost:base,quality:84+Math.floor(roll(8)*8),life:3+Math.floor(roll(9)*4)}
-  const b={cost:base+premium,quality:a.quality+(q.aim==='limit'?0:3+Math.floor(roll(10)*5)),life:a.life+1+Math.floor(roll(11)*2)}
+  const b={cost:base+premium,quality:a.quality+(q.aim==='limit'||q.rule?.measure==='premium'?0:3+Math.floor(roll(10)*5)),life:a.life+1+Math.floor(roll(11)*2)}
   if(easy&&roll(5)<.5){
    const key=q.aim
    ;[a[key],b[key]]=[b[key],a[key]]

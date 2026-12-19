@@ -215,6 +215,11 @@ const YardArt=(()=>{
   const rect=center(a)
   b.style.left=rect.x*100/W+'%';b.style.top=rect.y*100/H+'%'
   b.style.width=width*100/W+'%';b.style.height=height*100/H+'%'
+  const tag=b.nextElementSibling
+  if(tag){
+   tag.style.left='clamp(25%, '+rect.x*100/W+'%, 75%)'
+   tag.style.top='max(3px, calc('+(rect.y-height*.42)*100/H+'% - 30px))'
+  }
  }
  function draw(g,image,o,ms,actors=[],love=null){
   const t=o.reduce?0:ms/1000,w=o.sky(t)
@@ -274,6 +279,14 @@ const YardArt=(()=>{
   const canvas=host.querySelector('canvas'),g=canvas.getContext('2d'),actors=[...host.querySelectorAll('.yard-animal')]
   const image=new Image()
   let frame=0,closed=false,previous=-500,love=null,touch=null,painted=false,settled=0
+  let marking=0
+  function locate(id){
+   clearTimeout(marking)
+   const i=o.cows.findIndex(c=>id===c.id)
+   actors.forEach((b,j)=>b.classList.toggle('located',i===j))
+   if(actors[i])marking=setTimeout(()=>actors[i].classList.remove('located'),3200)
+  }
+  if(o.focus!=null)locate(o.focus)
   let drawing=false,skipTouch=false,rate=o.cows.length>8?48:38,heavy=0
   const ask=()=>{if(!closed&&!frame&&!document.hidden)frame=requestAnimationFrame(render)}
   function render(ms){
@@ -302,7 +315,7 @@ const YardArt=(()=>{
    if(touch.distance>max(18,rect.width*.28)&&!drawing){
     drawing=true;skipTouch=true
     love={at:performance.now(),id:touch.id}
-    o.pet(touch.id);ask()
+    locate(touch.id);o.pet(touch.id);ask()
     if(o.reduce){clearTimeout(settled);settled=setTimeout(ask,2290)}
    }
   }
@@ -325,7 +338,7 @@ const YardArt=(()=>{
   image.src=o.src
   ask()
   close=()=>{
-   closed=true;cancelAnimationFrame(frame);clearTimeout(settled)
+   closed=true;cancelAnimationFrame(frame);clearTimeout(settled);clearTimeout(marking)
    window.removeEventListener('resize',wake);document.removeEventListener('visibilitychange',wake)
    for(const k in handlers)host.removeEventListener(k,handlers[k])
    host.removeEventListener('click',clicked,true)

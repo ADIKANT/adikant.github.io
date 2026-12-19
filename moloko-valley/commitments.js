@@ -25,7 +25,8 @@ function DairyCommitments(D){
   const second=D.plan(v,other,1,false)
   if(second.why)return {why:D.products[other].name+'. '+second.why}
   if(commit){D.produce(s,p,1,select);D.produce(s,other,1,false)}
-  return {first,second,litres:first.litres+second.litres,fee:first.fee+second.fee,finish:second.finish,after:second.after}
+  const arriving=D.sum(s.jobs,j=>j.kind==='boxes'&&j.end+(j.type==='make'?10:0)<=second.finish?j.qty:0)
+  return {first,second,stock:D.boxes(s)+arriving+2,litres:first.litres+second.litres,fee:first.fee+second.fee,finish:second.finish,after:second.after}
  }
  const mixedBatch=(s,p,other,select)=>!twoProducts(s,p,other,select,true).why
  function previewUse(s,action,params=[]){
@@ -42,6 +43,31 @@ function DairyCommitments(D){
   const after={...s,today:{...s.today},supplies:JSON.parse(JSON.stringify(s.supplies)),log:[],lots:s.lots.map(l=>({...l})),jobs:s.jobs.slice()}
   if(s.editions)after.editions=JSON.parse(JSON.stringify(s.editions))
   return D.produce(after,p,n,select)&&!regressions(coverage(s),coverage(after)).length
+ }
+ // All quotes use the lots, cooling and routes at the actual warehouse arrival.
+ // Only the quote sees extra cash. No orders or funds are committed by a preview.
+ function batchTrip(s,p,n,select=false,target){
+  if(!D.adult(s)||!s.orders.some(o=>o.p===p&&!o.trial))return null
+  const plan=D.plan(s,p,n,select)
+  if(plan.why||plan.finish>=840*s.day)return null
+  const v=JSON.parse(JSON.stringify(s))
+  if(!D.produce(v,p,n,select))return null
+  const left=v.cash
+  if(!D.advance(v,plan.finish-D.now(v)))return null
+  const free=v.cash
+  const quote={...v,cash:Number.MAX_SAFE_INTEGER}
+  const orders=v.orders.filter(o=>!o.trial&&o.p===p).sort((a,b)=>Number(b.id===target)-Number(a.id===target)||Number(b.accepted)-Number(a.accepted)||a.until-b.until||a.id-b.id)
+  const first=orders.find(o=>(!target||target===o.id)&&!D.delivery(quote,o).why)
+  if(!first)return null
+  const trip=D.delivery(quote,first)
+  let joint=null
+  for(const other of orders){
+   if(other.id===first.id)continue
+   const q=D.bestTour(quote,[first.id,other.id])
+   if(q&&!q.misses&&(!joint||q.freight<joint.freight))joint=q
+  }
+  return {id:first.id,store:first.store,left,free,freight:trip.freight,missing:Math.max(0,trip.freight-free),
+    joint:joint?{fee:joint.freight,ids:joint.ids,missing:Math.max(0,joint.freight-free)}:null}
  }
  function compareBatch(s,p,n){
   const standard=D.plan(s,p,n,false),special=D.plan(s,p,n,true)
@@ -207,6 +233,6 @@ function DairyCommitments(D){
   return {...best,risk}
  }
 
- return {orderWindow,firstRoad,promiseWindow,urgentOrder,sharedPlan,coverage,regressions,previewUse,protects,compareBatch,saleCost,twoProducts,mixedBatch}
+ return {batchTrip,orderWindow,firstRoad,promiseWindow,urgentOrder,sharedPlan,coverage,regressions,previewUse,protects,compareBatch,saleCost,twoProducts,mixedBatch}
 }
 if(typeof module!=='undefined')module.exports=DairyCommitments

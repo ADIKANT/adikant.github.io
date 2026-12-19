@@ -140,7 +140,7 @@ const mixName=(p,i)=>i===2?'Упаковка':flavors[p][i]
 const mixTarget=(p,parts,i)=>shapeLabels(p,i)[parts[i]]
 function blendTip(p,b){
  const i=b.diff.findIndex(v=>v!==0)
- if(i===-1)return 'Все совпало! '+(D.expert(s)?'Для запуска нужны две разные пробы.':'Можно сохранить образец.')
+ if(i===-1)return 'Все совпало! Можно сохранить образец и выбрать его для выпуска.'
  if(i===2)return 'Ориентир на крышке. Нужна упаковка "'+wrapLabels[b.aim]+'".'
  const text=D.expert(s)?(b.diff[i]>0?'чуть меньше':'чуть больше'):'нужно "'+mixTarget(p,D.blendParts(b.target),i)+'"'
  return mixName(p,i)+', '+text+'.'
@@ -180,17 +180,18 @@ function mixPanel(p,code,index){
 function comparePanel(p,codes){
  const columns=codes.map((code,i)=>{
   const b=D.blendStats(s,p,code),q=blendQuote(p,code)
-  const go=b.acceptable&&(!D.expert(s)||codes.length>1)
+  const go=b.acceptable
   return '<div class="vial">'+labGlass(p,code,'sample'+i,'Проба '+testVials[i])+
    flag(b.exact?'Точно!':b.acceptable?'Подходит':'Доработать',b.acceptable?'':'yellow')+
    '<b>'+rub(q.fee)+' · '+days(q.life)+'</b>'+
    small(b.exact?'Совпадает с письмом':blendTip(p,b))+
    (go?mainBtn('sampleReview:'+i,'Выбрать '+testVials[i]):'')+btn('sampleEdit:'+i,'Изменить','link')+'</div>'
  }).join('')
- const next=codes.length===1?'<div class="vial empty-sample">'+img('lab')+'<b>Проба Б</b>'+small(D.junior(s)?'Измени один шаг. Что поменяется?':'Измените одно свойство и сравните образцы.')+btn('sampleEdit:1','Смешать Б')+'</div>':''
+ const exact=codes.length===1&&D.blendStats(s,p,codes[0]).exact
+ const next=codes.length===1&&!exact?'<div class="vial empty-sample">'+img('lab')+'<b>Проба Б</b>'+small(D.junior(s)?'Измени один шаг. Что поменяется?':'Измените одно свойство и сравните образцы.')+btn('sampleEdit:1','Смешать Б')+'</div>':''
  return {body:'<div class="sample-pair">'+columns+next+'</div>'+
   small('Сравниваем плату за розлив одного ящика и срок хранения. Утром придет новое письмо, а эти пробы освободят место следующей паре.')+
-  (D.expert(s)&&codes.length===1?note('Для заказа сравните две разные пробы. Магазин примет только точное совпадение.'):''),
+  (exact?small('Образец совпал с письмом. Вторую пробу можно пропустить.')+link('sampleEdit:1','Сравнить с другой упаковкой'):D.expert(s)&&codes.length===1?note('Магазин просит точное совпадение. Измените первую пробу или смешайте вторую.'):''),
   bar:btn('benchStep:letter','К письму')+(D.kitchenPair(s,p,true)?btn('benchStep:guided','Задание магазина'):btn('back','Назад'))}
 }
 
@@ -244,7 +245,7 @@ function kitchenPage({p,code,index,stage,argument,feedback}){
   const goal=['Розлив до '+rub(q.fee)+' за ящик','Яркая крышка с сердцем','Хранение от '+days(q.life)][j.aim]
   panel={body:'<div class="bench-letter"><div class="blend-name">'+glass(p,j.target,'shop')+
     '<div><b>'+letter[0]+'</b>'+small('Письмо до конца дня')+'</div></div><p>'+letter[1]+'</p><strong>'+goal+'</strong>'+small('Купим один ящик за <span class="offer-sum">'+rub(D.briefPrice(s,p))+'</span>. Заберем сами.')+'</div>'+
-    tip(flavors[p][2])+small('Смешайте пробу по картинке. '+(D.expert(s)?'Сравните две пробы и добейтесь точного совпадения. ':'Вторую пробу можно сделать для сравнения. ')+
+    tip(flavors[p][2])+small('Смешайте пробу по картинке. '+(D.expert(s)?'Для заказа достаточно одной точной пробы. ':'Вторую пробу можно сделать для сравнения. ')+
     'Деньги и молоко понадобятся только при запуске.')+
     details('Памятка технолога',small('В игре простая упаковка снижает расходы, яркая дает +2 к качеству, защитная добавляет день хранения. За точное совпадение еще +2 к качеству. Параметры и сроки условные.'),
      link('workshop:'+p,'Как делают этот продукт')),
@@ -270,7 +271,7 @@ function kitchenPrompt({p,code,index,stage,feedback,argument}){
  }
  if(stage==='mix')return mixingCue(p,D.blendStats(s,p,code),codes.includes(code))
  if(stage==='compare'&&codes.length){
-  if(D.expert(s)&&codes.length===1)return 'Для заказа сравните две разные пробы. Магазин примет только точное совпадение.'
+  if(D.expert(s)&&codes.length===1&&!D.blendStats(s,p,codes[0]).exact)return 'Измените пробу. Магазин просит точное совпадение.'
   if(!codes.some(c=>D.blendStats(s,p,c).acceptable))return 'Сравните свой образец с пожеланием покупателя. Измените один шаг.'
   return 'Выберите подходящую пробу. До оплаты можно вернуться к письму.'
  }
@@ -284,7 +285,7 @@ function kitchenVoice(){
  }
  if(stage==='compare'){
   const accepted=codes.some(c=>D.blendStats(s,p,c).acceptable)
-  if(codes.length===1&&D.expert(s))return 'experiments'
+  if(!accepted&&codes.length===1&&D.expert(s))return 'experiments'
   if(!accepted)return codes.length===2?'sampleAgain':'labMore'
   return codes.length===2?'labTaste':'sampleGood'
  }
@@ -333,7 +334,8 @@ function kitchenAction(id,a,b,approved=false){
  if(id==='benchStep'&&(['letter','compare'].includes(a)))return update({stage:a},false)
  if(id==='sampleEdit'&&[0,1].includes(k)&&k<=codes.length){
   const target=D.shopBrief(s,p).target
-  const initial=codes[k]??codes[0]??(target===13?3:13)
+  const experiment=k===1&&codes[0]===target?D.mixPart(target,2,D.blendParts(target)[2]===2?0:2):null
+  const initial=codes[k]??experiment??codes[0]??(target===13?3:13)
   return update({index:k,code:initial,stage:'mix',edited:false},false)
  }
  if(id==='mixPart'&&stage==='mix'){
@@ -353,6 +355,6 @@ function kitchenAction(id,a,b,approved=false){
   const started=s.recipes.includes(p)
   while(['workshop','lab','factory'].includes(historyStack.at(-1)?.id))historyStack.pop()
   show(started?'factory':'lab',{p,n:1},true)
-  toast(started?'Ваш рецепт готов к выпуску!':'Опыт начат. Результат в день '+s.research.ready,'lab')
+  if(!started)toast('Опыт начат. Результат в день '+s.research.ready,'lab')
  }
 }

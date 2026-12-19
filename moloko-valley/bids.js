@@ -90,6 +90,10 @@ function DairyBids(D){
    needed?'Не хватает свободного молока':'Проверьте качество, деньги и очередь в цехе'
   return {...out,possible:own.n,withBuy:best.n,quality:best.quality,extra:best===own?0:a.cost,why}
  }
+ function reserveText(q){
+  if(!q?.risk)return ''
+  return 'Свободно '+q.free+' л из нужных '+q.needed+' л. Для розлива сейчас придется взять '+q.risk+' л из резерва на другие заказы ('+q.reserved+' л).'+(q.affected?' В очереди '+q.affected+'.':'')
+ }
  function bidQuote(s,p,qty,select=false,info=bidInfo(s,p)){
   const b=D.shops[info.store],q=D.saleCost(s,p,qty,select,b.standard)
   const forecast=bidForecast(s,p,qty,b.id,select)
@@ -98,7 +102,7 @@ function DairyBids(D){
   const due=D.promises(s).find(r=>r.left)
   forecast.lag=D.payment({store:b.id})
   forecast.payDay=s.day+1+forecast.lag
-  return {...q,forecast,risk,affected:risk&&due?D.shops[due.o.store].name:'',fine:D.penalty({unit:info.price,q:qty})}
+  return {...q,forecast,risk,reserved,free:Math.max(0,D.raw(s)-reserved),needed:q.missing*D.products[p].raw,affected:risk&&due?D.shops[due.o.store].name:'',fine:D.penalty({unit:info.price,q:qty})}
  }
  const criteria={price:'цена',fresh:'качество и готовность партии',quality:'качество',trust:'надежность',size:'опыт крупных поставок'}
  function merit(key,ratio,grade,reputation,stock,history,relation){
@@ -204,6 +208,6 @@ function DairyBids(D){
   }
   return true
  }
- return {openingBid,rateBid,bidInfo,bidQuote,bidPlan,bidForecast,bidMatch,criteria,negotiate}
+ return {openingBid,rateBid,bidInfo,bidQuote,reserveText,bidPlan,bidForecast,bidMatch,criteria,negotiate}
 }
 if(typeof module!=='undefined')module.exports=DairyBids

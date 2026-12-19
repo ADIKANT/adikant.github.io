@@ -136,14 +136,17 @@ function clubPage({offer,product}){
    plan.active?note(plan.today?'Пока день идет в зачет. Проверим условия при закрытии.':plan.reason):'',
    plan.marks.length?small((plan.marks.length===1?'Зачтен день ':'Зачтены дни ')+plan.marks.join(', ')+'.'):'',
    earned?line('market',shop,call.why||'Выбрать продукт для заказа',call.why?'':'clubCall:'+key,flag('Побед '+earned)):'',
+   plan.next&&!plan.active&&!plan.lock?small('В этом сезоне не хватит времени. Можно начать в день '+plan.next+'.'):'',
+   plan.next&&s.club?.start<=s.day?(plan.queued?btn('nextClub:off','Отменить старт в день '+plan.next):btn('nextClub:'+key,'Начать в день '+plan.next)):'',
    plan.active&&!plan.won?group(btn('selectClub:off','Пауза'),btn(key==='care'?'farm':key==='pair'?'tour':'orders',key==='care'?'К стаду':key==='pair'?'Развозка':'Заказы')):
-    plan.won?'':plan.lock?small(plan.lock):btn('selectClub:'+key,a?'Сменить цель':'Выбрать цель'))
+    plan.won?'':plan.lock?small(plan.lock):btn('selectClub:'+key,plan.start>s.day?'Начать в день '+plan.start:a?'Сменить цель':'Выбрать цель'))
  })
  return sheet('Постоянные покупатели','trophy',note('Участие добровольное. Вечером проверяем одну выбранную цель. Смена цели и пауза сохраняют отметки до конца сезона. За пропуск нет штрафа. Открытые магазины останутся с вами.')+
   list.join(''),btn('back','Назад')+mainBtn('close','К игре'))
 }
 function clubAction(id,a){
  if(view.id!=='clubPage')return
+ if(id==='nextClub'&&D.nextClub(s,a))return refresh(a==='off'?'Старт отменен.':D.clubRules[a].name+'. Начнем в день '+(s.club.until+1)+'.','trophy')
  if(id==='selectClub'&&D.chooseClub(s,a))return refresh(a==='off'?'Отметки сохранены.':D.clubRules[a].name+'. Цель выбрана.','trophy')
  if(id==='clubBack')return update({offer:null},false)
  if(id==='clubCall'&&s.regulars?.[a])return update({offer:a,product:defaultProduct()},false)

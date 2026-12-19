@@ -81,8 +81,8 @@ const DairyDispatch=E=>{
    valid.find(q=>(!mode||q.mode===mode)&&(!route||q.route===route))||shipInfo(s,o,mode,route)
   const bonus=(key,value)=>{
    const preview={...s,today:{...s.today,[key]:{...s.today[key],[o.id]:value}}}
-   const q=freight(preview,o,chosen.mode,chosen.route)
-   return {saving:chosen.freight-q.freight,faster:chosen.minutes-q.minutes}
+   const q=shipInfo(preview,o,chosen.mode,chosen.route)
+   return {saving:chosen.freight-q.freight,faster:chosen.minutes-q.minutes,quality:q.quality,gain:q.quality-chosen.quality,why:q.why,end:q.end}
   }
   return {...chosen,modes,best,trained,loadPerk:bonus('load',100),drivePerk:bonus('drive',{route:chosen.route,score:100})}
  }

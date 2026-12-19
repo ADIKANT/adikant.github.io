@@ -461,7 +461,7 @@ function comfort(g,p,act,t,touch){
  const direct=touch.direct,x=direct?touch.x:-12.2+8.9*sin(age*4.63)
  const y=direct?touch.y:-46.44+4.5*cos(age*4.63)
  const body=touch.zone!=='head'&&x>=-41&&x<=11&&y<-27&&y>-66
- if(body&&!act.still){
+ if(body&&moving&&!act.still){
   const sway=direct ? .12*sin(7*t):.16*cos(age*4.63)
   const follow=direct&&!moving?ramp(age/.53)*strength:0
   const u=clamp(x+6.12*follow*sin(age*4.32),-38,6.7)
@@ -612,13 +612,13 @@ function mount(host,cow,options={}){
  canvas.setAttribute('aria-label',(cow.name||'Корова')+(options.milked?' после дойки':options.fed?' за завтраком':' в коровнике'))
  host.appendChild(canvas)
  const still=!!options.reduce
- const previous=options.pet&&handoff?.id===cow.id&&Date.now()-handoff.time<1250?handoff:null
+ const previous=!options.calm&&options.pet&&handoff?.id===cow.id&&Date.now()-handoff.time<1250?handoff:null
  handoff=null
  const v=live={canvas,backing,cow,win,still,frame:0,time:0,cared:!!options.pet,
   g:canvas.getContext('2d'),fed:!!options.fed,milked:!!options.milked,
   light:lighting(options.climate),cleanup:[],image:new win.Image(),ready:false,
   aim:{x:32,y:-53,targetX:32,targetY:-53,mix:0,to:0},touch:{x:previous?.x??-11,y:previous?.y??-48,
-   direct:!!previous,zone:previous?.zone,hold:false,at:options.pet?(previous?-.22:0):-100}}
+   direct:!!previous,zone:previous?.zone,hold:false,at:options.pet&&!options.calm?(previous?-.22:0):-100}}
  const listen=(target,event,fn)=>{
   target.addEventListener(event,fn)
   v.cleanup.push(()=>target.removeEventListener(event,fn))

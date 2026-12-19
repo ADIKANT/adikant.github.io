@@ -63,7 +63,7 @@ function about(){
  return sheet('Молочная долина','cow',
   strip('pasture')+'<h2>От первой коровы до своего завода</h2><p>Ухаживайте за стадом, создавайте новые вкусы и везите свежие продукты в магазины. У каждого покупателя свои привычки, а у каждой коровы свой характер.</p>'+
   tip('Я Аня, ваша соседка. Помогу обустроить ферму и выполнить первый заказ.')+
-  btn('replayIntro',icon('play')+' Путь молока · вступление')+small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.9.0.'),
+  btn('replayIntro',icon('play')+' Путь молока')+small('Неофициальная игра по мотивам брендов "Логики молока". Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.10.0.'),
   btn('river','Испытание «Ливень»')+mainBtn('close','Понятно'))
 }
 function slots({replaceMode}){
@@ -144,7 +144,8 @@ function chooseBreed(b,coat,available,prefix){
 function firstCow(){
  if(draft.play==='junior')previewArt('stickers')
  return sheet('Кто поселится на ферме?','cow',chooseBreed(draft.breed,draft.coat,[0,1,2],'choose')+
- nicknameInput(draft.cow),mainBtn('startFarm',draft.play==='junior'?icon('heart')+' Заселить бесплатно':'Заселить бесплатно'),'Новая ферма · 2 из 2')
+ nicknameInput(draft.cow)+(draft.play==='junior'?details('Моя ферма',fieldInput('farmname','Как назовем ферму?',draft.name),small('Коровник в подарок. Уже есть 80 кг сена и 2 400 ₽.')):''),
+ mainBtn('startFarm',draft.play==='junior'?icon('heart')+' Заселить бесплатно':'Заселить бесплатно'),draft.play==='junior'?'Коровник в подарок':'Новая ферма, шаг 2 из 2')
 }
 // Snapshot the live clock even between the half-hour autosaves. Both
 // export paths use the same round-trip check as a file import.
@@ -198,6 +199,7 @@ $('#importFarm').addEventListener('change',async e=>{
  }catch{toast('Не удалось открыть сохранение. Выберите JSON-файл игры.','journal',true)}
 })
 function enterFarm(i,initial=null,replace=false,creating=false){
+ journey=null;locatedCow=null
  const v=initial||vault.records[i]?.state
  if(!v)return
  closePanel(true)
@@ -225,6 +227,7 @@ function enterFarm(i,initial=null,replace=false,creating=false){
  else if(!initial)toast('С возвращением! '+guideStep().title+'. Сводка в профиле фермы.','shed')
 }
 function leaveFarm(){
+ journey=null
  closePanel(true);resetCues();Valley.suspend?.();mapScreen.hidden=true;home.hidden=false
  audioOn=s.sound;ambienceOn=s.ambient
  document.body.classList.remove('reduce','story-open');s=null;currentSlot=-1;cover();butterflies();GameAudio.environment()

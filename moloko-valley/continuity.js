@@ -3,7 +3,16 @@ const levelNames={milk:['Спокойно','Обычно','Сложнее'],ques
 const playName=v=>D.expert(v)?'Эксперт':plays[D.style(v)].age
 const farmLabel=v=>safe(v.name)+', день '+v.day+', '+playName(v)
 const levelLabel=(v,key)=>levelNames[key][D.challengeLevels.indexOf(D.difficulty(v,key))]
-const activitySummary=v=>'Дойка "'+levelLabel(v,'milk')+'", вопросы "'+levelLabel(v,'questions')+'".'
+const activityNamesShort={milk:'Дойка',questions:'Вопросы'}
+const activitySummary=v=>Object.entries(activityNamesShort).map(([k,name])=>name+' "'+levelLabel(v,k)+'"'+(v.challenge?.[k]?' (закреплено)':'')).join('. ')+'.'
+function pinnedSettings(){
+ return Object.keys(activityNamesShort).filter(k=>s.challenge?.[k]).map(k=>
+  row('<span>'+activityNamesShort[k]+'. '+levelLabel(s,k)+' (закреплено)</span>',btn('challenge:'+k+':auto','По режиму','link',false,activityNamesShort[k]+'. Вернуть уровень по режиму'))).join('')
+}
+function newLevels(next){
+ return Object.entries(activityNamesShort).map(([k,name])=>small(name+'. '+(s.challenge?.[k]?'Останется "'+levelLabel(s,k)+'". Вы закрепили этот уровень.':
+  levelLabel(s,k)+' → '+levelLabel(next,k)+'. По режиму фермы.'))).join('')
+}
 let changingFarm=false
 function progressText(i){
  const t=vault.status(i)
@@ -101,8 +110,8 @@ function changeMode(){
   (view.saveProblem&&!locked?note(safe(view.saveProblem),'warn'):'')+
   hero('cow',farmLabel(s),plural(s.cows.length,'корова','коровы','коров')+', '+rub(s.cash),plural(s.orders.length,'заказ','заказа','заказов')+'. '+plural(s.recipes.length,'рецепт','рецепта','рецептов')+'.')+
   note('Стадо, постройки, запасы, деньги, опыт, заказы и работы сохранятся. День и время останутся прежними.')+
-  card('<h3>Что изменится</h3>',small(mode==='expert'?'Вы выбираете тариф и время розлива. На кухне сравните две пробы и объясните свой выбор.':'Для новых смен действует обычная цена. На кухне достаточно одной подходящей пробы.'),
-   small(activitySummary(next)+' Оба уровня можно менять отдельно.'),
+  card('<h3>Что изменится</h3>',small(mode==='expert'?'Вы выберете тариф и время розлива. В письмах покупателей появятся задания на сравнение рецептов.':'Для новых смен действует обычная цена. На кухне достаточно одной подходящей пробы.'),
+   newLevels(next),
    s.today.made?small('Сегодняшний тариф закреплен до вечера. Оплаченные партии сохранят свою цену.'):'',
    mode==='classic'&&s.nextGrid?small('Завтра действует обычная цена. Если вернетесь в режим Эксперт сегодня, вернем выбранный тариф на завтра.'):'')+
   expertExample(next)+

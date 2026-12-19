@@ -58,7 +58,7 @@ const DairyHerd=E=>{
  const feedNeed=(s,animals=s.cows)=>s.pasture?0:sum(animals,c=>c.lastFeed===s.day?0:breeds[c.breed].feed)
  const unmilked=s=>s.pasture?[]:s.cows.filter(c=>c.lastMilk!==s.day&&!(s.movingCow?.day<s.day&&c.id===s.movingCow.id))
  // Finish care already in progress, then give quieter cows a turn. Never
- // reorder the herd on screen, the breeding roster or the stored array.
+ // change the breeding roster or the stored array when sorting the care view.
  function careNext(s){
   const list=unmilked(s).filter(c=>!milkInfo(s,c.id).why)
   const saved=list.find(c=>c.id===E.shift(s).care)
@@ -215,7 +215,11 @@ const DairyHerd=E=>{
   for(const r of a.rows){
    const c=cow(s,r.id)
    if(c.lastFeed!==s.day)feedCow(s,c.id)
-   if(rhythm){s.recentRhythm=rhythm.slice();c.lastRhythm=rhythm.slice()}
+   if(rhythm){
+    const prior=c.rhythms||(c.lastRhythm?[c.lastRhythm]:[])
+    c.rhythms=[...prior,rhythm.slice()].slice(-4)
+    s.recentRhythm=rhythm.slice();c.lastRhythm=rhythm.slice()
+   }
    c.lastMilk=s.day;c.meals=0;c.litres+=r.liters;c.lastYield=r.liters;c.record=Math.max(c.record,r.liters)
    c.quality=r.quality;c.xp+=2+(c.breed===3?1:0)+(score>=65?2:0)+(gold===6?1:0)
    c.trust=clamp(c.trust+Math.round(score*.025),0,100)
@@ -369,7 +373,7 @@ const DairyHerd=E=>{
   if(!validScore(score)||typeof dry!=='boolean')return false
   const a=harvestInfo(s,score),sun=dry?E.dryHayInfo(s):null
   if(a.why||sun?.why)return false
-  book(s,-a.cost,'Заготовка корма');s.today.cut=true;s.today.harvested=a.qty;s.total.supply++;s.xp+=8+Math.round(score/20)
+  book(s,-a.cost,'Заготовка корма','stock');s.today.cut=true;s.today.harvested=a.qty;s.total.supply++;s.xp+=8+Math.round(score/20)
   E.job(s,'feed',a.qty+(dry?' кг · сушка':' кг с поля'),sun?.time??22,{kind:'feed',qty:a.qty,cost:a.cost,quality:sun?.quality??94,origin:'field'})
   return true
  }

@@ -39,8 +39,8 @@ function DairyPower(D){
  // Deadline assumes a hired refrigerated route (or a fixed collection).
  // Use the weather at departure, including any jobs run by staff while waiting.
  function launchWindow(s,p,n,select=false,id=0){
-  const o=id?s.orders.find(o=>o.id===id):s.orders.find(o=>o.festival&&o.p===p)||
-   s.orders.filter(o=>o.accepted).sort((a,b)=>a.until-b.until||a.id-b.id)[0]
+  const o=id?s.orders.find(o=>o.id===id):s.orders.find(o=>o.p===p&&(o.festival||D.breakfastOrder(s,o)))||
+   s.orders.filter(o=>o.accepted&&o.p===p).sort((a,b)=>a.until-b.until||a.id-b.id)[0]
   if(!o)return null
   const c=D.cover(s,o),a=D.plan(s,p,n,select)
   const contributes=p===o.p&&a.quality>=D.standard(o)
@@ -59,7 +59,7 @@ function DairyPower(D){
   const why=a.why||(!c.missing?'':missing&&(a.line<n+missing||a.room<n+missing||a.after<next.litres)?'На остаток заказа проверьте сырье и места на линии.':'')
   const deadline=D.showDeadline(s,o)
   let show=null
-  if(o.festival){
+  if(Number.isFinite(deadline)){
    const earliest=D.firstRoad(s,o,readyBy).arrival
    // A perfect load is an optimistic bound. Quote a trip the player can
    // actually send with the current loading, cash, quality and staff decisions.
@@ -70,7 +70,7 @@ function DairyPower(D){
     const quote=D.delivery(t,o).best
     if(!quote.why&&t.orders.some(x=>x.id===o.id))actual=quote.end
    }
-   show={deadline,earliest,actual,onTime:actual!==null&&actual<deadline}
+   show={deadline,earliest,actual,onTime:actual!==null&&actual<deadline,...(D.breakfastOrder(s,o)?{breakfast:true}:{})}
   }
   return {id:o.id,store:o.store,until:o.until,show,arrival,latest,missing,why,readyBy,slack:last-arrival,trial:!!o.trial,needed:c.missing}
  }
@@ -90,6 +90,7 @@ function DairyPower(D){
  }
  // Compare the actual fee to be paid at each offered start, including stock
  // and rent. Discard options which change the batch or finish on another day.
+ const missesWindow=(s,w)=>w?.show&&!w.show.onTime&&!(w.show.breakfast&&s.today.minutes>=240)
  function cheaperSlot(s,key,p,n,select=false,id=0){
   if(!expert(s)||key==='flat'||!tariffs.includes(key)||s.today.made&&key!==(s.today.grid||'flat'))return null
   const now=tariffInfo(s,key,p,n,select)
@@ -98,10 +99,36 @@ function DairyPower(D){
   for(const m of gridTimes(s)){
    if(m<=now.minute)continue
    const q=gridAhead(s,key,p,n,select,m,id)
-   if(!q||q.why||q.auto||id&&!q.window||q.window?.show&&!q.window.show.onTime||q.window?.slack<0||q.finish>=s.day*840||q.grid.fee>=(best?.fee??now.fee))continue
+   if(!q||q.why||q.auto||id&&!q.window||q.window?.why||missesWindow(s,q.window)||q.window?.slack<0||q.finish>=s.day*840||q.grid.fee>=(best?.fee??now.fee))continue
    best={minute:m,fee:q.grid.fee,save:now.fee-q.grid.fee,finish:q.finish,show:q.window?.show}
   }
   return best
+ }
+ // Compare payable totals, never the change within a single tariff.
+ // Once the first job has been booked, the supplier cannot be switched.
+ function tariffComparison(s,p,n,select=false,id=0){
+  const available=[],later=[]
+  if(!expert(s))return {now:null,later:null}
+  for(const key of (s.today.made?[s.today.grid||'flat']:tariffs)){
+   const v={...s,today:{...s.today,grid:key}}
+   if(tariffQuote(v,key).why)continue
+   const a=D.plan(v,p,n,select)
+   if(!a.grid||a.blocked.some(x=>x.code!=='cash'))continue
+   const w=launchWindow(v,p,n,select,id)
+   const safe=w=>!(id&&!w||w?.why||w?.slack<0||missesWindow(s,w))
+   if(!a.why&&a.finish<s.day*840&&safe(w))available.push({key,minute:a.grid.minute,fee:a.fee,finish:a.finish,show:w?.show})
+   if(key==='flat')continue
+   let best=null
+   for(const m of gridTimes(v)){
+    if(m<=a.grid.minute)continue
+    const q=gridAhead(v,key,p,n,select,m,id)
+    if(!q||q.why||q.auto||!safe(q.window)||q.finish>=s.day*840||best&&q.grid.fee>=best.fee)continue
+    best={key,minute:m,fee:q.grid.fee,finish:q.finish,show:q.window?.show}
+   }
+   if(best)later.push(best)
+  }
+  const min=list=>list.sort((a,b)=>a.fee-b.fee||a.minute-b.minute)[0]||null
+  return {now:min(available),later:min(later),available,laterChoices:later}
  }
  function waitGrid(s,key,p,n,select,minute){
   const q=gridAhead(s,key,p,n,select,minute)
@@ -117,6 +144,6 @@ function DairyPower(D){
    end>839?'Сегодня уже не успеть':sun.rain||after.rain?'На поле мокро':peak<36?'Слишком мало солнца':''
   return {why,time,quality:why?94:94+Math.ceil(peak*.06)}
  }
- return {tariffs,expert,tariffInfo,tariffQuote,setGrid,gridTimes,launchWindow,gridAhead,cheaperSlot,waitGrid,dryHayInfo}
+ return {tariffs,expert,tariffInfo,tariffQuote,setGrid,gridTimes,launchWindow,gridAhead,cheaperSlot,tariffComparison,waitGrid,dryHayInfo}
 }
 if(typeof module!=='undefined')module.exports=DairyPower

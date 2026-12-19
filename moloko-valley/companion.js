@@ -2,6 +2,7 @@
 // story page, never pay a bill, move time on the farm or earn a reward.
 let companionDelay=0,companionToken=0,mapVoiceTimer=0,coverVoiceTimer=0
 function stopCompanion(){
+ cancelMapPrompt()
  clearTimeout(companionDelay)
  companionToken++
 }
@@ -21,7 +22,7 @@ function spokenWorkshop(v){
  if(v.part===1&&v.done<3&&!v.curd&&D.adult(s)&&D.attempts(lessonState(v),v.p)>0)return 'Восстановите пропущенный шаг. Выберите действие для пропуска.'
  if(v.part===1)return v.done===3?'Все готово. Можно продолжать.':v.done?'Какой шаг следующий?':'Какой этап идет первым?'
  if(v.part===2&&v.curd)return 'Из творога можно сделать сырок, а из сыворотки напиток. В лаборатории за опыт ничего не списали.'
- if(v.part===2)return 'Для опыта все есть. Закупку можно пропустить.'
+ if(v.part===2)return 'Для опыта ничего покупать не нужно. Перейдите к сравнению образцов.'
  const q=sampleProblem(v)
  if(v.part===3)return v.drill?.checked?q.reason:q.brief
  return q.reason+' Можно завершить без оплаты или проверить условия исследования.'
@@ -350,9 +351,9 @@ function countToThree(page,id){
  const a=s.booklet
  const filled=panel.querySelectorAll('.toy-box .play-object')[+id.slice(-1)]
  filled?.classList.add('just-filled')
- if(!D.narrates(s)||!audioOn)return
+ if(!D.narrates(s)||!audioOn||s.day>1||a.n!==1)return
  const k=(page==='milk'?'count':a.p?'cup':'bottle')+(a.n===1?'Next':'Last')
- afterStory(()=>readForKids(k,'speak:'+bookCard(s).voice),GameAudio.reading()?3300:1900)
+ afterStory(()=>readForKids(k,'speak:'+bookCard(s).voice),4000)
 }
 function fruitFor(p){return ({1:'strawberry',10:'peach',11:'cherry'})[p]}
 // A transparent vessel, its fill and its lid are independent. The number in
@@ -453,7 +454,7 @@ function juniorShop(breed,coat,name){
  const r=D.breeds[breed],left=s.cash-selected.price,food=D.feedNeed(s)+r.feed
  return sheet('Ярмарка буренок','cow',
   '<div class="fair-list">'+cards+'</div>'+
-  small(breedAdvice(breed))+(selected.why?whyNote(selected.why):row('<b>'+r.name+'</b>','<b>Останется '+rub(left)+'</b>'))+
+  small(breedAdvice(breed)+' Больше всего любит '+treatCase(D.purchaseInfo(s,breed).favorite)+'.')+(selected.why?whyNote(selected.why):row('<b>'+r.name+'</b>','<b>Останется '+rub(left)+'</b>'))+
   metrics(['Молоко',r.yieldL+' л'],['Жирность',num(r.fat)+'%'],['Корм',r.feed+' кг'])+
   small('Любимое угощение '+treatCase(selected.favorite)+'.')+
   (!selected.why?small('На все стадо нужно '+food+' кг корма. В запасе '+num(s.feed)+' кг.'):'')+
@@ -550,7 +551,7 @@ function workshopCue(v,cue){
  if(part===0)return found?cue('labNext'):cue(curd?'curd':'food'+p,'[data-act="labPick:0"]')
  if(part===1)return done===3?cue('labNext'):cue(labActions[curd?12:p][done],'[data-act="labStep:'+done+'"]')
  if(curd)return cue('juniorBack')
- if(part===2)return cue('labShops')
+ if(part===2)return cue('labNext')
  const recipe=sampleProblem(v)
  if(part===3){
   if(sample===-1)return cue(recipe.expected===-1?'labTie':({cost:'labPrice',life:'labLife',quality:'labQuality'})[recipe.aim],'.samples')

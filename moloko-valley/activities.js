@@ -1,7 +1,7 @@
 // A minigame is an optional, cancellable view. Only completion commits the real transaction.
 const activityNames={feed:'Завтрак',milk:'Доение',mill:'Мельница',load:'Погрузка',drive:'За рулем',trade:'Переговоры',lab:'Новый вкус'}
 const activityPics={feed:'hay',milk:'milk',mill:'mill',load:'cargo',drive:'truck',trade:'market',lab:'lab'}
-function beginRound(kind,id,easy=false){
+function beginRound(kind,id,easy=false,repeatTaste=null){
  if(!Object.hasOwn(activityNames,kind))return
  const check=kind==='milk'&&id===0
  if(check&&!D.calibration(s))return
@@ -16,13 +16,16 @@ function beginRound(kind,id,easy=false){
  const costTable=kind==='trade'?Array.from({length:bid.q+1},(_,n)=>n?D.bidQuote(s,p,n,!!v.select,bid):null):null
  const machine=s.buildings.barn>=2
  const tour=kind==='load'&&v.id==='tour'?D.loadingTask(s,v.ids,v.route):null
- const context={machine,check,tour,select:!!v.select,priority:buyer.priority,fine:(unit,q)=>D.penalty({unit,q}),tastes:s.practice?.tastes,blend:s.practice?.blend,questionLevel:D.difficulty(s,'questions'),milkLevel:D.difficulty(s,'milk'),requested:cow?D.treatToday(s,cow):null,adult:D.adult(s),
+ const breakfast=D.breakfastOrder(s,o)&&s.today.minutes<240
+ const context={expert:D.expert(s),machine,check,tour,select:!!v.select,priority:buyer.priority,fine:(unit,q)=>D.penalty({unit,q}),tastes:s.practice?.tastes,blend:s.practice?.blend,questionLevel:D.difficulty(s,'questions'),milkLevel:D.difficulty(s,'milk'),requested:cow?D.treatToday(s,cow):null,adult:D.adult(s),
    recentRhythm:kind==='milk'?(check?s.checkRhythm:s.recentRhythm):undefined,
    fullTank:kind==='milk'&&!check&&D.milkInfo(s,id,100,6).excess>0,
    untimed:D.difficulty(s,'milk')==='easy',helper:D.junior(s)&&s.guide,picture:showPicture,washing:cleanHands,point:D.pointsOut(s),guideVoice:roundVoice,teachMilk:s.guide&&!s.lessons.includes(machine?'milkMachine':'milkHand'),seed:s.seed,day:s.day,weather:D.sky(s),sky:t=>D.sky(s,t),yard:asset('yard-seasons'),journey:asset(TripArt.routeFile(D.sky(s),!!window.navigator?.connection?.saveData)),cow,reduced:reduced(),sound,
-   standard:o?D.standard(o):0,timeLeft:o?o.until*840-1-D.now(s):undefined,
-   price:bid.price,minUnit:bid.minUnit,quantity:o?.q??bid.q,costTable,product,buyer:buyer.name,
+   standard:o?D.standard(o):0,deadline:o?(o.festival?'Показ':breakfast?'Завтрак':buyer.name):'',
+   timeLeft:o?(o.festival||breakfast?D.showDeadline(s,o):o.until*840)-1-D.now(s):undefined,
+   price:bid.price,minUnit:bid.minUnit,quantity:o?.q??bid.q,costTable,reserveText:D.reserveText,product,buyer:buyer.name,
    roadIcon:r=>roadPic(r,D.roadImpact(s)>1.005),motor:motion=>GameAudio.motor(motion),route,routeLocked:false,rates,mode,bridge:D.district(s,0),intro:s.day===1,quickFeed:!!cow?.breakfast}
+ if(kind==='lab'&&repeatTaste)Object.assign(context,repeatTaste)
  activity={kind,id,p,mode,route,tech,context,sample:v.id==='workshop'?v.sample:undefined,workshop:v.id==='workshop'?v:null}
  if(easy)return finishRound(activity,kind==='trade'?D.openingBid(s,p,context.select,bid):{score:0,unit:bid.price,qty:bid.q,route},true)
  show('mini')
@@ -40,7 +43,7 @@ function roundVoice(key,step,repeat=false){
  if(!speaker)return
  const change=speaker.dataset.act!=='speak:'+key
  if(change){
-  GameAudio.stopVoice()
+  stopCompanion();GameAudio.stopVoice()
   speaker.dataset.act='speak:'+key
  }
  if(!D.narrates(s))return
@@ -56,8 +59,11 @@ function roundVoice(key,step,repeat=false){
    const swift=before!==undefined&&at-activity.lastPrompt<1600&&!repeat
    activity.lastPrompt=at
    spoken.add(key)
-   if(repeat||swift||step.startsWith('hand-')&&step!=='hand-0')afterStory(()=>autoRead(key),repeat?600:swift?1150:790)
-   else autoRead(key)
+   // Keep the speaker available on demand after the first pair.
+   if(!repeat&&(step.startsWith('hand-')&&!['hand-0','hand-1'].includes(step)||step.startsWith('pulse-')&&activity.beganPulse))return
+   if(step.startsWith('pulse-')||step==='begin-pulse')activity.beganPulse=true
+   const wait=repeat?600:swift?1150:step.startsWith('hand-')&&step!=='hand-0'?790:250
+   afterStory(()=>autoRead(key),wait)
   }
  }else if(change&&!spoken.has(key)){spoken.add(key);autoRead(key)}
 }
@@ -119,7 +125,7 @@ function finishRound(a,r,easy=false,ending=null){
   a.goldLitres=goldLitres
   ok=D.milk(s,id,score,gold,r.rhythm);const own=c.lastYield
   if(ok&&!easy&&activity===null){const key=s.buildings.barn>=2?'milkMachine':'milkHand';if(!s.lessons.includes(key))s.lessons.push(key)}
-  title='Надоили '+own+' л'
+  title=(D.junior(s)?'Собрали ':'Надоили ')+own+' л'
   const extra=own-basic.qty
   const rhythm=extra-goldLitres
   const bonus=[rhythm>0?'за ритм +'+rhythm+' л':'',goldLitres>0?'за золото +'+goldLitres+' л':''].filter(Boolean).join(', ')
@@ -127,7 +133,7 @@ function finishRound(a,r,easy=false,ending=null){
   const golden=(row.capped?' Достигнут предел множителя 1,58.':'')+
    (gold&&!goldLitres&&!yieldInfo.excess?' После округления золотые попадания пока не добавили целого литра.':'')+
    (gold===6?' За шесть попаданий в центр корова получила еще один балл опыта.':'')
-  detail='Качество '+c.quality+' из 100. Опыт фермы +'+(s.xp-xp)+', опыт коровы +'+(c.xp-skill)+'. '+(bonus?'Было бы '+basic.qty+' л, '+bonus+'.':'')+golden+(yieldInfo.excess?' В танке не хватило места для '+yieldInfo.excess+' л.':'')+' Молоковоз готов к рейсу.'
+  detail=milkProgress()+' Качество '+c.quality+' из 100. Опыт фермы +'+(s.xp-xp)+', опыт коровы +'+(c.xp-skill)+'. '+(bonus?'Было бы '+basic.qty+' л, '+bonus+'.':'')+golden+(yieldInfo.excess?' В танке не хватило места для '+yieldInfo.excess+' л.':'')+' Молоковоз готов к рейсу.'
   if(D.feedNeed(s))detail+=' Осталось дать '+D.feedNeed(s)+' кг корма. В запасе '+s.feed+' кг.'
   label='К молоковозу';where='farm';float='+'+own+' л'
   if(D.herdHelp(s).helper&&D.unmilked(s).length){next='farm';label='К остальным коровам'}
@@ -135,8 +141,10 @@ function finishRound(a,r,easy=false,ending=null){
  }
  case 'mill':{
   const a=D.harvestInfo(s,score),base=D.harvestInfo(s).qty
+  const left=s.feed+D.forageBudget(s).inbound-D.feedNeed(s)
   ok=D.harvest(s,score);title='Заготовили '+a.qty+' кг'
-  detail='Мельница добавила '+(a.qty-base)+' кг. Трактор везет корм в коровник.'
+  const balance=n=>left+n>=0?'останется '+(left+n)+' кг':'не хватит '+(-left-n)+' кг'
+  detail='Мельница добавила '+(a.qty-base)+' кг. После доставки и завтрака '+balance(a.qty)+'. Без помола '+balance(base)+'.'
   label='К трактору';where='field';float='+'+a.qty+' кг'
   break
  }
@@ -167,7 +175,7 @@ function finishRound(a,r,easy=false,ending=null){
   const best=Math.max(score,old?.best||0)
   if(old){
    const prior=historyStack.pop()
-   view={...prior,...old,best,taste:r.taste,lastRating:score,lastMix:r.summary,tasteSaved:D.finishTasting(s,r.taste,r.blend)}
+   view={...prior,...old,best,taste:r.taste,lastRating:score,lastMix:r.summary,tasteContext:{tastes:a.context.tastes?.slice(),blend:a.context.blend,questionLevel:a.context.questionLevel},blendReview:{cost:r.cost,base:r.base,fits:r.fits,minimum:r.minimum,budget:r.budget},tasteSaved:D.finishTasting(s,r.taste,r.blend)}
    if(view.lesson)D.reviewLesson(s,view,view.lesson.question,studyScore(view,view.lesson.question))
    vault.save(currentSlot,s);return render()
   }
@@ -176,9 +184,11 @@ function finishRound(a,r,easy=false,ending=null){
  case 'trade':{
   ok=D.negotiate(s,p,r.unit,r.qty,score,a.context.select)
   const b=s.today.bid
+  pic='p'+p
+  ending=null
   if(ok)score=b.score
   title=b?.won?'Заказ принят':!r.qty?'Без сделки':b?.open?'Магазин отложил заказ':'Выбрали другого поставщика'
-  detail=b?.won?stores(b.store).name+' ждет '+plural(b.qty)+' по '+rub(b.unit)+' до завтрашнего вечера. За срыв удержат '+rub(D.penalty({q:b.qty,unit:b.unit}))+'.':!r.qty?'Сегодня без заявки. Завтра можно снова провести переговоры.':bidReason(b)
+  detail=b?.won?'Доставьте заказ до завтрашнего вечера. За срыв удержат '+rub(D.penalty({q:b.qty,unit:b.unit}))+'.':!r.qty?'Сегодня без заявки. Завтра можно снова провести переговоры.':bidReason(b)
   next='orders';label='К заказам';break
  }
  }
@@ -189,7 +199,7 @@ function finishRound(a,r,easy=false,ending=null){
  const companion=c&&!a.context?.check&&['feed','milk'].includes(kind)?id:null
  if(companion)D.rememberCow(s,companion)
  if(easy&&kind!=='trade')return success(true,kind==='lab'?'Исследование запущено':title,pic,where,float)
- currentResult={kind,score,title,companion,drill:a.drillContext,goldLitres:a.goldLitres,ending,turns:r.turns,detail,next,label,pic,where,float,go,easy,summary:safe(r.summary||'')}
+ currentResult={kind,score,title,companion,offer:kind==='trade'?{...s.today.bid}:null,drill:a.drillContext,goldLitres:a.goldLitres,ending,turns:r.turns,fixes:r.fixes,detail,next,label,pic,where,float,go,easy,summary:safe(r.summary||'')}
  const played=kind!=='trade'||r.qty>0&&(r.unit!==a.context.price||r.qty!==a.context.quantity)
  if(!easy&&played)s.minis={...s.minis,[kind]:Math.max(score,s.minis?.[kind]||0)}
  persist();hud();sound(kind==='milk'?'milk':kind==='feed'?'chew':'success')
@@ -206,16 +216,22 @@ function practiceBreakfast(){
 function resultPage(){
  const a=currentResult,trip=a.go&&orderFor(a.go.orderId),q=trip?D.shipInfo(s,trip,a.go.mode,a.go.route):null
  const young=D.junior(s)&&s.guide
+ if(D.junior(s)&&a.kind==='milk'&&a.companion)return juniorMilkResult(a)
  const team=a.kind==='milk'&&a.companion&&D.adult(s)&&D.unmilked(s).length?D.herdHelp(s):null
  const after=(a.kind==='feed'?'bucket':a.kind==='milk'?a.next==='farm'?'bucket':'ride':a.kind==='mill'?'tractor':null)
  const label=young&&after?showPicture(after,a.label):a.label
  return sheet(a.title,a.pic,
-  (a.ending&&canDrawScenes()?'<div class="result-cow"><div id="playEnding"></div>'+img(a.score===100?'trophy':a.pic,'round-medal')+'</div>':'<div class="resultBurst">'+img(a.score===100?'trophy':a.pic,'')+'</div>')+
+  (a.offer?hero(a.pic,D.products[a.offer.p].name,stores(a.offer.store).name,a.offer.qty?flag(plural(a.offer.qty)+' по '+rub(a.offer.unit)):''):
+   a.ending&&canDrawScenes()?'<div class="result-cow"><div id="playEnding"></div>'+img(a.score===100?'trophy':a.pic,'round-medal')+'</div>':'<div class="resultBurst">'+img(a.score===100?'trophy':a.pic,'')+'</div>')+
   (a.companion?friendLine(a.companion,a.kind==='feed'?'Завтрак готов':'Молоко в пути'):'')+
   (a.kind==='trade'?s.today.bid?.qty?row('<b>Выгода для фермы</b>',flag(a.score+' из 100'))+
     track(a.score)+small('Баллы показывают, насколько выгодны вам условия. Магазин сравнивает сами заявки.'):''
    :a.easy?'':row('<b>Результат</b>',flag(a.score+' из 100'))+track(a.score))+
-  (a.summary?small(a.summary):'')+note(a.detail.replaceAll(' ₽',' ₽'))+
+  (a.summary&&!a.offer?small(a.summary):'')+note(a.detail.replaceAll(' ₽',' ₽'))+
+  (a.fixes?.length?details('Исправлено грузов '+a.fixes.length,...a.fixes.map(x=>small('№ '+x.stop+'. '+
+    (x.from!==x.to?'Отсек +'+x.from+' °C → +'+x.to+' °C. ':'')+(x.old!==x.position?'Место '+x.old+' → '+x.position+'.':''))),
+    small('Баллы и скидку посчитали по вашему варианту.')):'')+
+  (a.kind==='feed'&&young?storyDoor('Hay'):'')+
   (a.drill?btn('practiceBreakfast','Повторить без расхода корма')+small('Потренируйтесь на той же порции. Доверие и опыт не изменятся.'):'')+
   (team&&!team.why?card(btn('herdMilk','Поручить остальных. Еще '+team.qty+' л'),small('Корма понадобится '+team.feed+' кг. Результат личной дойки и навыки коров сохранятся.')):'')+
   (a.turns?.some(r=>!r.ok)?details('Решения в пути',
@@ -241,4 +257,24 @@ function resultNext(){
  closePanel()
  if(a.where&&!reduced())Valley.burst(a.where,a.float,a.pic)
  act(a.next)
+}
+
+function milkBalance(total){
+ const cost=D.products[0].raw,after=total-cost
+ const words=after<0?'До ящика не хватает '+(-after)+' л.':after===0?'Хватит ровно на один ящик.':
+  'На один ящик уйдет '+cost+' л. Останется '+after+' л.'
+ return {after,cost,words}
+}
+function juniorMilkResult(a){
+ const tank=D.raw(s),road=D.sum(s.jobs,j=>j.kind==='raw'?j.qty:0)
+ const total=tank+road,{after,cost,words}=milkBalance(total)
+ const sum=(tank?'В танке '+tank+' л. ':'')+(road?'В пути '+road+' л.':'')
+ const label=showPicture(a.next==='farm'?'bucket':'ride',a.label)
+ const extra=(a.summary?small(a.summary):'')+small(a.detail)
+ return sheet(a.title,'milk',
+  '<div class="milk-result">'+pictureSum('bucket',total+' л','pack',Math.min(total,cost)+' из '+cost+' л')+
+   track(100*total/cost)+'<b>'+words.replaceAll(' л',' л')+'</b>'+small(sum)+'</div>'+
+  (after<0&&a.next!=='farm'?small('Молоко можно получить у остальных коров или купить для цеха.'):'')+
+  storyDoor('Pail')+details('Баллы и опыт',count('За дойку',a.score+' из 100'),extra),
+  mainBtn('resultNext',label))
 }

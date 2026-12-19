@@ -12,7 +12,8 @@ const GameAudio=(()=>{
  const volume=k=>((s?s.mix:menuMix)?.[k]??presets[k])/100
  // Only new takes of existing instructions need to bypass the audio cache.
  const newTakes=new Set('choosePlay tinyHay tinyApple tinyCarrot tinyWash tinyMilk tinyBottle tinyCup tinyTruck tinyGo tinyShop tinyThanks tinyStrawberry tinyPeach tinyCherry tinyShelf tinyWrong tinyStar juniorYes newFriend newLand newBottle newMilk newBreakfast newNight newShip'.split(' ').map(k=>'anya-'+k))
- const media=k=>window.embedded?.[k+'.m4a']||'assets/'+k+'.m4a'+(newTakes.has(k)?'?v=3.5.0':['anya-day2','anya-week'].includes(k)?'?v=3.3.0':'')
+ const familyTakes=new Set('tinyPick newFriend juniorPet tinyHay tinyApple tinyCarrot tinyWash tinyMilk tinyBottle tinyTruck tinyGo tinyShop juniorClean juniorDemo juniorFed juniorLeft juniorRight juniorLeftAgain juniorRightAgain juniorYes juniorHay juniorApple juniorCarrot juniorMilked juniorCrate juniorMany juniorMachine materials'.split(' ').map(k=>'anya-'+k))
+ const media=k=>window.embedded?.[k+'.m4a']||'assets/'+k+'.m4a'+(familyTakes.has(k)?'?v=3.10.0':newTakes.has(k)?'?v=3.5.0':['anya-day2','anya-week'].includes(k)?'?v=3.3.0':'')
  function bytes(key){
   const url=media(key)
   if(url.startsWith('data:'))return Promise.resolve(Uint8Array.from(atob(url.slice(url.indexOf(',')+1)),c=>c.charCodeAt(0)).buffer)
@@ -241,6 +242,7 @@ const GameAudio=(()=>{
    const pan=id==='milk'?(recent.get(id)?.pan>0?-.16:.16):(Math.random()-.5)*.23
    const batch={stamp,pan}
    const previous=recent.get(id)
+   if(id==='milk'&&previous&&stamp-previous.stamp<.105)return
    if(previous?.node){
     ramp(previous.node.gain,0,.044)
     try{previous.node.source.stop(ac.currentTime+.16)}catch{}

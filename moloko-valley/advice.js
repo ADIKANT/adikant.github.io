@@ -102,9 +102,9 @@ function gridOrder(id){
  return s.orders.filter(o=>(!id||o.id===id)&&D.cover(s,o).missing&&s.recipes.includes(o.p))
   .sort((a,b)=>Number(b.accepted)-Number(a.accepted)||a.until-b.until||a.id-b.id)[0]
 }
-function expertLetter(id){
+function expertLetter(id,p){
  const o=gridOrder(id)
- if(!o)return ''
+ if(!o||p!==undefined&&p!==o.p)return ''
  const n=D.cover(s,o).missing
  return card(id?'':'<b>'+stores(o.store).name+'. Осталось выпустить '+plural(n)+'.</b>',
   small('Проверьте цену розлива и время доставки по трем тарифам. Это расчет на вашем заказе.'),

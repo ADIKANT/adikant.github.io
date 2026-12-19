@@ -6,7 +6,7 @@ const currentLine=()=>s.jobs.find(j=>j.type==='make'&&j.start<=D.now(s)&&j.end>D
 const lineHost=()=>'<div class="line-wrap"><div id="liveLine"></div></div>'
 function lineWindow(p){
  const j=currentLine()
- return lineHost()+(j?line('p'+j.lot.p,'Смотреть линию · '+pr(j.lot.p).name,plural(j.qty)+' до '+eta(j.end),'seeLine:'+j.id,icon('play')):
+ return lineHost()+(j?line('p'+j.lot.p,(j.lot.p===p?'Смотреть линию. ':'Сейчас на линии другой продукт. ')+pr(j.lot.p).name,plural(j.qty)+' до '+eta(j.end),'seeLine:'+j.id,icon('play')):
    row(small('Образец · '+pr(p).name),small(s.buildings.works?'Линия '+s.buildings.works:'Цех кооператива')))
 }
 function lineParams(j,p){
@@ -30,11 +30,14 @@ function startScenes(){
  if(view.id==='fieldBook')return
  if(view.id==='book')return bookScene()
  if(view.id==='riddle')return
- if(view.id==='result'&&currentResult?.ending){
+ if(view.id==='result'&&currentResult?.ending&&$('#playEnding')){
   const m=currentResult.ending
   MiniScenes.mount($('#playEnding'),m.kind,m.c,null,m)
  }
- if(view.id==='yard')YardArt.mount($('#paddock'),{src:asset('yard-seasons'),cows:s.cows,level:s.buildings.barn,day:s.day,calf:!!s.calf,reduce:reduced(),sky:t=>D.sky(s,t),pet:strokeYard})
+ if(view.id==='yard'){
+  YardArt.mount($('#paddock'),{focus:locatedCow,src:asset('yard-seasons'),cows:s.cows,level:s.buildings.barn,day:s.day,calf:!!s.calf,reduce:reduced(),sky:t=>D.sky(s,t),pet:strokeYard})
+  locatedCow=null
+ }
  if(['morning','end','weather'].includes(view.id)){
   const current=view
   dismissMorning=Terrain.postcard($('#farmPostcard'),s,D.sky(s),reduced(),current.id,()=>current.minute)
@@ -73,7 +76,7 @@ function startScenes(){
   if(cow&&$('#travelView'))TripArt.mount($('#travelView'),{asset:asset('journey'),weather:D.sky(s),cow,finished:!!v,place:v?.place??view.place,variant:0,progress:0,reduce:reduced()})
  }
  if(view.id==='factory'||view.id==='lineView'){
-  const host=$('#liveLine'),j=view.id==='lineView'?view.job:currentLine()
+  const host=$('#liveLine'),live=currentLine(),j=view.id==='lineView'?view.job:live?.lot.p===view.p?live:null
   if(host)LineArt.mount(host,lineParams(j,view.p))
  }
 }
@@ -272,6 +275,8 @@ function reviewPlan({buy,only=0,instant=false,fromCup=false}){
  const later=paymentDates(items.flatMap(t=>t.later))
  view.hasDelay=!!later
  const result=Routes.showResult(s,items)
+ const future=only&&s.club?.active?Routes.complete(s,moves):null
+ const plan=only?future?{club:Routes.clubForecast(s,future)}:null:routePlan(buy)
  view.planTicket=planTicket(items,result)
  const floor=Math.min(...items.map(t=>t.floor))
  const duration=Math.ceil(.4*D.sum(moves,m=>m.action==='fast'?(reduced()?1:s.speed===3?3:6):1))
@@ -279,15 +284,16 @@ function reviewPlan({buy,only=0,instant=false,fromCup=false}){
  const extra=items.some(t=>t.moves.some(m=>m.action==='buy')),risks=items.flatMap(i=>i.risks)
  const steps=items.map(({o,moves,info,other})=>card(line('p'+o.p,stores(o.store).name,plural(o.q)+' · '+pr(o.p).name+(info.lag?' · оплата в день '+(Math.floor(info.end/840)+1+info.lag):''),'',flag(eta(info.end))),
    ...moves.map(stepRows),otherRoutes(other))).join('')
- return sheet(countOrders>1?'План поставок':'Путь партии','truck',roadView(items[0])+
+ return sheet(countOrders>1?'План поставок':'Путь партии','truck',(plan?.club&&!plan.club.today?'':roadView(items[0]))+
   metrics(['Потратим',rub(D.sum(moves,m=>m.cost))],[later?'Сегодня':'Поступит',rub(D.sum(moves,m=>m.paid))],['Останется',rub(items.at(-1).cash)])+
-  planShowText(result)+riskText(risks)+(later?note('Позже поступит '+later+'. В кассе этих денег пока нет.'):'')+
+  keepMark(plan,buy,only)+planShowText(result)+riskText(risks)+(later?note('За эти заказы позже поступит '+later+'. В кассе этих денег пока нет.'):'')+
+  (plan?.tomorrow?small('Завтра за все поставки поступит '+rub(plan.tomorrow)+'.'):'')+
   row('<b>'+formatTime(s.today.minutes)+' → '+eta(to)+'</b>',flag(extra?'С закупками':'Свои запасы',extra?'yellow':''))+
   (fromCup?small('После рейса вернемся к продажам на кубок. Для них понадобится отдельное подтверждение.'):'')+
   card(row('<b>Как выполнить?</b>',flag(plural(countOrders,'заказ','заказа','заказов'))),
     tabs([['pace:0','На карте'],['pace:1','Сразу к итогу']],'pace:'+Number(instant)),
-    small(instant?'Выполним все шаги сразу после подтверждения. Отменить такой план нельзя.':'Поездка займет около '+duration+' с. Чтобы остановить план, нажмите на грузовик внизу слева.'))+
-  (D.shift(s).care&&moves.some(m=>m.action==='milk'&&(!m.params[0]||m.params[0]===s.shift.care))?note('План включает дойку вашей буренки. Если хотите сделать это сами, зайдите на ферму до запуска.'):'')+
+    small(instant?'Выполним все шаги сразу после подтверждения. Отменить такой план нельзя.':'Поездка займет около '+duration+' с. На карте можно поставить план на паузу и продолжить позже.'))+
+  (D.shift(s).care&&moves.some(m=>['milk','helpMilk'].includes(m.action)&&(!m.params[0]||m.params[0]===s.shift.care))?note('План включает дойку вашей буренки. Если хотите сделать это сами, зайдите на ферму до запуска.'):'')+
   (D.shift(s).milk&&moves.some(m=>m.action==='produce')?note('Розлив по вашему поручению может использовать молоко, которое оставил Лев.'):'')+
   steps+(floor<D.reserve(s)?whyNote('Касса снизится до '+rub(floor)+'. '+(s.staff.some(Boolean)?'Поручение игрока может использовать резерв команды.':'К вечеру понадобится '+rub(D.reserve(s))+' на содержание фермы и проценты.')):'')+
   small('План учитывает текущую очередь, поступления и работу помощников до указанного времени.'+(instant?'':' При остановке на карте начатые дела сохранятся.')),
@@ -302,20 +308,69 @@ function nextMove(buy,only){
  case 'produce':return show('factory',{p:x,n:y,select:z})
  case 'departTour':return show('tour',{ids:x.slice(),route:y})
  case 'ship':return show('order',{orderId:x,mode:y,route:z})
- case 'milk':return x?act('cow:'+x):act('farm')
+ case 'helpMilk':case 'milk':return x?act('cow:'+x):act('farm')
  case 'harvest':return act('field')
  case 'fast':return act('fast')
  }
+}
+function journeyControls(el){
+ const key='plan-'+Number(!!journey.paused)
+ if(el.dataset.flight===key)return
+ el.dataset.flight=key
+ el.innerHTML=btn('togglePlan',journey.paused?'Продолжить':'Пауза','primary')+btn('finishPlan','До итога')+btn('stopPlan','Остановить','quiet')
 }
 function journeyBadge(){
  const task=$('#task'),m=journey.moves[journey.index]
  if(!m)return
  const label=m.action==='fast'?activeJobs()[0]?.title||moveTitle(m):moveTitle(m)
- const stage=journey.index+1+' / '+journey.moves.length
+ const stage=(journey.paused?'Пауза':'План идет')+'. Шаг '+(journey.index+1)+' из '+journey.moves.length
  $('#taskAudio').hidden=true
- task.dataset.act='stopPlan'
- task.innerHTML='<span class="portrait">'+img('truck','')+'</span><span class="mission">'+small('Стоп · '+stage)+'<strong>'+safe(label)+'</strong>'+track(journey.index*100/journey.moves.length)+'</span>'
- task.setAttribute('aria-label','Остановить план · '+stage)
+ task.dataset.act='planPaused'
+ task.innerHTML='<span class="portrait">'+img('truck','')+'</span><span class="mission">'+small(stage)+'<strong>'+safe(label)+'</strong>'+track(journey.index*100/journey.moves.length)+'</span>'
+ task.setAttribute('aria-label',stage+'. '+label+'. Посмотреть оставшиеся шаги')
+ $('#speed').innerHTML=icon(journey.paused?'play':'pause')
+ $('#speed').setAttribute('aria-label',journey.paused?'Продолжить план':'Приостановить план')
+ updateClock()
+}
+function pauseJourney(){
+ if(!journey||journey.paused)return
+ journey.paused=true
+ journey.check=journeyState()
+ journeyBadge()
+}
+// Navigation, sound and animation settings cannot affect a quoted plan.
+function journeyState(){
+ const {mix,sound,ambient,speed,resumeSpeed,guide,reduce,lastCow,log,journal,receipts,...farm}=s
+ return JSON.stringify(farm)
+}
+function remainingMoves(){
+ const moves=journey.moves.slice(journey.index)
+ // During travel a wait can have already advanced part of the way.
+ if(moves[0]?.action==='fast')moves[0]={...moves[0],start:D.now(s)}
+ return moves
+}
+function planPaused({stale=false}){
+ if(!journey)return planner({})
+ const moves=remainingMoves(),changed=stale||journey.check!==journeyState()
+ return sheet('План на паузе','truck',
+  note(changed?'Условия изменились. Пересчитайте оставшиеся шаги. Уже начатые рейсы и оплаты сохранятся.':'Можно посмотреть склад или вернуться на карту. Начатые рейсы останутся в очереди. При выходе из фермы план остановится.',changed?'warn':'')+
+  '<h3>Осталось шагов '+moves.length+'</h3>'+card(...moves.map(stepRows).filter(Boolean))+
+  btn('stopPlan','Остановить план','quiet'),
+  btn('close','К карте')+(changed?mainBtn('replan','Пересчитать'):mainBtn('togglePlan','Продолжить')))
+}
+function resumeJourney(finish=false){
+ if(!journey)return
+ pauseJourney()
+ const result=journey.check===journeyState()?Routes.complete(s,remainingMoves()):null
+ if(!result)return show('planPaused',{stale:true},view.id==='planPaused')
+ if(root.open)closePanel()
+ if(finish){
+  const prev=journey
+  s=result;clearJourney();Valley.reset();sound('sell');GameAudio.environment();routeReceipt(prev)
+ }else{
+  journey.paused=false
+  journeyBadge()
+ }
 }
 function clearJourney(text){
  journey=null
@@ -323,7 +378,7 @@ function clearJourney(text){
  if(text)toast(text,'truck')
 }
 function journeyTick(skip=false){
- if(!journey||root.open||document.hidden)return
+ if(!journey||journey.paused||root.open||document.hidden)return
  const m=journey.moves[journey.index]
  if(!m)return clearJourney('План завершен. Можно проверить кассу.')
  if(m.action==='fast'){
@@ -341,7 +396,7 @@ function journeyTick(skip=false){
   if(!reduced())Valley.watchJob(s.jobs.at(-1)?.id)
   sound(['ship','departTour','fair','spot'].includes(m.action)?'drive':'success')
   GameAudio.environment()
-  toast(moveTitle(m)+(m.cost?' · '+rub(-m.cost):''),m.action==='produce'?'plant':m.action==='milk'?'milk':'truck')
+
  }
  journey.index++;journey.steps=0
  if(journey.index>=journey.moves.length){
@@ -378,7 +433,7 @@ function dispatchMoves(moves,cup=0){
   routeReceipt(summary)
   return
  }
- closePanel();journey={moves,index:0,steps:0,...summary}
+ closePanel();journey={moves,index:0,steps:0,paused:false,buy:!!moves.find(m=>m.action==='buy'),...summary}
  journeyBadge();journeyTick()
 }
 
@@ -429,12 +484,13 @@ function spotChart(p,markup){
   return `<rect x="${priceX(a.markup)-2.7}" y="${72-h}" width="5.4" height="${h}" rx="2.5" fill="#96cce6"/>`
  }).join('')
  const points=all.map(a=>priceX(a.markup)+','+y(a.after)).join(' ')
- const dot=`<circle cx="${priceX(best.markup)}" cy="${y(best.after)}" r="4" fill="#fff" stroke="#137047" stroke-width="2.5"/>`
+ const dot=D.expert(s)?'':`<circle cx="${priceX(best.markup)}" cy="${y(best.after)}" r="4" fill="#fff" stroke="#137047" stroke-width="2.5"/>`
  const alt=best.markup===volume.markup?all[25]:volume
  const option=(name,a)=>btn('priceMark:'+a.markup,'<small>'+name+'</small><b>'+plusPct(a.markup/100)+' · '+plural(a.n)+'</b>'+priceText(a.after),'price-option',!!a.why)
+ const tips='<div class="suggest-prices">'+option('Выгоднее всего',best)+(alt.markup===best.markup||alt.why?'':option(alt===volume?'Больше ящиков':'Без наценки',alt))+'</div>'
  return '<div class="elastic">'+row('<b>'+(days===0?'После списаний':'Заработок')+'</b>',small('Сколько купят'))+
   `<svg viewBox="0 0 360 78" aria-hidden="true">${bars}<path d="M2 ${y(0)}h356" stroke="#587560" stroke-dasharray="3 3" opacity=".65"/><polyline points="${points}" stroke="#137047" stroke-width="2.6" stroke-linejoin="round" fill="none"/>${dot}<line id="priceMarker" x1="${priceX(markup)}" x2="${priceX(markup)}" y1="0" y2="77" stroke="#d4721f" stroke-width="3"/></svg>`+
-  '<div class="suggest-prices">'+option('Выгоднее всего',best)+(alt.markup===best.markup||alt.why?'':option(alt===volume?'Больше ящиков':'Без наценки',alt))+'</div>'+
+  (D.expert(s)?details('Подсказать лучшую цену',tips):tips)+
   small((days===0?'В графике учли вечернее списание остатков. ':'')+'Предел сегодня '+plusPct(ceiling/100)+' · качество '+quality+(days===0?' · срок истекает сегодня':days===1?' · годно до завтра':'')+(deal<1?' · у соседей дешевле на '+num(Math.round((1-deal)*100))+'%':''))+'</div>'
 }
 

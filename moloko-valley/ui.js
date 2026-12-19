@@ -260,6 +260,7 @@ function render(keep=false){
  markSheet(keep)
 }
 function show(id,args={},replace=false){
+ if(typeof journey!=='undefined'&&journey)pauseJourney()
  if(!root.open){historyStack=[];focusReturn=document.activeElement}
  else if(!replace&&view.id!==id){historyStack.push({...view});if(historyStack.length>16)historyStack.shift()}
  $('#flash').replaceChildren();$('#notice').replaceChildren()
@@ -268,7 +269,11 @@ function show(id,args={},replace=false){
 function back(){
  if(view.id==='mini')activity=null
  if(!historyStack.length)return closePanel()
- view=historyStack.pop();if(s&&!newVisit())audioOn=s.sound;render()
+ const story=['milkStory','milkStories'].includes(view.id)
+ view=historyStack.pop()
+ if(story)view.quietReturn=true
+ if(s&&!newVisit())audioOn=s.sound
+ render()
 }
 function closePanel(force=false){
  if(changingFarm&&!force)return

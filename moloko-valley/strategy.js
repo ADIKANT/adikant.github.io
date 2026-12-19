@@ -134,7 +134,7 @@ const DairyStrategy=D=>{
   const list=D.unmilked(s).filter(c=>c.id!==shift(s).care)
   if(!list.length)return false
   for(const c of list)D.pet(s,c.id)
-  if(list.length===D.unmilked(s).length&&!D.milkInfo(s).why)return D.milk(s)
+  if(list.length===D.unmilked(s).length&&!D.milkInfo(s).why)return D.helpMilk(s)
   // A second cow or a full tank must never stop the whole herd eating.
   let changed=false
   for(const c of list){
@@ -229,6 +229,17 @@ const DairyStrategy=D=>{
   D.advance(copy,839)
   return copy
  }
+ // Today's receipts and payments include opening transactions. The capped log
+ // only supplies labels. If it was truncated, the balance still reconciles.
+ function cashFlow(end,a=D.forecast(end,false)){
+  const t=end.today,opening=end.cash-t.in+t.out
+  const paid=end.log.filter(x=>x.day===end.day&&x.amount<0)
+  const cost=kind=>sum(paid,x=>x.kind===kind?-x.amount:0)
+  const assets=cost('asset'),stock=cost('stock'),debt=cost('debt'),travel=t.freight
+  const other=t.out-assets-stock-debt-travel
+  return {opening,assets,stock,debt,travel,other,received:t.in,paid:t.out,
+   change:a.cash-opening,charges:a.costs,accrued:a.rev+a.bonus,expenses:a.cogs+a.freight+a.extra+a.waste}
+ }
  function calendar(s,end=dayEnd(s)){
   const f=D.forecast(end,false),payments=end.due.map(d=>({...d}))
   for(const j of end.jobs)if(j.order||j.type==='sale')payments.push({name:j.name,value:j.value,day:Math.floor(j.end/840)+1+(j.lag||0),minute:j.lag?0:j.end%840})
@@ -314,6 +325,6 @@ const DairyStrategy=D=>{
   }
   return {...a,deficit,fresh,incoming,ahead,supplier}
  }
- return {feedBudget,canDelegate,diary,prepareTomorrow,shiftGoals,shift,goodShift,configure,wages,fixed,reserve,spendable,choices,waiting,need,auto,nurse,picks,shiftReason,workingCapital,dayEnd,calendar}
+ return {feedBudget,canDelegate,diary,prepareTomorrow,shiftGoals,shift,goodShift,configure,wages,fixed,reserve,spendable,choices,waiting,need,auto,nurse,picks,shiftReason,workingCapital,dayEnd,cashFlow,calendar}
 }
 if(typeof module!=='undefined')module.exports=DairyStrategy

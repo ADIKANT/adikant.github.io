@@ -1,8 +1,7 @@
 // Advice, highlighted cow and primary button share the same forecast.
 const treatCase=id=>['сено','морковь','яблоко'][id]
 function breedAdvice(i){
- const b=D.breeds[i]
- return ['Удобно для первых заказов молока.','Жирное молоко пригодится для сметаны.','Подойдет для поставок в дождливую неделю.','Быстрее откроются навыки.','Хороший выбор для зимних поставок.','На то же количество корма можно держать больше коров.'][i]+' Любит '+treatCase(b.favorite)+'.'
+ return ['Удобно для первых заказов молока.','Жирное молоко пригодится для сметаны.','Подойдет для поставок в дождливую неделю.','Быстрее откроются навыки.','Хороший выбор для зимних поставок.','На то же количество корма можно держать больше коров.'][i]
 }
 function careLabel(a){
  return ({buy:'Купить корм',harvest:'На луг',cow:'К корове',wait:'Дождаться корма',waitMilk:'Дождаться молока',tank:'Освободить танк',late:'К итогам',funds:'Проверить кассу'})[a.kind]||'К стаду'
@@ -41,12 +40,27 @@ function careSummary(a,team,quick){
   card('<b>'+title+'</b>',comparison?small(comparison):'',
    quick?btn('mini:milk:0','Проверить аппарат. До '+quick.qty+' л')+small('Аппарат даст минимум '+quick.guaranteed+' л. За три точных импульса получите 5 очков опыта'+(quick.qty>quick.guaranteed?' и еще '+(quick.qty-quick.guaranteed)+' л.':quick.excess?'. Для прибавки мало места в танке.':'. Литров будет столько же.')+' Молоковоз в пути 14 мин.'):''):'')
 }
+function milkProgress(state=s,add=0){
+ if(!D.adult(state))return ''
+ const tracked=state.orders.find(o=>o.id===state.focusOrder)
+ const target=[tracked,D.urgentOrder(state)?.o,...state.orders].find(o=>o&&state.recipes.includes(o.p)&&D.cover(state,o).missing>0)
+ const p=target?.p??0
+ const total=D.raw(state)+D.sum(state.jobs,j=>j.kind==='raw'?j.qty:0)+add
+ const cost=pr(p).raw,n=Math.floor(total/cost),gap=cost-total%cost
+ if(!total)return ''
+ const prefix=pr(p).name+'. После доставки '+total+' л. '
+ const missing=target&&D.cover(state,target).missing
+ if(missing&&n<missing)return prefix+'Для заказа нужно еще '+(missing*cost-total)+' л.'
+ return prefix+'По объему хватит на '+plural(n)+'. До следующего ящика еще '+gap+' л.'
+}
 function milkRoom(c,base){
  const best=D.milkInfo(s,c.id,100,6)
  const baseline=D.milkInfo(s,c.id,100,0),row=baseline.rows[0]
+ const herd=D.herdHelp(s),one=herd.rows.find(x=>x.id===c.id)
+ const compare=D.adult(s)&&one&&!herd.why?'С помощником '+one.liters+' л. Вместе до '+best.qty+' л. ':''
  const reason=row?.capped?'Множитель достиг предела 1,58. ':baseline.qty===base.qty?'После округления число литров не меняется. ':''
  const mastery='За шестое попадание в центр корова получит еще один балл опыта.'
- return best.excess?note(base.free===base.qty?'В танке место только для обычного удоя. Можно сначала разлить молоко.':'В танк войдет до '+best.qty+' л. Для полного бонуса нужно еще '+best.excess+' л.','warn')+small(mastery)+link('factory','К розливу'):small(reason+'За ритм до '+baseline.qty+' л. С шестью золотыми попаданиями до '+best.qty+' л. '+mastery)
+ return best.excess?note(base.free===base.qty?'В танке место только для обычного удоя. Можно сначала разлить молоко.':'В танк войдет до '+best.qty+' л. Для полного бонуса нужно еще '+best.excess+' л.','warn')+small(mastery)+link('factory','К розливу'):small(compare+reason+'За ритм до '+baseline.qty+' л. '+(compare?'':'С шестью золотыми попаданиями до '+best.qty+' л. ')+mastery)
 }
 function walkRecap(c=s.cows.find(a=>a.nextMeal?.day===s.day)){
  const a=D.walkEffect(s,c)

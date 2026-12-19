@@ -63,7 +63,7 @@ const DairyHome=D=>{
   }
   if(v.type==='trade'||v.type==='hay'){
    const trade=v.type==='trade',cost=trade?D.take(s,-1,8,true).cost:220,qty=trade?32:40
-   if(!trade)D.book(s,-cost,'Сено от соседей')
+   if(!trade)D.book(s,-cost,'Сено от соседей','stock')
    D.job(s,'feed',qty+' кг от соседей',18,{kind:'feed',qty,cost,quality:96,origin:'field'})
   }
   v.taken=true

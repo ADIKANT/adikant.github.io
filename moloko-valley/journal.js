@@ -203,19 +203,30 @@ function eveChoice(){
   small('Можно вернуться к делам. После перехода на следующий день изменить решение уже нельзя.'),
   btn('event','Выбрать решение')+mainBtn('skipDecision',kidAction('star','Оставить и начать день '+(s.day+1))))
 }
+function cashNotes(b,a,summary){
+ const part=(label,v)=>v?count(label,rub(-v)):''
+ return details('Почему прибыль и деньги отличаются?',
+  count('До утренних платежей',rub(b.opening)),count('Поступило',signed(b.received)),
+  part('Коровы и постройки',b.assets),part('Запасы и розлив',b.stock),part('Перевозка и ярмарка',b.travel),
+  part('Возврат долга',b.debt),part('Остальные платежи',b.other),part('При закрытии',b.charges),
+  count('Изменение кассы',signed(b.change)),count('После закрытия',rub(a.cash)),count('К 08:00 завтра',rub(summary.expected)),
+  small('В прибыли учитываем продажи и награды на '+rub(b.accrued)+'. Вычитаем себестоимость, списания и расходы за день на '+rub(b.expenses+b.charges)+'.'),
+  small((b.assets?'Коровы и постройки остаются у фермы. ':'')+'Затраты на партию учитываем при продаже или списании. Оплата за поставки может прийти в другой день.'),
+  link('finance','Все платежи'))
+}
 function endPage(){
  const {end,summary}=closingPreview(),a=summary.f,first=isFirst()&&!s.jobs.some(j=>j.type==='order'&&j.end<s.day*840)
  if(earlyExit()||D.junior(s)&&s.guide&&s.day===1&&s.total.ship&&!view.full&&!s.jobs.length&&!a.expire.length&&!a.fines)return firstEvening(a)
  const unsettled=s.jobs.some(j=>j.end>=s.day*840)
  const unfed=end.pasture?[]:end.cows.filter(c=>c.lastFeed!==end.day)
- const yesterday=s.history[0]?.cash??2400
+ const flow=D.cashFlow(end,a)
  return sheet('Вечер на ферме','sun',morningArt(D.climate(s))+
   (s.day===1&&a.rev?hero('trophy',s.today.rev?'Магазин получил молоко':'Машина привезет молоко до закрытия','Первая поставка!',small('Теперь можно расширять хозяйство и выбирать заказы на каждый день.')):'')+
-  metrics(['Поступления',rub(a.receipts)],['После закрытия',rub(a.cash)],['Прибыль',signed(a.profit)])+
+  metrics(['Касса за день',signed(flow.change)],['Прибыль дня',signed(a.profit)],['К 08:00 завтра',rub(summary.expected)])+cashNotes(flow,a,summary)+
   (end.today.calibration?small('После проверки аппарата получили '+end.today.calibration.litres+' л.'+
    (end.today.calibration.bonus?' Из них за точность '+end.today.calibration.bonus+' л.':'')+
    (end.today.calibration.xp?' За настройку +'+plural(end.today.calibration.xp,'очко','очка','очков')+' опыта.':' Базовый удой сохранился.')):'')+
-  (end.club?.active?clubDoor(end):'')+
+  breakfastCard(end)+(end.club?.active?clubDoor(end):'')+
   gridReceipt()+medalNews()+(s.day%14===0&&D.adult(s)?seasonDoor(true):'')+
   (s.league?.until===s.day?cupLink():'')+
   (first?whyNote('Магазин ждет первый заказ. Можно вернуться и привезти молоко сегодня.'):'')+
@@ -225,14 +236,14 @@ function endPage(){
   (a.cash<0||summary.payments.length||summary.expected!==a.cash||summary.debt?moneyStrip(summary):'')+
   (a.expire.length?line('case','Истекает срок · '+a.expire.length,'Откройте склад, чтобы выбрать партию','warehouse'):'')+
   (s.jobs.length||s.building?note('Учли работу до 21:59. '+(unsettled?'Поздние рейсы прибудут завтра.':'Машины в пути доедут сами.')):'')+
-  upcoming(end)+shiftDoor()+breakdown(a,end)+small('Изменение денег с утра '+signed(a.cash-yesterday)+'. Стройки и запасы оплачиваем сразу. Себестоимость партии вычитаем из прибыли при продаже.')+
+  upcoming(end)+shiftDoor()+breakdown(a,end)+
   line('journal','Сохранения','Перед переходом оставим копию этого дня','slots'),
   btn('close','Вернуться')+mainBtn('tomorrow',s.story?.chosen===null?'Решить перед сном':D.junior(s)?showPicture('star','Начать день '+(s.day+1)):'Начать день '+(s.day+1)),'День '+s.day+' · Прогноз')
 }
 function morning(){
  const y=s.history[0],hint=lessons.find(a=>a[0]===s.day),c=D.climate(s),suggest=s.guide&&districtSuggestion()
  return sheet('День '+s.day+' · '+D.seasons[c.season],'sun',
-  dueFirst()+sharedCareDoor(true)+incomeAfterAdvance()+(s.league&&s.league.start===s.day?weeklyChoice():'')+expertLetter()+seasonNews()+rivalNews()+
+  dueFirst()+breakfastCard()+sharedCareDoor(true)+incomeAfterAdvance()+(s.league&&s.league.start===s.day?weeklyChoice():'')+expertLetter()+seasonNews()+rivalNews()+
   pathLetter(s)+morningArt(c)+walkRecap()+(s.debuts?.length?line('lab','Лавка ждет первый ящик',pr(s.debuts[0]).name+'. Проверьте линию, склад и сырье.','tasting:'+s.debuts[0]):'')+discoveryDoor()+visitDoor()+row('<b>'+c.name+' · '+c.temp+'°C</b>',link('weather','Погода по часам'))+small(weatherAdvice())+
   (s.story?.chosen===null?line('journal',D.events[s.story.id].name,'Нужно ваше решение','event',flag('Новость','yellow')):'')+
   (s.research?.ready<=s.day?line('lab','Образец готов','Запустим новую технологию','lab'):'')+

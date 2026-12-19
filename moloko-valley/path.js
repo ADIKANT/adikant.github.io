@@ -193,7 +193,10 @@ function ticketForOrder(id,p,n,a,select=false){
  const later=s.inbound.filter(a=>a.kind==='raw').sort((a,b)=>a.day-b.day)[0]
  const booked=missing&&later?'Оплачено '+later.qty+' л, поставка на '+later.day+'-й день. '+(later.day>o.until?'Это позже срока заказа. ':!later.late&&D.sellers[later.i].risk?'Возможна задержка. ':''):''
  const ready=available?(next?'Если начать сразу после поставки, ящики будут на складе к ':'На складе к ')+eta(available.finish)+'. ':''
- return line('truck',stores(o.store).name+', '+plural(o.q)+' до 22:00',when+need+delivery+supplyText+booked+ready+message,'order:'+o.id,flag(dayText(o.until)))+target
+ const breakfast=D.breakfastOrder(s,o)
+ const label=breakfast&&s.today.minutes<240?' к завтраку до 12:00':' до 22:00'
+ const tip=breakfast&&s.today.minutes<240?'Позже кафе примет товар до 22:00 без витрины. ':''
+ return line('truck',stores(o.store).name+', '+plural(o.q)+label,tip+when+need+delivery+supplyText+booked+ready+message,'order:'+o.id,flag(dayText(o.until)))+target
 }
 
 // A weekly goal uses existing production, wholesale and fair controls. The

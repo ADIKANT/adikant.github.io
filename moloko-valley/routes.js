@@ -50,7 +50,7 @@ const Routes=(D=>{
   for(let i=0;ordered()&&i<36;i++){
    const missing=want()
    if(!missing){
-    info=o.festival?D.delivery(s,o).best:D.choices(s,o,quick)[0]
+    info=Number.isFinite(D.showDeadline(s,o))?D.delivery(s,o).best:D.choices(s,o,quick)[0]
     if(!info||info.why)return fail(info?.why||D.shipInfo(s,o).why)
     if(!run('ship',id,info.mode,info.route))return fail('Машина недоступна')
     wait()
@@ -69,7 +69,7 @@ const Routes=(D=>{
       const why=purchase('feed',Math.min(4,Math.ceil(feed/40)))
       if(!why)continue
      }
-     if(!D.milkInfo(s).why&&run('milk')){wait();continue}
+     if(!D.milkInfo(s).why&&run('helpMilk')){wait();continue}
      if(cows.some(c=>!D.milkInfo(s,c.id).why&&run('milk',c.id))){wait();continue}
     }
     if(!buy)return fail('Не хватает '+deficit+' л молока. Можно проверить закупки')
@@ -155,13 +155,24 @@ const Routes=(D=>{
   return {profit:day.profit,count:finish?.count??future.festival?.marks.length??f.marks.length,goal:r.goal,
    closing:s.day===f.until,prize:finish?.prize||0,morning:future.cash}
  }
+ function clubForecast(s,t){
+  const c=D.clubPlan(t)
+  if(!c?.active||c.won||t.day<c.start)return null
+  return {name:c.name,key:c.key,today:c.today,reason:c.reason,
+   milk:Math.max(0,(t.today.ordered?.['0_raw']||0)-(s.today.ordered?.['0_raw']||0))*D.materials.raw.step}
+ }
+ function shiftPreview(s,goal,buy=false){
+  const t=JSON.parse(JSON.stringify(s))
+  if(!D.configure(t,'goal',goal))return null
+  return suggest(t,buy)
+ }
  function suggest(s,allowBuy=false){
   const start=D.forecast(s),goal=objective(s)
   const own=search(s,false,goal,start)
   const shopping=allowBuy&&s.orders.length?search(s,true,goal,start):null
   const best=shopping&&planRank(shopping,own,goal)<0?shopping:own
   const t=best.state
-  return {goal,show:showResult(s,best.orders),buy:best.orders.some(i=>i.moves.some(m=>m.action==='buy')),until:D.now(t),fines:best.f.fines,
+  return {goal,club:clubForecast(s,t),tomorrow:D.sum(t.due,d=>d.day===s.day+1?d.value:0),milk:t.today.litres-s.today.litres,show:showResult(s,best.orders),buy:best.orders.some(i=>i.moves.some(m=>m.action==='buy')),until:D.now(t),fines:best.f.fines,
    raw:D.raw(t),stock:D.boxes(t),place:D.standings(t,true)?.rank||0,points:best.points,
    orders:best.orders,open:D.missingOrders(t),profit:best.f.profit,delta:best.f.profit-start.profit,
    revenue:t.today.rev-s.today.rev,cash:t.cash-s.cash,freight:t.today.freight-s.today.freight,cogs:t.today.cogs-s.today.cogs,
@@ -302,7 +313,7 @@ const Routes=(D=>{
   if(!Array.isArray(moves)||!moves.length)return null
   const farm=JSON.parse(JSON.stringify(state))
   for(const m of moves){
-   if(!['fast','buy','harvest','milk','produce','departTour','ship','fair','spot'].includes(m.action)||!Array.isArray(m.params)||D.now(farm)!==m.start)return null
+   if(!['fast','buy','harvest','milk','helpMilk','produce','departTour','ship','fair','spot'].includes(m.action)||!Array.isArray(m.params)||D.now(farm)!==m.start)return null
    const {out,in:paid}=farm.today
    if(m.action==='fast'&&D.nextAt(farm)!==m.end)return null
    if((m.action==='fair'||m.action==='spot')&&(m.params.length!==2||m.params[0]!==state.league?.p))return null
@@ -311,6 +322,6 @@ const Routes=(D=>{
   }
   return farm
  }
- return {suggest,showResult,attempt,cupIdeas,complete,objective,chooseGoal}
+ return {clubForecast,shiftPreview,suggest,showResult,attempt,cupIdeas,complete,objective,chooseGoal}
 })(typeof module==='undefined'?Dairy:require('./sim.js'))
 if(typeof module!=='undefined')module.exports=Routes

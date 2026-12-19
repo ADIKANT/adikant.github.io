@@ -2967,3 +2967,105 @@ body:not(.reduce) #panel.transit .content>:nth-child(-n+4):is(button,:has(button
  .mini-figure .mini-speech{position:static;display:block;width:auto;margin-top:6px}
  .mini-figure .mini-speech:before{display:none}
 }
+
+/* valley310.css */
+/* Keep the cost of the next step visible next to the commitment. */
+.bar:has(.next-trip){flex-wrap:wrap}
+.bar .next-trip{flex:0 0 100%;font-size:.9rem;line-height:1.32;text-align:left;color:#175334}
+.bar .next-trip.tight{color:#8e3817;background:#fff1d7;border-radius:10px;padding:6px 10px}
+.next-trip button{min-height:36px;font-weight:750;background:transparent;text-decoration:underline;padding:3px 6px;color:inherit}
+
+#hud #enroute[data-flight^="plan-"]{display:flex;gap:3px;padding:4px;width:max-content;max-width:calc(100% - 16px);z-index:10;align-items:stretch}
+#hud #enroute[data-flight^="plan-"] button{flex:1 1 auto;min-width:0;padding:7px 12px;font-size:.87rem;min-height:43px;white-space:nowrap;border-radius:14px}
+#hud #enroute[data-flight^="plan-"] button:last-child{color:#953b1d}
+@media(max-width:470px){
+ #hud #enroute[data-flight^="plan-"]{left:50%;translate:-50%}
+ #hud #enroute[data-flight^="plan-"] button{padding:6px 7px;font-size:13px}
+}
+
+.meal-given,.mini-ingredients .basket{display:flex;align-items:center;justify-content:center;gap:6px}
+.meal-given{font-size:1.22rem;font-weight:800}
+.meal-given img,.mini-ingredients .basket img,.meal-given svg,.mini-ingredients .basket svg{width:36px;height:36px}
+.mini-ingredients .basket{flex-flow:row wrap;min-width:0;flex:1}
+.mini-ingredients .basket span{flex:0 0 100%;font-size:.86rem}
+.mini-ingredients .basket[aria-pressed=true]{outline:3px solid #177249;outline-offset:-3px}
+.mini-ingredients .basket .mini-icon{width:34px;height:34px;flex:none}
+.mini-play .meal-given .mini-icon{height:37px;width:37px;display:inline-block}
+.mini-play .mini-ingredients:has(.basket){display:flex;gap:7px}
+
+.sample-question{display:grid;gap:9px;line-height:1.33;color:#153e2c}
+.sample-question strong{font-size:1rem;font-weight:680}
+.sample-question>div{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.sample-compact{display:grid;min-width:0;background:#fff;border:2px solid #dce7d6;padding:11px 6px;gap:5px;position:relative;color:#173f2c}
+.sample-compact span{font-weight:640}
+.sample-compact span:first-of-type{font-size:1.1em;font-weight:820}
+.sample-compact.chosen{background:#e7f8e0;border-color:#167846}
+.sample-compact.chosen b::before{content:'✓ ';color:#126740}
+.sample-compact{border-radius:14px}
+.sample-pair .vial:only-child{grid-column:1/-1}
+@media(max-height:650px){
+ .content:has(.sample-question){gap:7px;padding-block:6px}
+ .sample-question,.sample-compact{gap:4px}
+ .sample-question strong{font-size:.95rem}
+ .sample-compact{padding:7px 2px;font-size:.92rem}
+ .content:has(.sample-question) .recipe-flow{margin:0}
+}
+
+#hud .endturn{background:#fff7dc;color:#3d573e;box-shadow:0 3px 0 #baa867,0 4px 12px #122b1e35;text-shadow:none;border:2px solid #fffdf2}
+#hud #enroute .rush{width:auto;min-width:72px;flex:none;padding:5px 12px;color:white;background:#117648;font-size:.94rem;font-weight:790;white-space:nowrap}
+#hud #enroute .rush:hover{background:#075839}
+#hud #enroute .eta{min-width:0}
+#hud #enroute .eta>span:not(:has(small)){grid-template-columns:1fr;column-gap:0}
+#hud #enroute .eta>span:not(:has(small)) .track{grid-column:1}
+@media(max-width:500px){#hud #enroute .rush{padding-inline:7px;min-width:61px;font-size:13px}}
+
+.collar{display:inline-grid;place-content:center;vertical-align:middle;min-width:23px;min-height:22px;padding:0 3px;margin-right:5px;border:3px solid var(--band);background:#fffcec;color:#233f32;border-radius:9px;font-style:normal;font-size:12px;font-weight:850;line-height:1;box-shadow:0 1px 2px #182f3130}
+#paddock .yard-animal.located{border-radius:50%;outline:3px solid #fff4ac;box-shadow:0 0 0 3px #115334;z-index:2}
+#paddock .yard-tag{display:flex;align-items:center;padding:3px 8px 3px 4px;max-width:49%;font-size:13px;z-index:4}
+#paddock .yard-animal.located+.yard-tag{opacity:1}
+#paddock:has(.yard-animal.located) .yard-animal:not(.located):not(:focus-visible)+.yard-tag{opacity:0}
+
+/* Only the current action has a large target. The book is optional. */
+.mini-main.first-tool{min-height:60px;gap:10px}
+.mini-main.first-tool .kid-pic{width:47px;height:47px}
+.milk-picture[data-step=prepare]>.place-pail{display:grid;position:absolute;place-items:center;inset:36% 26% 3%;background:#fffceb;border-radius:50%;border:3px solid #ffbe3c;box-shadow:0 2px 6px #603e2355}
+.place-pail .kid-pic{width:89%;height:89%}
+.place-pail .kid-pic .cartoon{width:auto;height:100%;max-width:100%;aspect-ratio:1}
+.place-pail .kid-pic+span{display:none}
+#panel .tale-link{display:flex;align-items:center;justify-content:center;gap:10px;padding:5px 13px;border-radius:16px;color:#225440;background:#e8f3da;line-height:1.2;font-weight:740}
+#panel .tale-link img{height:36px;width:36px;object-fit:contain}
+#panel .story-peek{margin-left:auto;background:#fff4d4;padding:3px;flex:none;min-width:44px;border-radius:14px}
+#panel .story-peek img{display:block;width:36px;height:36px}
+.story-gallery{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.story-tile{display:grid;place-items:center;gap:3px;background:linear-gradient(#fcfae8,#f8edbe);padding:8px 4px;border:1px solid #ead69f;box-shadow:0 2px 0 #e1cc91;border-radius:18px;line-height:1.18;font-size:.98rem}
+.story-tile .cartoon{width:clamp(46px,10dvh,78px)}
+.short-story{display:grid;text-align:center;gap:12px;justify-items:center;line-height:1.35}
+.short-story p{font-size:clamp(1rem,3.25dvh,1.21rem);max-width:31ch;font-weight:680}
+#panel .story-art{display:flex;justify-content:center;align-items:center;position:relative;width:100%;height:clamp(125px,29dvh,215px);place-items:center;padding:0;background:radial-gradient(ellipse at 50% 18%,#fffeed,#eee6b9);border:2px solid #edcf83;border-radius:22px;overflow:hidden;opacity:1;filter:none}
+#panel .story-art:disabled{border-color:#a0c97e;background:radial-gradient(ellipse at 50% 15%,#fdfff2,#d7edbe)}
+.story-art>*{pointer-events:none}
+.story-art .familiar{width:80%;height:90%;position:relative}
+.story-art>.cartoon,.story-art>.fruit-crate,.story-art>.pail-level{width:clamp(100px,25dvh,177px)}
+.story-art>.fruit-crate{position:relative;inset:auto;aspect-ratio:1}
+.story-art .pail-level .cartoon{width:78%;margin:auto}
+.story-art>.story-field,.story-art>.wash-station{position:absolute;inset:0}
+.story-art .wash-station svg{height:100%}
+.story-truck{position:relative;width:clamp(124px,29dvh,209px);display:block}
+.story-truck>.cartoon{width:100%}
+.story-art .van-door{display:grid;place-items:center;position:absolute;top:25%;left:9%;height:35%;width:28%;border:2px solid #6f807f;border-radius:5px;background:#345f58;transform:skewY(-7deg);box-shadow:inset 3px 3px 3px #15231470}
+.story-art .van-door i:not(.cartoon){width:100%;height:100%;background:linear-gradient(to right,#fff,#ddd 44%,#8d9796 46%,#f7f6f5 50%,#b3b9c1);border-radius:2px}
+.story-art .van-door i:not(.cartoon):after{content:"";position:absolute;width:16%;height:26%;right:25%;top:40%;background:#305849;border-radius:7px}
+.story-art .van-door .cartoon{width:100%}
+.story-art>svg{position:absolute;bottom:9%;right:18%;height:50px;width:50px;border-radius:50%;background:#278157;color:white;padding:9px}
+.milk-result{display:grid;gap:8px;border-radius:18px;padding:12px;background:linear-gradient(135deg,#ffefd2,#fffbeb);text-align:center;line-height:1.3}
+.milk-result .picture-sum{padding:0;background:none}
+.milk-result .picture-sum .cartoon{width:clamp(55px,10dvh,92px)}
+@media(max-height:620px){.story-tile{font-size:.9rem}.story-gallery{gap:6px}.short-story{gap:8px}.story-tile .cartoon{width:44px}}
+@media(prefers-reduced-motion:no-preference){body:not(.reduce) .revealed .story-art>:not(.familiar){animation:prize .36s ease-out both}}
+
+@media(max-height:625px){.yard-hint{padding:6px 10px;gap:7px;font-size:14px}.yard-hint svg{width:23px;height:23px}.yard-hint small{font-size:13px}}
+/* One transport bar replaces the clock shortcut during a plan. */
+#hud:has(#enroute[data-flight^="plan-"]) #speed{display:none}
+#panel .shift-table{display:grid;grid-template-columns:minmax(80px,1fr) minmax(90px,auto) 48px;align-items:center;gap:.65rem .4rem}
+.shift-table>:nth-child(3n+2),.shift-table>:nth-child(3n){text-align:right}
+@media(max-width:374px){#panel .shift-table{font-size:.94rem}}

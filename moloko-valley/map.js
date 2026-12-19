@@ -88,8 +88,9 @@ function siteMarkup([id,name,X,Y,W,H,L,action=id,lot='',level=0]){
  const on=active===id||!!lot&&active===lot
  const css=['site',on?'on':'',muted?'rural':'',empty?'vacant':'',lot&&state.building?.id===lot?'building':''].join(' ')
  const tagY=empty?50:((L-Y)*100/H+50)
- const title=empty?'Построить · '+name:id==='farm'?'Ферма на карте':name
- const pic={farm:'cow',mill:'mill',field:'hay',factory:'plant',warehouse:'case',orders:'market',lab:'lab',garage:'truck'}[id]||'tools'
+ const display=id==='orders'&&state.breakfastDisplay
+ const title=display?name+'. На витрине '+Dairy.products[display.p].name:empty?'Построить '+name:id==='farm'?'Ферма на карте':name
+ const pic=display?'p'+display.p:{farm:'cow',mill:'mill',field:'hay',factory:'plant',warehouse:'case',orders:'market',lab:'lab',garage:'truck'}[id]||'tools'
  const text=empty?'<b>+</b><span>'+name+'</span>':'<img class="pin-image" alt="" src="'+asset(pic)+'"><span class="pin-title">'+name+'</span>'+(muted&&!level?'<em aria-hidden="true">+</em>':'')
  const rank=level>1&&!empty?'<span aria-hidden="true" class="levels">'+'<b></b>'.repeat(level)+'</span>':''
  const point=on&&!empty?'<i aria-hidden="true">!</i>':''
