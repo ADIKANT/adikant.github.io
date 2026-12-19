@@ -206,20 +206,52 @@ function DairyInquiry(D){
   const hard=D.difficulty(s,'questions')==='hard'
   return (hard?3:2)+Math.floor(draw(s,p,46)*(hard?4:3))
  }
+ // Advanced cases always combine a delivery threshold and the net
+ // return on the entire consignment. Both numbers appear in the question.
+ function jointOffer(s,p,track,[a,b],aim,want){
+  const count=sampleCount(s,p),diff=(b.cost-a.cost)*count
+  if(diff<=0)return null
+  const grade=aim==='grade'&&b.quality>a.quality
+  const measure=grade?'quality':'life',value=a[measure]
+  if(b[measure]<=value)return null
+  const loss=Math.max(0,Math.min(value-1,1+Math.floor(draw(s,p,60+track)*2)))
+  const extraOnly=!!want&&draw(s,p,66+track)<.52
+  const minimum=(extraOnly?b:a)[measure]-loss
+  const step=Math.min(diff,10+10*Math.floor(draw(s,p,70+track)*6))
+  const storage=aim==='storage'?Math.min(diff-step,10+5*Math.floor(draw(s,p,75+track)*5)):0
+  const premium=diff-storage+(want&&!extraOnly?step:-step)
+  const price=Math.max(D.quote(s,p),b.cost+100)
+  const values=[count*(price-a.cost)-storage,count*(price-b.cost)+premium]
+  const allowed=[a,b].map(row=>row[measure]-loss>=minimum)
+  const expected=Number(!allowed[0]||allowed[1]&&values[1]>values[0])
+  const quantity=n=>n+' '+(grade?['баллов','балл','балла']:['дней','день','дня'])[n%100>=11&&n%100<=14?0:n%10===1?1:n%10>=2&&n%10<=4?2:0]
+  const terms=grade?'В пути качество снизится на '+quantity(loss)+'. Для приемки нужно хотя бы '+quantity(minimum)+'.':
+   'Дорога займет '+quantity(loss)+'. При получении до конца срока годности должно остаться хотя бы '+quantity(minimum)+'.'
+  const why=grade?'Качество при доставке':'Срок при доставке'
+  const names={margin:'Кафе',distance:'Дальний магазин',storage:'Склад',grade:'Кондитерская',limit:'Лавка'}
+  const brief=names[aim]+' примет '+crateCount(count)+' по '+price+' ₽. '+terms+
+   (storage?' За хранение обычной партии заплатим '+storage+' ₽.':'')+
+   ' За всю отборную партию доплатят '+premium+' ₽. Какую партию выгоднее отправить с учетом условий приемки?'
+  const reason=why+' у обычного образца '+quantity(value-loss)+', у отборного '+quantity(b[measure]-loss)+'. '+
+   'Обычная партия принесла бы '+values[0]+' ₽, отборная '+values[1]+' ₽.'+
+   (!allowed[0]?' Обычный вариант не пройдет приемку.':' Оба подходят, сравниваем прибыль.')
+  return {aim,brief,reason,expected,rule:{measure,minimum,loss,price,count,storage,premium}}
+ }
  function problem(s,p,track,samples,requested=''){
   const [a,b]=samples,hard=D.difficulty(s,'questions')==='hard',simple=D.difficulty(s,'questions')==='easy'
   const options=[],recent=s.practice?.topics||[],diff=b.cost-a.cost
   const keys=s.practice?.keys||[]
   const streak=fn=>keys.length===3&&keys.every(k=>fn(k)===fn(keys[0]))
   function add(aim,expected,brief,reason){
-   options.push({aim,expected,brief,reason})
+   const advanced=hard&&jointOffer(s,p,track,samples,aim,expected)
+   options.push(advanced||{aim,expected,brief,reason})
   }
   if(simple){
    if(diff)add('cost',Number(diff<0),'Какой ящик обойдется дешевле?','Обычный ящик стоит '+a.cost+' ₽, отборный стоит '+b.cost+' ₽.')
    if(b.quality!==a.quality)add('quality',Number(b.quality>a.quality),'У какого образца выше оценка?','У обычного образца '+a.quality+' из 100, у отборного '+b.quality+' из 100.')
    if(b.life!==a.life)add('life',Number(b.life>a.life),'Какой образец дольше сохранит свежесть?','Обычный хранится '+a.life+' дн., отборный хранится '+b.life+' дн.')
   }else{
-   const strict=streak(k=>k>>1)?!(keys[0]>>1):draw(s,p,41+track)<.5
+   const strict=streak(k=>k>>1)?!(keys[0]>>1):draw(s,p,(hard?193:41)+track)<.5
    const count=sampleCount(s,p)
    const fee=diff*count
    if(fee>0){
@@ -262,7 +294,7 @@ function DairyInquiry(D){
   const roll=salt=>D.roll(s.seed,s.day,p,attempts(s,p),round,salt,418)
   const easy=['cost','quality','life'].includes(q.aim)
   const seed=Math.floor(roll(7)*2147483647)+1
-  const local={...s,seed,practice:undefined,challenge:{questions:easy?'easy':D.difficulty(s,'questions')}}
+  const local={...s,seed,practice:undefined,challenge:{questions:easy?'easy':q.rule?'hard':'normal'}}
   const premium=90+5*((round*7+Math.floor(draw(s,p,129)*21))%21)
   const base=q.samples[0].cost+10*(1+round%7)
   const a={cost:base,quality:84+Math.floor(roll(8)*8),life:3+Math.floor(roll(9)*4)}
@@ -310,10 +342,21 @@ function DairyInquiry(D){
   r.score=Math.max(r.score,score);v.lesson.best=r.score
   return true
  }
- function finishTasting(s,id){
+ // A corrected answer keeps the study reward. Independent mastery requires
+ // the first answer on a fresh set of figures, with no second lab charge.
+ function markPractice(s,v){
+  const r=s.practice?.log?.find(x=>x.p===v.p&&x.visit===v.lesson?.visit&&x.day===s.day)
+  const d=v.drill
+  if(!r||r.method==='first'||r.mastered||!d||d.checked||d.n<=(r.drills||0)||![0,1].includes(v.sample))return false
+  r.drills=d.n
+  if(v.sample===d.task.expected)r.mastered=true
+  return true
+ }
+ function finishTasting(s,id,blend){
   if(!Number.isInteger(id)||id<0||id>14)return false
   const m=memory(s)
   m.tastes=m.tastes.slice(-3).concat(id)
+  if(['precise','range'].includes(blend))m.blend=blend
   return true
  }
  function studyResult(s,p,track,score=0){
@@ -322,6 +365,6 @@ function DairyInquiry(D){
   const duration=Math.max(1,a.days-Number(score>=75))
   return {...a,duration,ready:s.day+duration,saved:a.days-duration,interest:track<0?(score>=70?15:3):0,after:D.raw(s)-a.litres,left:s.cash-a.fee}
  }
- return {situation,problem,sampleCount,sameRule,stepOrder,answerOrder,problemIds,exercises,finishLesson,reviewLesson,finishTasting,studyResult,attempts}
+ return {situation,problem,sampleCount,sameRule,stepOrder,answerOrder,problemIds,exercises,finishLesson,reviewLesson,markPractice,finishTasting,studyResult,attempts}
 }
 if(typeof module!=='undefined')module.exports=DairyInquiry

@@ -243,15 +243,15 @@ function loadPanel(m){
    'mini-crate'+(m.c.helper?' store-'+crate.temp:'')+(used>=0&&used===check.bad?' mini-misplaced':''),used!==-1,((m.pool?'Ящик для остановки ':'Груз номер ')+crate.stop)+', плюс '+crate.temp+' градусов',m.selected===i)
  }))
  const chambers=row([2,5].map((temp,i)=>{
-  const content=m.picks.filter(x=>x.temp===temp)
-  return button('pick'+(i+4),(m.c.helper?icon(temp===2?'drop':'bloom'):'')+'<b>+'+temp+' °C</b><span>'+[0,1].map(k=>content[k]?'№ '+m.crates[content[k].i].stop:'·').join(' / ')+'</span>','mini-zone mini-zone'+i,m.selected<0||content.length===2,'Отсек плюс '+temp+' градусов, занято '+content.length+' из 2')
+  const content=m.picks.filter(x=>x.temp===temp),capacity=rounds.chamberSize(m,temp)
+  return button('pick'+(i+4),(m.c.helper?icon(temp===2?'drop':'bloom'):'')+'<b>+'+temp+' °C</b><span>'+Array.from({length:capacity},(_,k)=>content[k]?'№ '+m.crates[content[k].i].stop:'·').join(' / ')+'</span>','mini-zone mini-zone'+i,m.selected<0||content.length>=capacity,'Отсек плюс '+temp+' градусов, занято '+content.length+' из '+capacity)
  }))
  const size=m.crates.length
  const next=size-filled,box=m.crates[m.selected]
  const info=check.problem?check.problem+' Стрелка отменяет последний шаг.':
   filled===size?'Все на месте, можно закрывать кузов.':m.c.tour?
    (box?'Выберите отсек по температуре на этикетке.':'У двери должен оказаться груз для ближайшего магазина.'):box?box.stop!==next?'Сначала нужен № '+next+'. Смените груз.':'Выберите отсек +'+box.temp+' °C.':'Выберите груз № '+next+'.'
- const instruction=m.c.tour?'Сначала положите груз для последней остановки. Порядок поездки. '+m.c.tour.groups.map(g=>text(g.buyer)).join(' → ')+'.':m.pool?'Наш адрес первый, поэтому наш груз № 1 ставим у двери последним. Начните с № 4.':
+ const instruction=m.c.tour?'Начните с последней остановки. В этой игре температура указана на грузе. Маршрут. '+m.c.tour.groups.map(g=>text(g.buyer)).join(' → ')+'.':m.pool?'Наш адрес первый, поэтому наш груз № 1 ставим у двери последним. Начните с № 4.':
   size===1?'У ящика на этикетке указана температура хранения.':
   (m.c.quantity>size?'Разделили заказ на 4 группы. ':'')+'У двери нужен № 1. Начните с № '+size+' и сверьте температуру.'
  return line(label('Порядок погрузки')+tag(filled+' из '+size))+
@@ -260,8 +260,10 @@ function loadPanel(m){
 function labPanel(m){
  const amounts=qualities(m.picks),rating=rounds.tasteResult(m,m.picks)
  const profile=flavor.map((name,i)=>{
-  const n=amounts[i],target=m.target[i],state=n===target?'mini-perfect':n>target?'mini-excess':''
-  return '<div class="mini-sample '+state+'"><span>'+name+'</span><div class="mini-swatch"><i style="width:'+n*12.5+'%"></i><b style="left:'+target*12.5+'%"></b></div><strong>'+n+' / '+target+'</strong></div>'
+  const n=amounts[i],[lo,hi]=m.band?.[i]||[m.target[i],m.target[i]]
+  const state=n>hi?'mini-excess':n>=lo?'mini-perfect':'',target=lo===hi?lo:lo+'–'+hi
+  const marks=lo===hi?'<b style="left:'+lo*12.5+'%"></b>':'<em style="left:'+lo*12.5+'%;width:'+(hi-lo)*12.5+'%"></em>'
+  return '<div class="mini-sample '+(m.band?'mini-range ':'')+state+'"><span>'+name+'</span><div class="mini-swatch"><i style="width:'+n*12.5+'%"></i>'+marks+'</div><strong>'+n+' / '+target+'</strong></div>'
  }).join('')
  const done=m.picks.length===4
  const switches=row(flavor.map((v,i)=>{
@@ -269,25 +271,26 @@ function labPanel(m){
   return button('pick'+i,icon(['drop','bloom','cream'][i])+'<b>'+first+'</b><small>'+second+(price?'<br>'+price:'')+'</small>',
    'mini-tone',done,[first,second,price].filter(Boolean).join(', '))
  }))
- const instruction=done?'Сверьте смесь с метками. Последнюю нотку можно отменить.':
+ const instruction=m.band?(done?'Сравните цену и вкус. Последнюю нотку можно отменить.':'Выберите 4 нотки. Найдите самую дешевую смесь в указанных пределах.'):
+  done?'Сверьте смесь с метками. Последнюю нотку можно отменить.':
   (m.correction?'В основе три нотки. Выберите последнюю.':'Выберите четыре нотки. Каждая меняет две шкалы.')
- const budget=!m.budget?'':' Смесь стоит '+rating.cost+' ₽. Лимит '+m.budget+' ₽.'+(done?'':' За превышение оценка снизится.')
+ const budget=!m.budget?'':' Смесь стоит '+rating.cost+' ₽. Лимит '+m.budget+' ₽.'+(rating.cost<=m.budget?' Осталось '+(m.budget-rating.cost)+' ₽.':' Сверх лимита '+(rating.cost-m.budget)+' ₽.')
  const summary=m.picks.length?'Добавили '+marks[m.picks.at(-1)]+'. Сверьте полоски с метками.':'У каждой нотки свой оттенок во флаконе.'
  return line(label('Профиль вкуса')+tag(m.picks.length+' из 4'))+
  prompt(instruction+budget)+
  '<div class="mini-levels">'+profile+'</div>'+switches+
- note(m,done?rating.score+' из 100. '+(!rating.diff?'Все три метки совпали.':'Можно изменить смесь.'):summary)+
+ note(m,done?rating.score+' из 100. '+(m.band?(rating.fits?rating.diff?'Вкус подходит, есть смесь дешевле.':'Самый выгодный состав.':'Вкус вне диапазона.'):!rating.diff?'Все три метки совпали.':'Можно изменить смесь.'):summary)+
  pair(undo(m.picks.length<=(m.correction?3:0)),primary('Проверить вкус',!done))
 }
 function quoteLine(m,unit,qty){
  const gross=unit*qty,net=gross-tradeCost(m,qty),q=m.c.costTable?.[qty],f=q?.forecast
  return '<span>'+qty+' ящ. по '+rub(unit)+'</span><strong>'+rub(gross)+'</strong>'+
   (q||m.cost?'<small>До расходов на рейс '+(net>0?'+':'')+rub(net)+'</small>':'')+
-  (q?'<small>Со склада '+q.ready+' за '+rub(q.stock)+'. '+(q.queued?'В работе '+q.queued+' за '+rub(q.waitingCost)+'. ':'')+
+  (q?'<small>'+(q.ready?'Со склада '+q.ready+' ящ. за '+rub(q.stock)+'. ':'')+(q.queued?'В работе '+q.queued+' ящ. за '+rub(q.waitingCost)+'. ':'')+
    (q.missing?(q.select?'Отборный выпуск ':'Выпуск ')+q.missing+' за '+rub(q.make)+'.':'')+
-   (q.raw?' Для '+q.raw+' л заложено около '+rub(q.estimate)+'. Закупка '+q.litres+' л за '+rub(q.purchase)+'.':'')+
+   (q.raw?' Для розлива сейчас не хватает '+q.raw+' л. Их доля в затратах около '+rub(q.estimate)+'. Поставщик продаст '+q.litres+' л за '+rub(q.purchase)+'.':'')+
    (q.why?' '+text(q.why)+'.':'')+'</small>':'')+
-  (f?'<small>К сроку '+f.possible+' из '+qty+' без закупки.'+(f.extra?' С докупкой на '+rub(f.extra)+' получится '+f.withBuy+'.':'')+
+  (f?'<small>К завтрашнему вечеру '+f.possible+' из '+qty+' без докупки молока.'+(f.extra?' С докупкой на '+rub(f.extra)+' получится '+f.withBuy+'.':'')+
     (q.risk?' В резерве других заказов '+q.risk+' л.':'')+
     (f.lag?' При поставке завтра оплата в день '+f.payDay+'.':' Оплата при получении.')+
     ' Штраф за срыв '+rub(m.c.fine(unit,qty))+'.</small>':'')
@@ -1022,16 +1025,18 @@ function warehouse(g,m,age){
   box(g,x+50,76,64,25,5,ink,'#fffdf7',1.6)
   g.font='bold 18px system-ui, sans-serif';g.fillStyle='#fff';g.textAlign='center'
   g.fillText('+'+temp+'°',x+82,95)
-  for(let j=0;j<2;j++){
-   const p=boxes[j],cx=x+46+72*j,cy=165
-   box(g,cx-32,cy-3,64,7,2,'#fff9e26b')
+  const slots=rounds.chamberSize(m,temp),scale=Math.min(1,2/slots)
+  for(let j=0;j<slots;j++){
+   const p=boxes[j],cx=x+10+(j+.5)*144/slots,cy=165
+   box(g,cx-32*scale,cy-3,64*scale,7,2,'#fff9e26b')
    if(!p)continue
    const active=p===m.picks.at(-1)&&('pick'+(i+4))===m.flash
    const drop=active?1-clamp(age/.49):0
    const crateData=m.crates[p.i]
-   crate(g,cx+(i?-69:69)*drop,cy+40*drop-19*sin(drop*PI),crateData.stop,crateData.temp)
+   g.save();g.translate(cx+(i?-69:69)*drop,cy+40*drop-19*sin(drop*PI));g.scale(scale,scale)
+   crate(g,0,0,crateData.stop,crateData.temp);g.restore()
   }
-  if(m.selected>=0&&boxes.length<2&&(!m.c.helper||!m.c.point||m.crates[m.selected].temp===temp)){
+  if(m.selected>=0&&boxes.length<slots&&(!m.c.helper||!m.c.point||m.crates[m.selected].temp===temp)){
    g.save();g.setLineDash([6,6]);g.lineDashOffset=-m.t*16
    box(g,x+10,103,144,66,5,null,'#e8f7d7',1.7);g.restore()
   }
@@ -1059,7 +1064,7 @@ function lab(g,m,age){
    const u=clamp(age/.54)
    oval(g,x,48+u*31,4,5+u*2,fills[i][1])
   }
-  if(values[i]===m.target[i])shine(g,x+25,128,3+sin(4*t+i)*1.9)
+  if(m.band?values[i]>=m.band[i][0]&&values[i]<=m.band[i][1]:values[i]===m.target[i])shine(g,x+25,128,3+sin(4*t+i)*1.9)
  }
  dust(g,t)
 }
@@ -1243,7 +1248,7 @@ function mount(host,kind,context={},finish,ending=null){
   if(kind==='drive'&&!direction&&!context.adult)context.guideVoice?.(m.started?'drivePractice':'drive')
   const noteEl=get('.mini-note')
   const detail=kind==='feed'?m.picks.map(i=>names[i]).join(', '):
-   kind==='lab'?qualities(m.picks).map((n,i)=>flavor[i]+' '+n+' из '+m.target[i]).join('. '):
+   kind==='lab'?qualities(m.picks).map((n,i)=>flavor[i]+' '+n+(m.band?' в пределах '+m.band[i].join('–'):' из '+m.target[i])).join('. '):
    kind==='mill'?'Цель '+ideal(m)+', сейчас '+rpm(m)+' оборотов в минуту':
    kind==='milk'&&m.training===3?'Закрепите четыре стакана. Установлено '+[1,2,4,8].filter(x=>x&m.cups).length+' из 4.':
    kind==='milk'&&m.manual&&!m.training&&!m.paused&&!m.hands?'Цель от '+(milkGoal(m)-milkWidth(m))+' до '+(milkGoal(m)+milkWidth(m)):

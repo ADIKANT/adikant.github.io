@@ -10,26 +10,65 @@ const atSite={barn:'farm',field:'field',mill:'mill',works:'factory',cold:'wareho
 const milkReady=()=>s.jobs.some(j=>j.kind==='raw')
 const boxReady=p=>s.jobs.some(j=>j.lot&&(p===undefined||p===j.lot.p))
 const cowName=c=>safe(c.name)
+function sharedCareDoor(morning=false){
+ if(!D.adult(s)||s.day<2)return ''
+ const c=D.careStatus(s)
+ if(morning&&!c.missed&&!s.pasture)return ''
+ const label=s.pasture?s.pasture.back?'С завтрашнего утра ухаживаем сами':'За стадом ухаживают соседи':
+  c.missed?'Коровы пропустили несколько кормлений':'Как живет стадо'
+ const detail=s.pasture?'Молоко остается соседям. Здоровье стада '+c.grade+' из 100.':
+  (c.days?'Дней без пропуска кормлений '+c.fed+' из '+c.days+'. ':'')+'Можно договориться о помощи.'
+ return line('cow',label,detail,'sharedCare',flag('Уход',c.missed?'yellow':''))
+}
+function sharedCare({confirm=false}){
+ const c=D.careStatus(s),active=s.pasture
+ const meals=D.sum(s.cows,v=>D.breeds[v.breed].feed)
+ const agreement=note('Соседи кормят коров на вашем пастбище и забирают удой в обмен на уход. Коровы остаются вашими. Здоровье восстанавливается на 3 балла за ночь, максимум до 100.')
+ const status=metrics(['Здоровье',c.grade+' / 100'],['Коровы',s.cows.length],['Корм в день',meals+' кг'])
+ const price=small('Доплаты нет. Обычные расходы на содержание остаются. Поставки в пути дойдут, заказы останутся в силе. Для цеха используйте запасы или купите молоко.')
+ if(confirm&&!active)return sheet('Поручить стадо соседям?','cow',status+agreement+price+
+  whyNote('Сразу после подтверждения доить коров самим уже нельзя. Вернуть уход себе можно со следующего утра.')+
+  (s.orders.some(o=>o.accepted)?btn('orders','Проверить обязательства'):'')+whyNote(c.why),
+  btn('careDecision:cancel','Отмена')+mainBtn('careDecision:start','Поручить уход',!!c.why))
+ const history=c.days?small('Дней без пропуска кормлений за неделю '+c.fed+' из '+c.days+'.'):''
+ return sheet('Забота о стаде','cow',status+history+
+  (active?card('<b>Соседи взяли стадо под опеку в день '+active.since+'</b>',small(active.back?'Завтра в 08:00 вы снова ухаживаете за стадом.':'Вернуть уход себе можно со следующего утра.'),
+    small('Понадобится '+meals+' кг корма. У вас '+s.feed+' кг.'),
+    group(btn('buy:raw','Купить молоко'),btn('field','Проверить корм'))):
+   card('<b>Уход дома</b>',small(c.hungry?'Осталось покормить '+plural(c.hungry,'корову','коров','коров')+'. На сегодня нужно '+D.feedNeed(s)+' кг, в запасе '+s.feed+' кг.':'Сегодня все сыты.'),
+    small('После кормления здоровье каждой коровы за ночь вырастет на 3 балла. Если денег мало, соседи помогут без доплаты.'),btn('farm','К коровам')))+
+  agreement+price+whyNote(c.why)+(D.hasClub(s)?clubDoor():''),
+  btn('back','Назад')+(active?mainBtn(active.back?'careDecision:stay':'careDecision:return',active.back?'Оставить у соседей':'Ухаживать с утра'):
+    mainBtn('careDecision:ask','Обсудить помощь',!!c.why)))
+}
+function careDecision(a){
+ if(view.id!=='sharedCare')return
+ if(['ask','cancel'].includes(a))return update({confirm:a==='ask'},false)
+ if(a==='start'&&!view.confirm)return
+ if(!D.arrangeCare(s,a))return
+ view.confirm=false
+ refresh(a==='return'?'Завтра ухаживаем сами.':'Соседи присмотрят за стадом.','cow')
+}
 function farm(){
  if(!s.buildings.barn)return buildPage({key:'barn'})
  const a=D.herdHelp(s)
  const list=s.cows.map(c=>{
   const fed=c.lastFeed===s.day,done=c.lastMilk===s.day,r=D.breeds[c.breed]
   return btn('cow:'+c.id,pictureCow(c,fed&&!done?'eat':'idle')+'<span class="flex"><b>'+cowName(c)+'</b>'+small(r.name+' · Ур. '+D.cowLevel(c))+heartBar(c.trust)+'</span>'+
-    flag(done?c.lastYield+' л':fed?'Подоить':'Покормить',done?'':'yellow')+(D.points(c)>0?'<i class="point">+</i>':''),'cow-line line action')
+    flag(s.pasture?'У соседей':done?c.lastYield+' л':fed?'Подоить':'Покормить',done?'':'yellow')+(D.points(c)>0?'<i class="point">+</i>':''),'cow-line line action')
  }).join('')
  const next=D.careNext(s)||s.cows[0],care=D.carePlan(s),quick=D.calibration(s)
  return sheet('Коровник','cow',
   metrics(['Стадо',s.cows.length+' из '+D.beds(s)],['Корм',num(s.feed)+' кг'],['Надоили',s.today.litres+' л'])+
   (isFirst()&&s.guide?tip('Загляните к буренке. Погладьте ее и угостите любимым лакомством.'):s.calf?note('Телочка подрастает. С '+s.calf.due+' дня ей понадобится свободное место.'):'')+
-  careSummary(care,a,quick)+lastCowLine()+
+  (s.pasture?'':careSummary(care,a,quick)+lastCowLine())+sharedCareDoor()+
   (s.cows.length>2?yardDoor():'')+outingDoor()+list+(s.cows.length<D.beds(s)&&!isFirst()?line('cow','Купить корову','Шесть пород, у каждой свой характер','shop',icon('plus')):'')+
   (a.feed>s.feed?line('hay','Нужен корм','Не хватает '+(a.feed-s.feed)+' кг',care.action,flag(careLabel(care))):'')+
   (a.free<a.qty?line('milk','Освободите танк','Вмещается еще '+a.free+' л','factory',flag('На розлив')):'')+
   (!a.helper&&s.cows.length>1&&!a.why?small('Общее доение включает кормление. За личный уход коровы дадут больше молока. Израсходуем '+a.feed+' кг корма.'):'')+
   (!isFirst()?(s.cows.length>2?'':yardDoor())+visitDoor():'')+
   group(link('field','Поле'),link('buy:feed','Поставщики'),link('build:barn','Расширить')),
-  care.kind!=='done'&&(a.why||D.junior(s)&&!a.helper)?careButton(care):s.cows.length===1&&!a.why?mainBtn('cow:'+next.id,kidAction('stroke','К корове · '+cowName(next))):
+  s.pasture?mainBtn(D.raw(s)?'factory':'buy:raw',D.raw(s)?'На завод':'Купить молоко'):care.kind!=='done'&&(a.why||D.junior(s)&&!a.helper)?careButton(care):s.cows.length===1&&!a.why?mainBtn('cow:'+next.id,kidAction('stroke','К корове · '+cowName(next))):
    !a.why?mainBtn('herdMilk',kidAction('bucket',(a.helper&&D.junior(s)?'Вместе с Аней':'Подоить стадо')+' · '+a.qty+' л')):milkReady()?mainBtn('watch',kidAction('ride','К молоковозу')):a.qty?mainBtn(a.feed>s.feed?'field':'factory',a.feed>s.feed?kidAction('tractor','Заготовить корм'):kidAction('plant','На завод')):mainBtn(D.raw(s)?'factory':'guide',D.raw(s)?kidAction('plant','На завод'):kidAction('guide','Дальше')),
    'Ферма «'+safe(s.name)+'»')
 }
@@ -38,6 +77,7 @@ function cowPage({cowId}){
  if(!s.buildings.barn)return buildPage({key:'barn'})
  const c=D.cow(s,cowId)
  if(!c)return farm()
+ if(s.pasture)return sheet(cowName(c),'cow',pictureCow(c,'happy')+small('Здоровье '+c.health+' из 100. О корове заботятся соседи. Она любит '+treatCase(c.favorite)+'.')+sharedCareDoor(),btn('farm','К стаду')+mainBtn('sharedCare','Об уходе'))
  const b=D.breeds[c.breed],a=D.milkInfo(s,c.id),r=a.rows[0]||D.milkFactors(s,c)
  const fed=c.lastFeed===s.day,done=c.lastMilk===s.day,loved=c.lastCare===s.day
  const level=D.cowLevel(c),points=D.points(c),levelEnd=[0,12,35,72,125][level]
@@ -57,7 +97,7 @@ function cowPage({cowId}){
   (blocked&&!done?whyNote(fed?a.why:'Нужно еще '+(b.feed-s.feed)+' кг корма'):'')+
   (done?outingDoor(c):'')+
   walkRecap(c)+
-  (!fed&&!done?small('Любимое угощение. '+D.snacks[c.favorite]+'. Сегодня просит '+treatCase(D.treatToday(s,c))+'.'):'')+
+  (!fed&&!done?small('Всегда любит '+treatCase(c.favorite)+'. Сегодня просит '+treatCase(D.treatToday(s,c))+'.'):'')+
   (fed&&!done?milkRoom(c,a):'')+
   (D.careMastery(s)&&s.cows.length>1?btn('careChoice:'+c.id,D.shift(s).care===c.id?'Убрать из избранных':'Ухаживать лично каждый день'):'')+
   (points?line('star','Новый навык','Распределите очки · '+points,'skills:'+c.id,flag('Развить')):row('<b>Навыки</b>',link('skills:'+c.id,'Открыть')))+
@@ -81,6 +121,7 @@ function shop({breed,coat,name,full}){
  const a=D.purchaseInfo(s,breed)
  return sheet('Ярмарка буренок','cow',compareCows(breed,coat)+
   nicknameInput(name)+cashLine()+
+  (!a.why&&s.staff[3]?feedAllowance(D.breeds[breed].feed,a.price):'')+
   (s.cows.length>=D.beds(s)?line('shed','Нужны места','Расширьте коровник','build:barn',flag('Строить')):whyNote(a.why)),
   mainBtn('purchase','Купить · '+rub(a.price),!!a.why),'В коровнике '+s.cows.length+' из '+D.beds(s))
 }
@@ -277,11 +318,29 @@ function labPage({p,track:tech}){
   r?mainBtn('close',kidAction('shed','К карте')):btn('easy:lab','Запустить за '+rub(a.fee),'quiet',!!a.why)+mainBtn('workshop:'+p,kidAction('lab','Опыт с Аней')),
   'Открыто '+s.recipes.length+' из '+D.products.length+' рецептов')
 }
+function feedAllowance(extra=0,price=0){
+ if(s.pasture)return small('Соседи кормят все стадо, включая новых коров. Вы оставляете им удой.')
+ const q=D.feedBudget(price?{...s,cash:s.cash-price}:s,extra)
+ const rest=s.feed+q.incoming
+ if(!q.missing&&!q.afterShift)return small((extra?'После покупки ':'Сегодня ')+'корма хватит. Нужно '+q.need+' кг, с доставкой есть '+rest+' кг.')
+ const permit=!extra&&s.staff[3]&&q.budget>s.budget&&q.cost<=q.available&&q.taken&&!q.afterShift
+ return card(row('<b>'+(extra?'После покупки коровы':'Корм на сегодня')+'</b>',flag('Нужно '+q.need+' кг')),
+  small('В запасе '+s.feed+' кг, в пути '+q.incoming+' кг. Не хватает '+q.missing+' кг.'),
+  q.taken?count(plural(q.taken,'упаковка','упаковки','упаковок')+' по 40 кг',rub(q.cost)):'',
+  q.taken?small('Остаток лимита '+rub(q.remaining)+'. С учетом резерва можно потратить '+rub(q.available)+'.'):'',
+  q.shortage?whyNote('У соседей не хватит еще '+q.shortage+' кг. Проверьте поле и склад.'):'',
+  q.cost>q.available?whyNote('После резерва не хватает '+rub(q.cost-q.available)+'. Проверьте собственный урожай.'):
+   q.cost>q.remaining?small('Для этой закупки дневной лимит нужен от '+rub(q.cost+s.today.autoSpent)+'.'):'',
+  q.afterClose?whyNote('Заказанный сейчас корм привезут только завтра. Попросите соседей позаботиться о стаде.'):
+   q.afterShift?whyNote('Доставка может прийти после смены. Покормите коров вручную до конца дня.'):'',
+  permit?btn('feedLimit','Установить лимит '+rub(q.budget)):'',extra?'':link('field','Свое поле'))
+}
 function staffPage(){
- return sheet('Команда','journal',shiftDoor()+note('Помощники выходят утром и после каждого рейса. Выберите тех, кому хотите поручить ежедневные дела. Зарплата за начатую смену списывается вечером, даже если отпустить сотрудника пораньше.')+
+ return sheet('Команда','journal',shiftDoor()+note('Помощники работают с 08:00 до 21:15. При позднем найме начнут завтра. Зарплата за начатую смену списывается вечером, даже если отпустить сотрудника пораньше.')+
  D.staff.map(a=>{
   const ready=s.buildings[a.building]>=a.level&&s.total.ship>=5,on=s.staff[a.id]
-  return card(person(a.id,a.name,rub(a.wage)+' в день',ready?btn('staffing:'+a.id,on?'Отдых':'Нанять',on?'quiet':'primary'):icon('lock')),small(a.about),
-  !ready?link('build:'+a.building,D.buildings[a.building].name+' · Ур. '+a.level+' и 5 поставок'):on&&a.id===3?row(btn('budget:-500','−500'),'<b>'+rub(s.budget)+'</b>'+btn('budget:500','+500'))+small('Лимит закупок корма на день. Сегодня потрачено '+rub(s.today.autoSpent)+'.'):'')
- }).join('')+small('Технолог расходует сырье и оплачивает розлив. Водитель оплачивает рейсы. Эти расходы идут отдельно от лимита закупок.'),mainBtn('close','Готово'),'Зарплаты · '+rub(D.wages(s))+' в день')
+  return card(person(a.id,a.name,rub(a.wage)+' в день',ready?btn('staffing:'+a.id,on?s.today.startsTomorrow?.includes(a.id)?'Отменить':'Отдых':s.today.minutes>=795?'На завтра':'Нанять',on?'quiet':'primary'):icon('lock')),small(a.about),
+  on&&s.today.startsTomorrow?.includes(a.id)?small('Выйдет завтра. Первая оплата вечером, день '+(s.day+1)+'.'):s.today.worked?.includes(a.id)?small('Заработок за сегодня уже учтен.'):'',
+  !ready?link('build:'+a.building,D.buildings[a.building].name+' · Ур. '+a.level+' и 5 поставок'):on&&a.id===3?row(btn('budget:-500','−500'),'<b>'+rub(s.budget)+'</b>'+btn('budget:500','+500'))+small('Лимит закупок корма на день. Сегодня потрачено '+rub(s.today.autoSpent)+'.')+feedAllowance():ready&&a.id===3?feedAllowance():'')
+ }).join('')+small('Технолог расходует сырье и оплачивает розлив. Водитель оплачивает рейсы. Эти расходы идут отдельно от лимита закупок.'),mainBtn('close','Готово'),'Сегодня '+rub(D.wages(s))+', завтра '+rub(D.sum(D.staff,a=>s.staff[a.id]?a.wage:0)))
 }

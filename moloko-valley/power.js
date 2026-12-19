@@ -39,8 +39,8 @@ function DairyPower(D){
  // Deadline assumes a hired refrigerated route (or a fixed collection).
  // Use the weather at departure, including any jobs run by staff while waiting.
  function launchWindow(s,p,n,select=false,id=0){
-  const o=s.orders.filter(o=>o.accepted||o.id===id)
-   .sort((a,b)=>a.until-b.until||Number(b.id===id)-Number(a.id===id)||a.id-b.id)[0]
+  const o=id?s.orders.find(o=>o.id===id):s.orders.find(o=>o.festival&&o.p===p)||
+   s.orders.filter(o=>o.accepted).sort((a,b)=>a.until-b.until||a.id-b.id)[0]
   if(!o)return null
   const c=D.cover(s,o),a=D.plan(s,p,n,select)
   const contributes=p===o.p&&a.quality>=D.standard(o)
@@ -57,7 +57,22 @@ function DairyPower(D){
   const duration=c.missing?a.minutes+10+(next?next.minutes:0):0
   const latest=leave-duration,arrival=readyBy+routeAt(readyBy)
   const why=a.why||(!c.missing?'':missing&&(a.line<n+missing||a.room<n+missing||a.after<next.litres)?'На остаток заказа проверьте сырье и места на линии.':'')
-  return {id:o.id,store:o.store,until:o.until,arrival,latest,missing,why,readyBy,slack:last-arrival,trial:!!o.trial,needed:c.missing}
+  const deadline=D.showDeadline(s,o)
+  let show=null
+  if(o.festival){
+   const earliest=D.firstRoad(s,o,readyBy).arrival
+   // A perfect load is an optimistic bound. Quote a trip the player can
+   // actually send with the current loading, cash, quality and staff decisions.
+   const t=JSON.parse(JSON.stringify(s))
+   let actual=null
+   if(!missing&&readyBy<s.day*840&&(!c.missing||D.produce(t,p,n,select))){
+    if(readyBy>D.now(t))D.advance(t,readyBy-D.now(t))
+    const quote=D.delivery(t,o).best
+    if(!quote.why&&t.orders.some(x=>x.id===o.id))actual=quote.end
+   }
+   show={deadline,earliest,actual,onTime:actual!==null&&actual<deadline}
+  }
+  return {id:o.id,store:o.store,until:o.until,show,arrival,latest,missing,why,readyBy,slack:last-arrival,trial:!!o.trial,needed:c.missing}
  }
  function gridAhead(s,key,p,n,select,minute,id=0){
   if(!expert(s)||!tariffs.includes(key)||!Number.isInteger(minute)||minute<=s.today.minutes||minute>839||
@@ -75,16 +90,16 @@ function DairyPower(D){
  }
  // Compare the actual fee to be paid at each offered start, including stock
  // and rent. Discard options which change the batch or finish on another day.
- function cheaperSlot(s,key,p,n,select=false){
+ function cheaperSlot(s,key,p,n,select=false,id=0){
   if(!expert(s)||key==='flat'||!tariffs.includes(key)||s.today.made&&key!==(s.today.grid||'flat'))return null
   const now=tariffInfo(s,key,p,n,select)
   if(now.why||D.plan(s,p,n,select).blocked.some(x=>x.code!=='cash')||now.fee>s.cash)return null
   let best=null
   for(const m of gridTimes(s)){
    if(m<=now.minute)continue
-   const q=gridAhead(s,key,p,n,select,m)
-   if(!q||q.why||q.auto||q.window?.slack<0||q.finish>=s.day*840||q.grid.fee>=(best?.fee??now.fee))continue
-   best={minute:m,fee:q.grid.fee,save:now.fee-q.grid.fee,finish:q.finish}
+   const q=gridAhead(s,key,p,n,select,m,id)
+   if(!q||q.why||q.auto||id&&!q.window||q.window?.show&&!q.window.show.onTime||q.window?.slack<0||q.finish>=s.day*840||q.grid.fee>=(best?.fee??now.fee))continue
+   best={minute:m,fee:q.grid.fee,save:now.fee-q.grid.fee,finish:q.finish,show:q.window?.show}
   }
   return best
  }

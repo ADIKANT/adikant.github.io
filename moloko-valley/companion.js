@@ -455,6 +455,7 @@ function juniorShop(breed,coat,name){
   '<div class="fair-list">'+cards+'</div>'+
   small(breedAdvice(breed))+(selected.why?whyNote(selected.why):row('<b>'+r.name+'</b>','<b>Останется '+rub(left)+'</b>'))+
   metrics(['Молоко',r.yieldL+' л'],['Жирность',num(r.fat)+'%'],['Корм',r.feed+' кг'])+
+  small('Любимое угощение '+treatCase(selected.favorite)+'.')+
   (!selected.why?small('На все стадо нужно '+food+' кг корма. В запасе '+num(s.feed)+' кг.'):'')+
   nicknameInput(name)+row(btn('coat','Другой окрас'),link('fullDetails','Сравнить породы')),
   btn('close','К карте')+(space?mainBtn('purchase',icon('heart')+' Купить · '+rub(selected.price),!!selected.why):

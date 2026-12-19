@@ -164,6 +164,13 @@ function outing({cowId,place=0}){
 
 // The forecast uses the very same copy as the nightly settlement, including
 // caught-up staff, expenses and payments. A receivable is not cash on hand.
+function morningBalance(summary){
+ const {f,expected,debt,advance,later}=summary
+ return note('После закрытия '+rub(f.cash)+'. Завтра утром в кассе к 08:00 будет '+rub(expected)+', долг '+rub(debt)+'.'+
+  (advance?' Учтен возвратный аванс '+rub(advance)+'. Он не входит в выручку.':'')+
+  (later.length?' Позже поступит '+later.map(a=>rub(a.value)+' в '+formatTime(a.minute)).join(', ')+'.':'')+
+  (s.staff.some(Boolean)&&!D.shift(s).pause?' Учтены утренние поручения.':''))
+}
 function moneyStrip(summary=D.calendar(s),full=false){
  const {f,dates,payments,expected}=summary
  return card(row('<b>Деньги по дням</b>',flag(f.cash<0?'Касса в минусе':'Вечером '+rub(f.cash),f.cash<0?'yellow':'')),
@@ -171,15 +178,16 @@ function moneyStrip(summary=D.calendar(s),full=false){
     const day=dates[i-1],value=i?day.receipts:f.cash
     return '<div class="'+(!i?'today ':'')+(value<0?'low':'')+'">'+small(i?(i===1?'Завтра':'День '+day.day):'Вечер')+'<b>'+(!i?rub(value):value?signed(value):'—')+'</b></div>'
   }).join('')+'</div>',
-  small('Завтрашняя касса до новых трат · '+rub(expected)+'. В правых столбцах только платежи за отправленные партии.'),
+  morningBalance(summary),small('Справа указаны все платежи за отправленные партии за день.'),
   full?details('Кто заплатит · '+rub(D.sum(payments,a=>a.value)),...payments.map(d=>count(safe(d.name)+' · день '+d.day,rub(d.value))),!payments.length?small('Отсрочек нет.'):''):'',
-  f.cash<0?line('coin',expected>=0?'До утреннего платежа не хватает '+rub(-f.cash):'На вечер не хватает '+rub(-f.cash),'Можно продать остаток с оплатой при получении или взять заем.',D.boxes(s)?'spot':'loan',flag(D.boxes(s)?'Продать':'Заем','yellow')):'')
+  f.cash<0?line('coin',expected>=0?'К закрытию не хватает '+rub(-f.cash):'На вечер не хватает '+rub(-f.cash),'Можно продать остаток с оплатой при получении или взять заем.',D.boxes(s)?'spot':'loan',flag(D.boxes(s)?'Продать':'Заем','yellow')):'')
 }
 function projectCash(key){
  const q=D.workingCapital(s,key)
- if(!q.first&&!q.fodder)return ''
+ if(!q.first&&!q.fodder&&!q.unfunded)return ''
  return card(row('<b>После стройки</b>',priceText(q.remaining)),
   q.fodder?count('Заготовка корма',rub(q.fodder)):'',
+  q.unfunded?whyNote('До вечера не успеем получить еще '+q.unfunded+' кг корма. Проверьте, кто может помочь со стадом.'):'',
   q.first?count(stores(q.first.o.store).name+' · розлив и рейс',rub(q.first.cost)):'',
   q.buffer?count('До оплаты магазина',rub(q.buffer)):'',
   q.gap?whyNote('Может не хватить '+rub(q.gap)+'. Сначала продайте партию или отложите стройку.')+link('planner','Выбрать заказ'):
@@ -200,6 +208,8 @@ function team(){
   person(3,hired?'Как работаем сегодня?':'Кого позовем на помощь?',safe(D.shiftReason(s)))+
   (!hired?line('cow','Собрать команду','Можно заранее выбрать план. До найма никто не возьмет заказы и зарплаты не будет.','staff',flag('К найму')):'')+
   card(choose('goal',goals,a.goal),small(hints[a.goal]+(!s.staff[3]&&a.goal!=='signed'?' Чтобы заказы принимались сами, нужна управляющая Майя.':'')),small('Сначала выполняем обещания. Настройки останутся и на завтра.'))+
+  (s.orders.some(o=>o.festival||o.trial)?line('journal','Решение за вами','Команда не принимает пробы и фестивальные заказы. Выберите их сами.','orders'):'')+
+  (s.staff[3]?feedAllowance():'')+
   card(row('<b>Оставить в кассе</b>',flag(rub(cap))),
    choose('buffer',[[-1,'На вечер'],[0,'0 ₽'],[1000,'1 000 ₽'],[5000,'5 000 ₽']],a.buffer),
    small('На вечер закладываем содержание, оплату смены и проценты. Сейчас на все расходы помощникам доступно '+rub(D.spendable(s))+'. Свои покупки вы контролируете сами.'))+
@@ -247,8 +257,13 @@ function paymentDates(list){
  for(const {day,value} of list)amounts.set(day,(amounts.get(day)||0)+value)
  return [...amounts].sort(([a],[b])=>a-b).map(([day,value])=>num(value)+'\u00a0₽ в день\u00a0'+day).join(', ')
 }
-function planTicket(items){
- return JSON.stringify([s.cash,items.map(t=>[t.moves,t.later,t.cash,t.risks])])
+function planShowText(a){
+ if(!a)return ''
+ const when=a.closing?(a.prize?'В 08:00 за показ начислят '+rub(a.prize)+'.':'Утром премии за показ не будет.'):'Премия зависит от итогов сезона.'
+ return note('<b>Зачтено показов '+a.count+' из '+a.goal+'</b>. '+when+' Прибыль за сегодня '+signed(a.profit)+'.',a.closing&&!a.prize?'warn':'')
+}
+function planTicket(items,show=Routes.showResult(s,items)){
+ return JSON.stringify([s.cash,show,items.map(t=>[t.moves,t.later,t.cash,t.risks])])
 }
 function reviewPlan({buy,only=0,instant=false,fromCup=false}){
  const items=prepareRoute(buy,only)
@@ -256,7 +271,8 @@ function reviewPlan({buy,only=0,instant=false,fromCup=false}){
  const moves=items.flatMap(t=>t.moves),to=items.at(-1).until
  const later=paymentDates(items.flatMap(t=>t.later))
  view.hasDelay=!!later
- view.planTicket=planTicket(items)
+ const result=Routes.showResult(s,items)
+ view.planTicket=planTicket(items,result)
  const floor=Math.min(...items.map(t=>t.floor))
  const duration=Math.ceil(.4*D.sum(moves,m=>m.action==='fast'?(reduced()?1:s.speed===3?3:6):1))
  const countOrders=items.length+D.sum(items,x=>x.other.length)
@@ -265,7 +281,7 @@ function reviewPlan({buy,only=0,instant=false,fromCup=false}){
    ...moves.map(stepRows),otherRoutes(other))).join('')
  return sheet(countOrders>1?'План поставок':'Путь партии','truck',roadView(items[0])+
   metrics(['Потратим',rub(D.sum(moves,m=>m.cost))],[later?'Сегодня':'Поступит',rub(D.sum(moves,m=>m.paid))],['Останется',rub(items.at(-1).cash)])+
-  riskText(risks)+(later?note('Оплата позже · '+later+'. В кассе этих денег пока нет.'):'')+
+  planShowText(result)+riskText(risks)+(later?note('Позже поступит '+later+'. В кассе этих денег пока нет.'):'')+
   row('<b>'+formatTime(s.today.minutes)+' → '+eta(to)+'</b>',flag(extra?'С закупками':'Свои запасы',extra?'yellow':''))+
   (fromCup?small('После рейса вернемся к продажам на кубок. Для них понадобится отдельное подтверждение.'):'')+
   card(row('<b>Как выполнить?</b>',flag(plural(countOrders,'заказ','заказа','заказов'))),
@@ -476,7 +492,7 @@ function capacityDiary(offer=null){
    '<b>'+a.make+' / '+a.line+'</b><i><em style="width:'+share+'%"></em></i>'+small(a.raw+' л')+'</div>'
  }).join('')
  const d=biggest.day,when=d===s.day?'Сегодня':'В день '+d
- const pressure=biggest.extra?whyNote(when+' сверх мощности линии еще '+plural(biggest.extra)+'. Выпустите часть заранее или возьмите заказ поменьше.'):
+ const pressure=offer?.why?whyNote(offer.why):biggest.extra?whyNote(when+' сверх мощности линии еще '+plural(biggest.extra)+'. Выпустите часть заранее или возьмите заказ поменьше.'):
   biggest.raw>biggest.herd?small(when+' на розлив нужно '+biggest.raw+' л. Обычный удой стада около '+biggest.herd+' л. Сверьте остатки и закупки.'):
   small('Обязательные заказы помещаются в смену. Оставьте время на дорогу.')
  return card('<b>Загрузка линии по дням</b>',small('К выпуску / свободно, в ящиках. Подходящие запасы уже учли.'),

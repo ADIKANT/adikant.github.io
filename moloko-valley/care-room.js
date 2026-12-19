@@ -39,7 +39,7 @@ function careSummary(a,team,quick){
  const title=D.junior(s)?'Кому поможем сами?':'За какой коровой поухаживать лично?'
  return hint+extra+(D.careMastery(s)&&several&&!team.why?
   card('<b>'+title+'</b>',comparison?small(comparison):'',
-   quick?btn('mini:milk:0','Проверить аппарат. До '+quick.qty+' л')+small('Три импульса для всего стада. Молоковоз в пути 14 мин. На время дойки часы остановятся.'):''):'')
+   quick?btn('mini:milk:0','Проверить аппарат. До '+quick.qty+' л')+small('Аппарат даст минимум '+quick.guaranteed+' л. За три точных импульса получите 5 очков опыта'+(quick.qty>quick.guaranteed?' и еще '+(quick.qty-quick.guaranteed)+' л.':quick.excess?'. Для прибавки мало места в танке.':'. Литров будет столько же.')+' Молоковоз в пути 14 мин.'):''):'')
 }
 function milkRoom(c,base){
  const best=D.milkInfo(s,c.id,100,6)

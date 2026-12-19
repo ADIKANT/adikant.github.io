@@ -5,6 +5,7 @@ function customerDoor(){
 }
 function customerSlip(o){
  const a=D.relation(s,o.store),terms=[]
+ if(o.regular)terms.push('Постоянный покупатель платит на '+D.regularBonus+'% больше базовой цены магазина.')
  if(o.full)terms.push('Остаток на полке −'+o.full+'%')
  if(o.pressure)terms.push('Цены соседей −'+o.pressure+'%')
  if(o.move!==undefined&&o.move+o.full+o.pressure)terms.push('За доверие +'+(o.move+o.full+o.pressure)+'%')
@@ -87,14 +88,14 @@ function showcase({storeId,tier=0,pitch=1,confirmShelf=false}){
    small('При победе магазин сразу выставит первый обязательный заказ. За срыв каждого привоза удержат '+rub(D.penalty(r))+' и снизят доверие и репутацию. При проигрыше деньги останутся у вас.')+
    whyNote(why),btn('shelfBack','Изменить')+mainBtn('confirmShelf','Подать заявку',!!why),cashCaption())
  return sheet('Витрина недели','market',
-  windowArt(p,q)+row('<h2>'+pr(p).name+'</h2>',flag('Кубок · до дня '+s.league.until))+
+  (s.league.until-s.day>=2?whyNote(why):'')+windowArt(p,q)+row('<h2>'+pr(p).name+'</h2>',flag('Кубок · до дня '+s.league.until))+
   (s.league.until-s.day<2?note('Торги на этой неделе завершились. Следующая витрина откроется в день '+(s.league.until+1)+'.'):
   tabs(options.map(i=>['shelfSelect:'+i,stores(i).name]),'shelfSelect:'+id)+
   small(b.about+' За витрину соревнуются раз в неделю. Победитель получает три заказа.')+
   '<div class="tier-groups">'+D.shelfLevels.map((a,i)=>btn('shelfTier:'+i,'<b>'+plural(a.q)+'</b>'+small('от '+Math.max(b.standard,a.grade)),'tier '+(tier===i?'chosen':''))).join('')+'</div>'+
   small('Объем и минимальное качество каждого привоза')+
   tabs(D.pitches.map((k,i)=>['shelfPitch:'+i,k===0?'Базовая цена':plusPct(k/100)]),'shelfPitch:'+pitch)+
-  contest+terms+small('Три привоза в дни '+dates.join(', ')+'. За все три получите знак магазина. Заявку можно подать один раз за неделю.')+whyNote(why))+
+  contest+terms+small('Три привоза в дни '+dates.join(', ')+'. За все три получите знак магазина. Заявку можно подать один раз за неделю.'))+
   link('buyers:'+id,'Условия магазина и альбом'),
   btn('cup','Кубок')+(s.league.until-s.day<2?mainBtn('orders','Заказы'):mainBtn('askShelf','Проверить условия',!!why)),cashCaption())
 }

@@ -145,3 +145,17 @@ dialog[data-view=ride]{width:min(920px,calc(100vw - 16px))}
 .commitment em{background:#60a259}
 .commitment.full{background:#ffe1cd;color:#952f13}
 .commitment.full em{background:#e0743a}
+
+.club-products{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(10.35rem,100%),1fr));gap:6px}
+.club-products button{display:flex;align-items:center;justify-content:flex-start;text-align:left;gap:7px;line-height:1.2;font-size:.92rem;padding:7px 10px}
+.club-products button span{min-width:0;hyphens:none}
+#modal[data-view=clubPage] .head h1{hyphens:none;text-wrap:wrap}
+@media(max-width:480px){
+ #modal[data-view=staff] .card .person{flex-wrap:wrap}
+ #modal[data-view=staff] .card .person>.flex{flex:1 1 9.5rem}
+ #modal[data-view=staff] .card .person>button{flex:1 0 5.5rem}
+}
+@media(min-width:371px){
+ .club-products button{flex-direction:column;justify-content:center;text-align:center;padding:7px 4px}
+}
+.club-products img{width:30px;height:34px;object-fit:contain;flex:none}

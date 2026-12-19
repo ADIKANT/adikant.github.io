@@ -221,15 +221,26 @@ const DairyHerd=E=>{
  const cowLevel=c=>1+[12,35,72,125].filter(x=>c.xp>=x).length
  const points=c=>cowLevel(c)-1-sum(c.skills,x=>x)
  const validScore=v=>Number.isInteger(v)&&v>=0&&v<=100
+ // Preview and purchase share the same private draw. A pre-existing
+ // favourite belongs to the cow and is never recalculated on load.
+ function newFavorite(s,breed,id=s.nextCow){
+  const own=breeds[breed]?.favorite??0
+  const kin=s.cows.filter(c=>c.breed===breed)
+  if(!kin.length)return own
+  const count=[0,1,2].map(k=>kin.filter(c=>c.favorite===k).length)
+  const few=Math.min(...count)
+  const pool=[0,1,2,own].filter(k=>count[k]===few)
+  return pool[Math.floor(roll(s.seed,id,breed,1609)*pool.length)]
+ }
  function makeCow(s,breed,name,coat=0){
   const id=s.nextCow++,b=breeds[breed]
   return {id,breed,coat,basis:0,name:E.clean(name,18)||E.nickname(s,id),trust:45,mood:80,health:100,xp:0,skills:[0,0,0],
-   favorite:b.favorite,temper:Math.floor(roll(s.seed,id,143)*4),litres:0,record:0,bought:s.day,lastMilk:0,lastFeed:0,lastCare:0,lastRest:0,
+   favorite:newFavorite(s,breed,id),temper:Math.floor(roll(s.seed,id,143)*4),litres:0,record:0,bought:s.day,lastMilk:0,lastFeed:0,lastCare:0,lastRest:0,
    meals:0,unfed:0,lastYield:0,quality:0}
  }
  function purchaseInfo(s,b){
   const price=breeds[b]?.cost
-  return {price,why:!breeds[b]?'Выберите породу':s.day===1&&!s.total.ship?'Сначала доставьте первый ящик':
+  return {price,favorite:newFavorite(s,b),why:!breeds[b]?'Выберите породу':s.day===1&&!s.total.ship?'Сначала доставьте первый ящик':
    herd(s)>=beds(s)?'Расширьте коровник':s.cash<price?'Не хватает денег':s.cash-price<360&&!E.boxes(s)&&!s.due.length?'Оставьте 360 ₽ на розлив':''}
  }
  function purchase(s,b,name,coat=0){
@@ -258,8 +269,8 @@ const DairyHerd=E=>{
   c.health=Math.min(100,c.health+20);c.mood=Math.min(100,c.mood+12)
   return true
  }
- const feedNeed=(s,animals=s.cows)=>sum(animals,c=>c.lastFeed===s.day?0:breeds[c.breed].feed)
- const unmilked=s=>s.cows.filter(c=>c.lastMilk!==s.day&&!(s.movingCow?.day<s.day&&c.id===s.movingCow.id))
+ const feedNeed=(s,animals=s.cows)=>s.pasture?0:sum(animals,c=>c.lastFeed===s.day?0:breeds[c.breed].feed)
+ const unmilked=s=>s.pasture?[]:s.cows.filter(c=>c.lastMilk!==s.day&&!(s.movingCow?.day<s.day&&c.id===s.movingCow.id))
  // Finish care already in progress, then give quieter cows a turn. Never
  // reorder the herd on screen, the breeding roster or the stored array.
  function careNext(s){
@@ -272,7 +283,7 @@ const DairyHerd=E=>{
  }
  function feedCow(s,id,score=0,meal=null){
   const c=cow(s,id)
-  if(!c||c.lastFeed===s.day||!validScore(score)||c.lastMilk===s.day||!s.buildings.barn)return false
+  if(!c||s.pasture||c.lastFeed===s.day||!validScore(score)||c.lastMilk===s.day||!s.buildings.barn)return false
   const n=breeds[c.breed].feed
   if(s.feed<n)return false
   const cost=Math.round(s.feedValue*n/s.feed)
@@ -406,7 +417,7 @@ const DairyHerd=E=>{
   // An extra litre from a lower grade cow cannot downgrade a better score.
   const quality=Math.round(rows.reduce((t,r,i)=>t+r.quality*(base?.rows[i].liters??r.liters),0)/Math.max(1,base?.qty??qty))
   const fat=Math.round(sum(rows,c=>c.fat*c.liters)*10/Math.max(1,qty))/10
-  const why=!s.buildings.barn?'Коровник еще строится':!rows.length?'Сегодня уже подоили':feed>s.feed?'Не хватает корма':free<qty?'Не хватает места в танке':''
+  const why=s.pasture?'Молоко забирают соседи':!s.buildings.barn?'Коровник еще строится':!rows.length?'Сегодня уже подоили':feed>s.feed?'Не хватает корма':free<qty?'Не хватает места в танке':''
   return {rows,qty,cost,quality,fat,feed,free,excess,why}
  }
  const validRhythm=(list,n)=>Array.isArray(list)&&list.length===n&&list.every(x=>Number.isInteger(x)&&x>0&&x<100)
@@ -456,22 +467,49 @@ const DairyHerd=E=>{
   const team=herdHelp(s)
   if(!E.adult(s)||!careMastery(s)||s.buildings.barn<2||team.why||!validScore(score))return null
   const rate=Math.max(team.helper,Math.round(85+score*.15)),a=milkInfo(s,null,rate)
-  return a.why?{...team,rate:team.helper}:{...a,rate}
+  const base=milkInfo(s,null,Math.max(team.helper,85))
+  const result=a.why?{...team,rate:team.helper}:{...a,rate}
+  return {...result,guaranteed:base.qty,baseGrade:base.quality,mastery:Math.round(score/20)}
  }
  function calibrate(s,score,rhythm){
   if(rhythm!==undefined&&!validRhythm(rhythm,3))return false
   const a=calibration(s,score)
   if(!a||!milk(s,null,a.rate))return false
   if(rhythm)s.checkRhythm=rhythm.slice()
+  s.xp+=a.mastery
+  const prev=s.today.calibration
+  s.today.calibration={litres:(prev?.litres||0)+a.qty,bonus:(prev?.bonus||0)+a.qty-a.guaranteed,xp:(prev?.xp||0)+a.mastery}
+  return true
+ }
+ // Neighbours can look after the herd in exchange for its milk. Ownership,
+ // individual histories, upkeep and already dispatched tankers stay intact.
+ function careStatus(s){
+  const recent=s.history.slice(0,7).filter(r=>r.care)
+  const missed=s.cows.filter(c=>c.unfed>=2).length
+  const hungry=s.pasture?0:s.cows.filter(c=>c.lastFeed!==s.day).length
+  const why=!E.adult(s)||s.day<2?'Соседи помогут со второго дня.':
+   s.movingCow?'Сначала дождитесь переезда коровы или отмените его.':''
+  return {why,missed,hungry,days:recent.length,fed:recent.filter(x=>x.care!=='missed').length,
+   grade:Math.round(sum(s.cows,c=>c.health)/Math.max(1,s.cows.length))}
+ }
+ function arrangeCare(s,action){
+  if(action==='start'&&!s.pasture&&!careStatus(s).why){
+   s.pasture={since:s.day}
+   note(s,'Соседи кормят стадо и забирают удой. Возобновить дойку можно через коровник.','cow')
+  }else if(action==='return'&&s.pasture&&!s.pasture.back){
+   s.pasture.back=s.day+1
+   note(s,'Завтра снова ухаживаем за стадом сами. Проверьте запас корма.','hay')
+  }else if(action==='stay'&&s.pasture?.back)delete s.pasture.back
+  else return false
   return true
  }
  function herdNight(s){
   for(const c of s.cows){
-   const fed=c.lastFeed===s.day
+   const fed=!!s.pasture||c.lastFeed===s.day
    c.unfed=fed?0:c.unfed+1
    if(c.meals){s.today.waste+=c.meals;c.meals=0}
    c.trust=clamp(c.trust-(c.unfed>1?3:0),0,100)
-   c.mood=clamp(c.mood+(fed?-2:-10)+(s.buildings.barn-1),25,100)
+   c.mood=clamp(c.mood+(s.pasture?4:fed?-2:-10)+(s.buildings.barn-1),25,100)
    c.health=clamp(c.health+(fed?3:c.unfed>1?-6:0),50,100)
    c.treat=0
   }
@@ -549,7 +587,7 @@ const DairyHerd=E=>{
   E.job(s,'feed',a.qty+(dry?' кг · сушка':' кг с поля'),sun?.time??22,{kind:'feed',qty:a.qty,cost:a.cost,quality:sun?.quality??94,origin:'field'})
   return true
  }
- return {carePlan,careNext,careMastery,personalYield,calibration,calibrate,treatToday,walkEffect,herdHelp,helpMilk,walkInfo,stroll,showCandidate,walkNames,herd,beds,cow,cowLevel,points,makeCow,purchaseInfo,purchase,skill,pet,rest,feedNeed,unmilked,feedCow,milkFactors,milkInfo,milk,herdNight,buildInfo,build,finishBuild,harvestInfo,forageEffect,forageBudget,harvest,validScore,validRhythm}
+ return {arrangeCare,careStatus,carePlan,careNext,careMastery,personalYield,calibration,calibrate,treatToday,walkEffect,herdHelp,helpMilk,walkInfo,stroll,showCandidate,walkNames,herd,beds,cow,cowLevel,points,makeCow,purchaseInfo,purchase,skill,pet,rest,feedNeed,unmilked,feedCow,milkFactors,milkInfo,milk,herdNight,buildInfo,build,finishBuild,harvestInfo,forageEffect,forageBudget,harvest,validScore,validRhythm}
 }
 if(typeof module!=='undefined')module.exports=DairyHerd
 ;
@@ -1011,7 +1049,10 @@ const DairyMarket=E=>{
  }
  function offer(s,p,q,store,extra={}){
   const unit=round(quote(s,p)*shops[store].rate*1.035/10)*10
-  const terms=extra.series||extra.lesson||extra.bid?{}:E.storeTerms(s,store,p,extra.unit??unit)
+  // A regular buyer pays its own fixed premium. Keep the settlement
+  // delay, but never attach unrelated daily discounts to its receipt.
+  const retail=extra.series||extra.lesson||extra.bid?{}:E.storeTerms(s,store,p,extra.unit??unit)
+  const terms=extra.regular?(retail.lag===undefined?{}:{lag:retail.lag}):retail
   return {id:s.seq++,p,q,unit,store,until:s.day+(store>=2?1:0),accepted:false,...extra,...terms}
  }
  // An open enquiry only tops up this shop. Accepted work, launches,
@@ -1077,7 +1118,7 @@ const DairyMarket=E=>{
  }
  function accept(s,id){
   const o=s.orders.find(a=>a.id===id)
-  if(!o||o.accepted||o.trial||o.festival||E.orderWindow(s,o).late)return false
+  if(!o||o.accepted||o.trial||o.festival||E.promiseWindow(s,o).blocked)return false
   o.accepted=true;return true
  }
  function tender(s,p){
@@ -1093,12 +1134,13 @@ const DairyMarket=E=>{
   const b=shops[s.rep>=70?5:s.rep>=60?2:1],q=min(E.capacity(s),max(1,ceil(s.cows.length*1.2))),price=round(quote(s,p)*b.rate*1.06*(mods(s).tender||1))
   return {store:b.id,q,price,minUnit:ceil(price*.95),maxUnit:floor(price*1.1)}
  }
- function historicNegotiation(s,p,unit,qty,score){
+ function historicNegotiation(s,p,unit,qty,score,select=false){
   if(!s.recipes.includes(p)||s.today.bid||s.total.ship<2||!E.validScore(score))return false
   const a=historicBid(s,p)
   if(!Number.isInteger(qty)||qty<0||qty>a.q||!Number.isInteger(unit)||qty&&(unit<a.minUnit||unit>a.maxUnit))return false
   const b=shops[a.store],ch=b.priority
-  const us=customerScore(ch,unit/a.price,91+s.buildings.lab*2,s.rep,qty)*(1+score*.009)
+  score=qty?E.rateBid(s,p,select,a,unit,qty).score:0
+  const us=customerScore(ch,unit/a.price,91+s.buildings.lab*2,s.rep,qty)
   const other=s.rivals.map(r=>({r,value:r.stock[p]>=qty?customerScore(ch,r.rates[p],r.quality,r.reliability,r.stock[p])*(.69+.13*roll(s.seed,r.id,p,s.day))*(s.story?.id===26&&r.id===2?1.26:1):0})).sort((a,b)=>b.value-a.value)[0]
   const won=!!qty&&(!active(s)||us>=other.value)
   s.today.bid={p,unit,qty,won,store:a.store,rival:other.r.id,score}
@@ -1235,7 +1277,8 @@ const DairyDispatch=E=>{
    E.traceDelivery(s,j)
    E.served(s,o,batch)
    if(j.tour)E.tourArrived(s,j)
-   t.done.push({...o,mode:j.mode,grade:batch.quality,freight,net:value-freight-batch.cost})
+   const progress=s.club?{departure:j.tour?.id??j.id,arrived:t.minutes,clubDay:s.club.active}:{}
+   t.done.push({...o,...progress,mode:j.mode,grade:batch.quality,freight,net:value-freight-batch.cost})
    s.rep=min(100,s.rep+(o.store>1?4:2));s.total.deals++
    if(o.series)s.total.series++
   }
@@ -1243,11 +1286,11 @@ const DairyDispatch=E=>{
   s.market[p].filled+=qty
   E.note(s,name+' · '+(lag?'получим '+value+' ₽ в день '+(s.day+lag):'получено '+value+' ₽'),'coin',o?{receipt:o.id}:null)
  }
- // Purchasers see the oldest available lot. Their ceiling is stable for
- // this product and day. Visiting a shop never draws another random number.
- function appetite(s,p,keep,arrival=s.day){
+ // The first expiry and average quality of this shipment set the ceiling.
+ // Visiting a shop never draws another random number.
+ function appetite(s,p,keep,arrival=s.day,batch=null){
   const lot=s.lots.filter(a=>a.p===p&&a.end>=arrival&&E.unlocked(a,keep)>0).sort((x,y)=>x.end-y.end||x.id-y.id)[0]
-  const quality=lot?.quality||90,days=lot?lot.end-s.day:3
+  const quality=batch?.quality??lot?.quality??90,days=lot?lot.end-s.day:3
   const expiring=days===0?12:days===1?4:0
   const deal=E.active(s)?s.rivals.reduce((low,a)=>a.stock[p]>0?min(low,a.rates[p]):low,1):1
   const crowd=clamp((E.demand(s,p)-1)*18,-6,6),competition=(1-deal)*29
@@ -1259,12 +1302,22 @@ const DairyDispatch=E=>{
  function spotInfo(s,p,markup=0,release=false){
   const end=E.now(s)+15,arrival=floor(end/840)+1
   const keep=release?undefined:E.keepFor(s,p),available=stock(s,p,0,keep,arrival),held=stock(s,p)-stock(s,p,0,keep)
-  const appetiteQuote=appetite(s,p,keep,arrival)
-  const {quality,ceiling,drop}=appetiteQuote
   const unit=round(E.quote(s,p)*(1+markup/100))
-  const a=E.compete(s,p,markup,quality)
-  const demandQty=min(a.demandQty,max(0,1+floor((ceiling-markup)/drop)))
-  const n=min(available,demandQty),cost=take(s,p,n,false,0,keep,arrival).cost,net=n*unit-cost
+  // Demand can rise or fall at a lot boundary. Search largest first, and
+  // evaluate each actual FEFO load rather than iterating to a fixed point.
+  let n=max(0,min(available,1+floor((25-markup)/1.4))),a,appetiteQuote,demandQty,cost
+  do{
+   const batch=n?take(s,p,n,false,0,keep,arrival):null
+   appetiteQuote=appetite(s,p,keep,arrival,batch)
+   a=E.compete(s,p,markup,appetiteQuote.quality)
+   demandQty=min(a.demandQty,max(0,1+floor((appetiteQuote.ceiling-markup)/appetiteQuote.drop)))
+   if(n<=demandQty||n<=1){
+    if(!demandQty)n=0
+    cost=n?batch.cost:0
+    break
+   }
+  }while(--n>0)
+  const {ceiling}=appetiteQuote,net=n*unit-cost
   const expiring=s.lots.filter(l=>l.p===p&&l.end===s.day)
   const count=sum(expiring,l=>E.unlocked(l,keep)),late=arrival>s.day,left=late?count:max(0,count-n)
   const waste=left?take(s,p,count,false,0,keep).cost-(late?0:cost):0
@@ -1419,7 +1472,8 @@ const DairyFleet=D=>{
    minutes+=cost.minutes;km+=leg.km;freight+=cost.freight;separate+=direct.freight
    const end=start+minutes,arrival=Math.floor(end/840)+1,value=o.unit*o.q
    const {loss}=D.cooling(s,o,mode,route,minutes)
-   points.push({o,from,km:leg.km,start:begin,end,arrival,loss,freight:cost.freight,value,lag:D.payment(o)})
+   const show=D.showDeadline(s,o)
+   points.push({o,from,show,missed:end>=show,km:leg.km,start:begin,end,arrival,loss,freight:cost.freight,value,lag:D.payment(o)})
    from=o.store;revenue+=value
   }
   const stops=manifest(s,points,ids).map(({batch,keep,standard,...d})=>{
@@ -1428,7 +1482,7 @@ const DairyFleet=D=>{
    return d
   })
   if(!why)why=orders.length<2?'Выберите минимум два магазина':s.cash<freight?'На дорогу не хватает '+(freight-s.cash)+' ₽. В кассе '+s.cash+' ₽.':''
-  return {ids,route,mode,seats,qty,stops,km,minutes,freight,separate,saved:separate-freight,net,revenue,start,end:start+minutes,why}
+  return {ids,route,mode,seats,qty,stops,misses:stops.filter(d=>d.missed).length,km,minutes,freight,separate,saved:separate-freight,net,revenue,start,end:start+minutes,why}
  }
  function bestTour(s,ids,route='short'){
   if(!Array.isArray(ids)||ids.length>drops(s)||ids.length<2)return null
@@ -1437,7 +1491,7 @@ const DairyFleet=D=>{
    if(left.length){for(const id of left)check([...list,id],left.filter(n=>n!==id));return}
    const a=tourInfo(s,list,route)
    if(a.why)return
-   if(!best||a.freight<best.freight||a.freight===best.freight&&a.minutes<best.minutes)best=a
+   if(!best||a.misses<best.misses||a.misses===best.misses&&(a.freight<best.freight||a.freight===best.freight&&a.minutes<best.minutes))best=a
   }
   check([],ids)
   return best
@@ -1453,7 +1507,7 @@ const DairyFleet=D=>{
    if(a.store===b.store)continue
    for(const route of ['short','safe','fast']){
     const t=bestTour(s,[a.id,b.id],route)
-    if(!t||t.saved<=0||t.net<0)continue
+    if(!t||t.misses||t.saved<=0||t.net<0)continue
     const priority=Number(a.accepted)+Number(b.accepted)
     if(!best||priority>best.priority||priority===best.priority&&t.net>best.net)best={...t,priority}
    }
@@ -1461,16 +1515,12 @@ const DairyFleet=D=>{
   return best
  }
  // Use one parcel per shop. Temperature icons are puzzle labels, not
- // real storage specifications. Both chambers have room for two groups.
+ // real storage specifications. A movable divider fits the actual load.
  function loadingTask(s,ids,route){
   const a=tourInfo(s,ids,route)
   if(a.why||ids.some(id=>s.today.load[id]!==undefined))return null
   const groups=a.stops.map(({o},i)=>({id:o.id,stop:i+1,buyer:D.shops[o.store].name,
-   product:D.products[o.p].name,qty:o.q,temp:D.standard(o)>=90||D.products[o.p].family==='rich'?2:5}))
-  for(const temp of [2,5]){
-   const extras=groups.filter(g=>g.temp===temp).slice(2)
-   for(const box of extras)box.temp=temp===2?5:2
-  }
+   product:D.products[o.p].name,qty:o.q,temp:['rich','fresh'].includes(D.products[o.p].family)?2:5}))
   return {ids:ids.slice(),route,groups,freight:a.freight,minutes:a.minutes}
  }
  function prepareTour(s,ids,route,score){
@@ -1690,12 +1740,79 @@ const DairyNeighbors=D=>{
  }
  // A launch always gets its own optional tasting. A missed debut, the base
  // milk and a low-scoring recipe can also be presented through the album.
+ // Re-run the available actions on a copy. Old milk is used first, so buying
+ // a better lot alone does not improve an already full tank.
+ function betterSample(s,p,grade,latest){
+  const clone=t=>JSON.parse(JSON.stringify(t))
+  let best=0
+  function check(v,tip){
+   for(;;){
+    const a=D.plan(v,p,1,true)
+    if(!a.why){
+     best=max(best,a.quality)
+     if(a.quality>=grade&&a.finish<=latest)return {ready:a.finish,tip}
+    }
+    const at=D.nextAt(v)
+    if(at>latest-a.minutes-10||!D.fast(v))break
+   }
+  }
+  const direct=check(clone(s),'Для повторной пробы выберите отборный выпуск.')
+  if(direct)return direct
+  const a=D.plan(s,p,1,true),last=latest-a.minutes-10
+  if(last>=D.now(s)){
+   // Try removing just the older lots, or processing them while the
+   // supplier is on the way. No purchase, release or milking is committed.
+   const quoted=D.rawQuote(s),sizes=new Set([0,quoted.cap])
+   let consumed=0
+   for(const lot of s.lots.filter(l=>l.p===-1).sort((a,b)=>a.end-b.end)){
+    consumed+=lot.qty
+    if(consumed<=quoted.cap)sizes.add(consumed)
+   }
+   const tryNew=(v,tip)=>{
+    let option=check(clone(v),tip+'Выберите отборный выпуск.')
+    if(option)return option
+    const packs=max(1,Math.ceil((a.litres-D.raw(v))/D.materials.raw.step))
+    if(last>=D.now(v)+15){
+     const t=clone(v)
+     if(D.buy(t,0,'raw',packs)){
+      option=check(t,tip+'Закажите у соседей '+packs*D.materials.raw.step+' л и дождитесь молока. Выпустите отборный ящик.')
+      if(option)return option
+     }
+    }
+    if(last>=D.now(v)+14){
+     const t=clone(v)
+     if(D.milk(t))return check(t,tip+'Подоите стадо и дождитесь молока. Выпустите отборный ящик.')
+    }
+   }
+   for(const n of sizes){
+    const t=clone(s)
+    if(n&&!D.sellRaw(t,n))continue
+    const result=tryNew(t,n?'Сдайте сыроварне '+n+' л. ':'')
+    if(result)return result
+    if(D.raw(t)&&last>=a.busyUntil+a.minutes){
+     const qty=Math.min(D.plan(t,0).max,Math.ceil(D.raw(t)/D.products[0].raw))
+     if(qty&&D.produce(t,0,qty)){
+      const r=tryNew(t,(n?'Сдайте сыроварне '+n+' л. ':'')+'Сначала разлейте молоко в ящики ('+qty+'). ')
+      if(r)return r
+     }
+    }
+   }
+  }
+  const gap=grade-best
+  return {why:best&&best<grade?'Качество отборного ящика '+best+' из 100. До нужных '+grade+' не хватает '+gap+(gap%10===1&&gap%100!==11?' балла.':' баллов.')+' Попробуйте другой продукт. Приглашение сохранится.':
+   'До последнего самовывоза не успеваем приготовить ящик нужного качества. Приглашение сохранится.'}
+ }
  function firstPickup(s,p,grade=0){
   const now=D.now(s),end=s.day*840
   const item={id:-1,p,store:1,trial:true,q:1,unit:1,until:s.day,standard:grade}
   const travel=D.freight(s,item).minutes
   const cover=D.cover(s,item)
   let ready=cover.ready?now:cover.waiting?cover.at:Infinity
+  if(grade&&ready+travel>=end){
+   const q=betterSample(s,p,grade,end-1-travel)
+   if(q.why)return q
+   return {...q,finish:q.ready+travel,why:''}
+  }
   if(!Number.isFinite(ready)){
    const a=D.plan(s,p,1)
    if(a.line<1||a.room<1||!s.recipes.includes(p))return {why:'Нет места для выпуска и самовывоза сегодня'}
@@ -1725,13 +1842,14 @@ const DairyNeighbors=D=>{
   const road=s.jobs.find(j=>j.order?.trial&&j.p===p)
   const next=review?review.day+3:s.day,standard=review?92:0
   const unit=round(D.quote(s,p)*1.07)
+  let pickup
   const why=!s.recipes.includes(p)?'Сначала откройте рецепт':!s.buildings.lab?'Нужна лаборатория':
    pending?'Лавка уже ждет ящик':road?'Образец в пути':review?.quality>=92?'Золотая отметка уже есть':
    s.day<5?'Лавка начнет принимать заявки с пятого дня':s.day<next?'Повторим пробу в день '+next:
    s.tastingDay===s.day?'Сегодня вы уже пригласили лавку. Новая заявка завтра.':
    s.orders.some(o=>o.trial)?'Сначала отправьте другой пробный ящик':
-   firstPickup(s,p,standard).why
-  return {why,unit,standard,pending,road,review}
+   (pickup=firstPickup(s,p,standard)).why
+  return {why,unit,standard,pending,road,review,tip:pickup?.tip}
  }
  function sample(s,p,repeat=false){
   const a=tastingInfo(s,p)
@@ -1843,7 +1961,8 @@ const DairyNeighbors=D=>{
   const fee=round(products[p].price*z.fee/10)*10
   const dates=[s.day,floor((s.day+l.until)/2),l.until]
   const why=currentShelf(s)?'Заявка этой недели уже подана':l.until-s.day<2?'Заявки на эту неделю закрыты':
-   s.rep<b.rep?'Нужно репутации · '+b.rep:D.capacity(s)<q?'Не хватает мощности цеха':s.cash<fee?'Не хватает на оформление витрины':''
+   s.rep<b.rep?'Нужна репутация от '+b.rep:D.capacity(s)<q?'Не хватает мощности цеха':s.cash<fee?'Не хватает на оформление витрины':
+   D.promiseWindow(s,{id:s.seq,store,p,q,standard,unit,until:s.day}).reason
   return {week:l.start,p,store,tier,pitch,standard,q,unit,fee,dates,lag:r.lag,won,foe:opponent.foe,score,theirs:opponent.score,why}
  }
  function addShelfOrder(s){
@@ -1916,7 +2035,7 @@ const DairyStrategy=D=>{
   s.shift=b
   return true
  }
- const wages=s=>sum(D.staff,a=>s.staff[a.id]||s.today.worked?.includes(a.id)?a.wage:0)
+ const wages=s=>sum(D.staff,a=>s.today.worked?.includes(a.id)||s.staff[a.id]&&!s.today.startsTomorrow?.includes(a.id)?a.wage:0)
  const fixed=s=>D.overhead(s)+round(min(s.loan,30000)*.006)
  const reserve=s=>shift(s).buffer===-1?fixed(s):shift(s).buffer
  const spendable=s=>max(0,s.cash-reserve(s))
@@ -1935,6 +2054,14 @@ const DairyStrategy=D=>{
  // Estimate only from stock, orders in transit and fresh farm milk. The final
  // decision to ship always checks the real lot, cash, vehicle and deadline.
  function candidate(s,o){
+  if(o.trial||o.festival||o.accepted)return null
+  // A special delivery still needs the player's decision. Do not use its
+  // prepared cartons for a fresh automatic promise in the meantime.
+  const held=s.orders.filter(t=>t.p===o.p&&(t.trial||t.festival)&&!t.accepted)
+  if(held.length){
+   const reserved=sum(held,t=>min(t.q,D.cover(s,t).ready+D.cover(s,t).waiting))
+   if(reserved&&D.stock(s,o.p)+waiting(s,o.p)<o.q+reserved)return null
+  }
   const n=need(s,o),b=shops[o.store],t=products[o.p],a=shift(s)
   if(!s.recipes.includes(o.p)||n>D.capacity(s)-s.today.made||n>D.space(s)-D.boxes(s)-D.reserved(s,'boxes'))return null
   const milk=D.milkInfo(s),fromBarn=s.staff[0]&&!milk.why?sum(milk.rows,r=>r.id!==a.care?r.liters:0):0
@@ -1944,6 +2071,7 @@ const DairyStrategy=D=>{
   const plan=n?D.recipe(s,o.p,n,!!low):{fee:0,cost:0}
   if(low&&D.plan(s,o.p,n,true).quality<D.standard(o))return null
   const mode=D.bestMode(s,o),duration=n?D.plan(s,o.p,n).minutes+10:0
+  if(o.until===s.day&&max(D.cover(s,o).at,D.now(s)+duration)>=(s.day-1)*840+795)return null
   const modes=mode==='pool'&&!o.trial?['pool','hire']:[mode]
   const rates=modes.flatMap(m=>Object.keys(D.paths).map(r=>D.freight(s,o,m,r))).filter(a=>D.now(s)+duration+a.minutes<o.until*840)
   if(!rates.length)return null
@@ -1960,6 +2088,66 @@ const DairyStrategy=D=>{
   if(goal==='signed')return []
   return s.orders.filter(o=>!o.accepted).map(o=>candidate(s,o)).filter(a=>a&&a.margin>0)
    .sort((a,b)=>(goal==='cash'?a.lag-b.lag:goal==='cup'?b.cup-a.cup:0)||b.margin-a.margin||a.o.id-b.o.id)
+ }
+ // Dry-run the actual staff queue. The copy may only fulfil signed work,
+ // so an arrival cannot recursively propose another automatic contract.
+ function canDelegate(s,o){
+  if(o.trial||o.festival||o.accepted||s.today.minutes>=795)return false
+  if(!s.staff[2])return false
+  const pending=s.orders.filter(a=>a.p===o.p&&(a.festival||a.trial)&&!a.accepted)
+  const needs=pending.map(a=>need(s,a))
+  const t=JSON.parse(JSON.stringify(s))
+  t.shift={...shift(t),goal:'signed',pause:false}
+  if(!D.accept(t,o.id))return false
+  auto(t)
+  // A future deadline alone does not supply a driver, stock or labour.
+  // Simulate the next shift for two-day orders, with real receipts,
+  // spoilage, capacity and wages when crossing midnight.
+  for(let n=0;n<2;n++){
+   const cutoff=(t.day-1)*840+795
+   while(t.orders.some(q=>q.id===o.id)&&D.nextAt(t)<cutoff){
+    if(!D.fast(t))break
+   }
+   if(t.jobs.some(j=>j.order?.id===o.id&&j.end<o.until*840)||t.today.done.some(d=>d.id===o.id)){
+    // A lower-grade replacement does not protect a prepared sample.
+    return t.day!==s.day||pending.every((a,i)=>need(t,a)<=needs[i])
+   }
+   if(n||t.day>=o.until||!D.closeDay(t))break
+  }
+  return false
+ }
+ function feedBudget(s,extra=0){
+  const need=s.pasture?0:D.feedNeed(s)+extra
+  const cutoff=(s.day-1)*840+795
+  const trucks=s.jobs.filter(j=>j.kind==='feed'&&j.end<s.day*840)
+  const incoming=sum(trucks,j=>j.qty),late=sum(trucks,j=>j.end>=cutoff?j.qty:0)
+  const missing=max(0,need-s.feed-incoming),packs=ceil(missing/D.materials.feed.step)
+  const available=spendable(s),remaining=max(0,s.budget-s.today.autoSpent)
+  const supply=D.supply(s,0,'feed')
+  // Quote actual batches, including supplier limits and discounts. A dry
+  // run uses a large balance only to distinguish the price from affordability.
+  const t={...s,cash:1e8,today:{...s.today,ordered:{...s.today.ordered}},jobs:s.jobs.slice(),
+   log:[],loyalty:s.loyalty.slice(),total:{...s.total}}
+  let taken=0,cost=0,first=null,batches=0
+  while(taken<packs){
+   let n=min(packs-taken,supply.max,supply.left-taken)
+   for(;n>0;n--){
+    const q=D.buyInfo(t,0,'feed',n)
+    if(q.why)continue
+    if(!first)for(let k=n;k>0;k--){
+     const part=D.buyInfo(s,0,'feed',k)
+     if(!part.why&&part.cost<=min(remaining,available)){first={n:k,cost:part.cost};break}
+    }
+    if(!D.buy(t,0,'feed',n))continue
+    taken+=n;cost+=q.cost;batches++;break
+   }
+   if(!n)break
+  }
+  const budget=min(20000,ceil((cost+s.today.autoSpent)/500)*500)
+  const shortage=max(0,missing-taken*D.materials.feed.step)
+  return {need,incoming,late,missing,packs,taken,shortage,cost,available,remaining,first,budget,batches,
+   afterClose:packs>0&&s.today.minutes+15>=840,
+   afterShift:late>0||packs>0&&D.now(s)+15*batches>=cutoff}
  }
  function nurse(s){
   if(!s.staff[0]||!s.buildings.barn)return false
@@ -1980,14 +2168,8 @@ const DairyStrategy=D=>{
   const worked=s.today.worked??=[]
   for(const x of D.staff)if(s.staff[x.id]&&!worked.includes(x.id))worked.push(x.id)
   if(s.staff[3]){
-   const missing=D.feedNeed(s)-s.feed-sum(s.jobs,j=>j.kind==='feed'?j.qty:0)
-   if(missing>0){
-    let n=min(4,ceil(missing/40))
-    for(;n>0;n--){
-     const q=D.buyInfo(s,0,'feed',n)
-     if(!q.why&&q.cost<=min(s.budget-s.today.autoSpent,spendable(s))&&D.buy(s,0,'feed',n)){s.today.autoSpent+=q.cost;break}
-    }
-   }
+   const q=feedBudget(s).first
+   if(q&&D.buy(s,0,'feed',q.n))s.today.autoSpent+=q.cost
   }
   nurse(s)
   const targets=()=>s.orders.filter(o=>o.accepted).sort((x,y)=>x.until-y.until||Number(!!y.shelf)-Number(!!x.shelf))
@@ -1998,7 +2180,10 @@ const DairyStrategy=D=>{
   let proposals=[]
   if((s.staff[3]||s.staff[1])&&!targets().length){
    proposals=picks(s)
-   if(s.staff[3]&&proposals.length)D.accept(s,proposals[0].o.id)
+   if(s.staff[3]){
+    const chosen=proposals.find(({o})=>canDelegate(s,o)&&D.accept(s,o.id))
+    if(!chosen)proposals=[]
+   }
   }
   const todo=targets()
   if(s.staff[2])for(const o of todo){
@@ -2026,7 +2211,7 @@ const DairyStrategy=D=>{
   if(s.staff[0]&&hungry>0)return s.jobs.some(j=>j.kind==='feed')?'Нина ждет корм':'Для стада не хватает '+hungry+' кг корма'
   if(s.jobs.length)return 'В работе · '+s.jobs[0].title
   if(s.cash<=reserve(s))return 'Оставляем деньги в резерве'
-  if(a.care&&D.cow(s,a.care)?.lastMilk!==s.day)return 'Ваша очередь · '+D.cow(s,a.care).name
+  if(!s.pasture&&a.care&&D.cow(s,a.care)?.lastMilk!==s.day)return 'Вы ухаживаете за коровой по имени '+D.cow(s,a.care).name
   const target=s.orders.find(o=>o.accepted)
   if(target){
    const n=need(s,target)
@@ -2037,15 +2222,17 @@ const DairyStrategy=D=>{
    if(D.plan(s,target.p,n,true).quality<D.standard(target))return 'Магазину нужно сырье лучше'
    return 'Проверьте резерв кассы и место на складе'
   }
+  if(s.staff[3]&&!s.staff[2]&&a.goal!=='signed')return 'Для новых обещаний нужен водитель. Вы можете отправить заказ сами.'
+  if(s.orders.some(o=>o.festival||o.trial))return 'Фестиваль и пробы остаются за вами. Обычные заказы проверим отдельно.'
   return a.goal==='signed'?'Ждем принятых заказов':'Нет выгодных заявок по текущим запасам и лимитам'
  }
  function workingCapital(s,project=''){
   const a=project?D.buildInfo(s,project):null
-  const today=s.jobs.filter(j=>j.end<s.day*840)
-  const feed=D.feedNeed(s)-s.feed-sum(today,j=>j.kind==='feed'?j.qty:0)
-  const hay=D.harvestInfo(s),cut=feed>0&&!s.today.cut&&hay.qty>0
-  const extra=max(0,feed-(cut?hay.qty:0))
-  const fodder=(cut?hay.cost:0)+(extra?D.buyInfo(s,0,'feed',min(4,ceil(extra/40))).cost:0)
+  const initial=feedBudget(s),hay=D.harvestInfo(s)
+  const cut=initial.missing>0&&!s.today.cut&&hay.qty>0&&s.today.minutes+22<840
+  const q=cut?feedBudget({...s,feed:s.feed+hay.qty}):initial
+  const fodder=(cut?hay.cost:0)+(q.afterClose?0:q.cost)
+  const unfunded=q.afterClose?q.missing:q.shortage
   const after=project==='works'?{...s,buildings:{...s.buildings,works:min(3,s.buildings.works+1)}}:s
   const queue=s.orders.filter(o=>!s.orders.some(t=>t.accepted)||o.accepted).map(o=>{
    const n=need(s,o),line=n?D.recipe(after,o.p,n).fee:0
@@ -2054,7 +2241,7 @@ const DairyStrategy=D=>{
   }).sort((x,y)=>x.cost-y.cost)
   const first=queue[0],remaining=s.cash-(a?.cost||0)
   const cost=fodder+(first?.cost||0),buffer=first?.o&&D.payment(first.o)?fixed(after):0
-  return {first,fodder,cost:cost+buffer,buffer,remaining,gap:max(0,cost+buffer-remaining)}
+  return {first,fodder,unfunded,cost:cost+buffer,buffer,remaining,gap:max(0,cost+buffer-remaining)}
  }
  function dayEnd(s){
   if(!Number.isFinite(D.nextAt(s))||s.today.minutes>=839)return s
@@ -2064,9 +2251,15 @@ const DairyStrategy=D=>{
  }
  function calendar(s,end=dayEnd(s)){
   const f=D.forecast(end,false),payments=end.due.map(d=>({...d}))
-  for(const j of end.jobs)if(j.order||j.type==='sale')payments.push({name:j.name,value:j.value,day:Math.floor(j.end/840)+1+j.lag})
+  for(const j of end.jobs)if(j.order||j.type==='sale')payments.push({name:j.name,value:j.value,day:Math.floor(j.end/840)+1+(j.lag||0),minute:j.lag?0:j.end%840})
   const dates=[1,2,3].map(d=>({day:s.day+d,receipts:sum(payments,x=>x.day===s.day+d?x.value:0)}))
-  return {f,dates,payments,expected:f.cash+dates[0].receipts,atClose:end.cash,prepaid:s.cash-end.cash}
+  // Settle on the same full copy, including the cooperative advance, staff,
+  // standing orders, awards, and deliveries exactly at opening.
+  const next=JSON.parse(JSON.stringify(s))
+  const closed=D.closeDay(next)
+  const later=payments.filter(d=>d.day===s.day+1&&d.minute>0).sort((a,b)=>a.minute-b.minute)
+  return {f:closed?{...closed,expire:f.expire}:f,dates,payments,later,expected:next.cash,debt:next.loan,
+   advance:closed?next.today.helpReceived||0:0,atClose:end.cash,prepaid:s.cash-end.cash}
  }
  // Only signed work belongs in this diary. A carried order counts once,
  // on its last day. We never draw tomorrow's random event or supplier delay.
@@ -2103,7 +2296,7 @@ const DairyStrategy=D=>{
    }
    const line=day===s.day?D.capacity(s)-s.today.made:forward
    const raw=sum(list,a=>a.left*products[a.p].raw),make=sum(list,a=>a.left)
-   const herd=sum(s.cows,c=>D.breeds[c.breed].yieldL+(c.nextMeal?.day===day?c.nextMeal.liters:0))
+   const herd=s.pasture&&(!s.pasture.back||day<s.pasture.back)?0:sum(s.cows,c=>D.breeds[c.breed].yieldL+(c.nextMeal?.day===day?c.nextMeal.liters:0))
    return {day,line,list,make,raw,herd,qty:sum(list,a=>a.q),extra:max(0,make-line)}
   })
  }
@@ -2141,7 +2334,7 @@ const DairyStrategy=D=>{
   }
   return {...a,deficit,fresh,incoming,ahead,supplier}
  }
- return {diary,prepareTomorrow,shiftGoals,shift,goodShift,configure,wages,fixed,reserve,spendable,choices,waiting,need,auto,nurse,picks,shiftReason,workingCapital,dayEnd,calendar}
+ return {feedBudget,canDelegate,diary,prepareTomorrow,shiftGoals,shift,goodShift,configure,wages,fixed,reserve,spendable,choices,waiting,need,auto,nurse,picks,shiftReason,workingCapital,dayEnd,calendar}
 }
 if(typeof module!=='undefined')module.exports=DairyStrategy
 ;
@@ -2198,7 +2391,7 @@ const DairyHome=D=>{
    case 'trade':return D.raw(s)-rawHold(s)<8?'Нужно 8 л сверх запаса для заказов':s.feed+D.reserved(s,'feed')+32>2400?'В сеновале нет места для 32 кг':''
    case 'hay':return s.cash<220?'Нужно 220 ₽':s.feed+D.reserved(s,'feed')+40>2400?'Нужно место для 40 кг':''
    case 'ride':case 'raw':return ''
-   case 'cow':return moveOffer(s)?'':'В стаде должна остаться хотя бы одна корова'
+   case 'cow':return s.pasture?'Соседи уже присматривают за стадом':moveOffer(s)?'':'В стаде должна остаться хотя бы одна корова'
    default:return 'Нет предложения'
   }
  }
@@ -2239,7 +2432,7 @@ const DairyHome=D=>{
  }
  function returnWhy(s,id){
   const a=s.away?.find(x=>x.cow.id===id)
-  return !a?'Корова уже дома':s.cows.length>=D.beds(s)?'Сначала расширьте коровник':s.cash<a.back?'Нужно еще '+(a.back-s.cash)+' ₽':''
+  return !a?'Корова уже дома':s.pasture?'Сначала верните стадо под свой уход':s.cows.length>=D.beds(s)?'Сначала расширьте коровник':s.cash<a.back?'Нужно еще '+(a.back-s.cash)+' ₽':''
  }
  function buyBack(s,id){
   if(returnWhy(s,id))return false
@@ -2444,9 +2637,32 @@ function DairyModes(D){
   // the next play session uses a different sound preference.
   const index=(s.day-1)*29+round,listen=!!canHear&&index%2===0
   const pool=listen?heard:seen
-  const offset=Math.floor(D.roll(s.seed,579,listen?1:0)*pool.length)
-  const pos=(Math.floor(index/2)+offset+(canHear?0:Math.ceil(index/2)))%pool.length
-  const correct=pool[pos]===s.booklet?.lastPuzzle?pool[(pos+2)%pool.length]:pool[pos]
+  // Shuffle complete picture and listening decks independently. Pin
+  // distinct last cards so the next deck cannot repeat the preceding one.
+  // A card can be reconstructed without replaying all previous rounds.
+  const nCards=pool.length,a=s.booklet
+  // A sound toggle changes the type of the next card. It must never
+  // advance the other deck or silently consume a picture.
+  const live=round===(a?.puzzles||0),ears=a?.ears||0
+  const serial=live?(listen?ears:round-ears):canHear?Math.floor(round/2):round
+  const cycle=Math.floor(serial/nCards),pos=serial%nCards,salt=listen?591:592
+  const first=D.friendCycle(s,pool,salt,1)
+  const tomorrow=D.friendCycle({seed:s.seed,day:s.day+1},pool,salt,1)
+  const edge=i=>i?D.friendCycle({seed:s.seed,day:i},pool,salt+53*s.day,1,tomorrow):tomorrow
+  const last=edge(cycle),deck=pool.filter(k=>k!==last)
+  for(let i=deck.length-1;i>0;i--){
+   const j=Math.floor(D.roll(s.seed,s.day,salt,cycle,i)*(i+1))
+   ;[deck[i],deck[j]]=[deck[j],deck[i]]
+  }
+  const start=cycle?Number(deck[0]===edge(cycle-1)):deck.indexOf(first)
+  ;[deck[0],deck[start]]=[deck[start],deck[0]]
+  deck.push(last)
+  // If yesterday ended on today's first card, move it to the SECOND
+  // position of the same deck. A one-card substitution would repeat a
+  // later answer before the cycle was complete.
+  const previous=round?a?.prior:a?.lastPuzzle
+  if(!cycle&&deck[0]===previous)[deck[0],deck[1]]=[deck[1],deck[0]]
+  const correct=deck[pos]
   const others=pool.filter(k=>k!==correct)
   const choices=[]
   const n=s.day===1&&round===0?2:3
@@ -2457,8 +2673,12 @@ function DairyModes(D){
  }
  function solveRiddle(s,round,canHear,key){
   if(!s.booklet||s.booklet.page!=='star'||round!==(s.booklet.puzzles||0)||littlePuzzle(s,round,canHear).correct!==key)return false
-  s.booklet.lastPuzzle=key
-  s.booklet.puzzles=(round+1)%100000000
+  const a=s.booklet
+  if(!round&&a.lastPuzzle)a.prior=a.lastPuzzle
+  if(canHear&&((s.day-1)*29+round)%2===0)a.ears=(a.ears||0)+1
+  a.lastPuzzle=key
+  a.puzzles=(round+1)%100000000
+  if(!a.puzzles){delete a.ears;delete a.prior}
   return true
  }
  function littleAction(s,key){
@@ -2495,7 +2715,7 @@ function DairyModes(D){
     return to('star')
    case 'star':
     if(s.day>=9999999)return false
-    delete a.road;delete a.puzzles
+    delete a.road;delete a.puzzles;delete a.ears;delete a.prior
     if(s.pathsBook)delete s.pathsBook.run
     s.day++;s.nextStory.day=s.day+4
     return to('recipe')
@@ -3020,8 +3240,8 @@ function DairyPower(D){
  // Deadline assumes a hired refrigerated route (or a fixed collection).
  // Use the weather at departure, including any jobs run by staff while waiting.
  function launchWindow(s,p,n,select=false,id=0){
-  const o=s.orders.filter(o=>o.accepted||o.id===id)
-   .sort((a,b)=>a.until-b.until||Number(b.id===id)-Number(a.id===id)||a.id-b.id)[0]
+  const o=id?s.orders.find(o=>o.id===id):s.orders.find(o=>o.festival&&o.p===p)||
+   s.orders.filter(o=>o.accepted).sort((a,b)=>a.until-b.until||a.id-b.id)[0]
   if(!o)return null
   const c=D.cover(s,o),a=D.plan(s,p,n,select)
   const contributes=p===o.p&&a.quality>=D.standard(o)
@@ -3038,7 +3258,22 @@ function DairyPower(D){
   const duration=c.missing?a.minutes+10+(next?next.minutes:0):0
   const latest=leave-duration,arrival=readyBy+routeAt(readyBy)
   const why=a.why||(!c.missing?'':missing&&(a.line<n+missing||a.room<n+missing||a.after<next.litres)?'На остаток заказа проверьте сырье и места на линии.':'')
-  return {id:o.id,store:o.store,until:o.until,arrival,latest,missing,why,readyBy,slack:last-arrival,trial:!!o.trial,needed:c.missing}
+  const deadline=D.showDeadline(s,o)
+  let show=null
+  if(o.festival){
+   const earliest=D.firstRoad(s,o,readyBy).arrival
+   // A perfect load is an optimistic bound. Quote a trip the player can
+   // actually send with the current loading, cash, quality and staff decisions.
+   const t=JSON.parse(JSON.stringify(s))
+   let actual=null
+   if(!missing&&readyBy<s.day*840&&(!c.missing||D.produce(t,p,n,select))){
+    if(readyBy>D.now(t))D.advance(t,readyBy-D.now(t))
+    const quote=D.delivery(t,o).best
+    if(!quote.why&&t.orders.some(x=>x.id===o.id))actual=quote.end
+   }
+   show={deadline,earliest,actual,onTime:actual!==null&&actual<deadline}
+  }
+  return {id:o.id,store:o.store,until:o.until,show,arrival,latest,missing,why,readyBy,slack:last-arrival,trial:!!o.trial,needed:c.missing}
  }
  function gridAhead(s,key,p,n,select,minute,id=0){
   if(!expert(s)||!tariffs.includes(key)||!Number.isInteger(minute)||minute<=s.today.minutes||minute>839||
@@ -3056,16 +3291,16 @@ function DairyPower(D){
  }
  // Compare the actual fee to be paid at each offered start, including stock
  // and rent. Discard options which change the batch or finish on another day.
- function cheaperSlot(s,key,p,n,select=false){
+ function cheaperSlot(s,key,p,n,select=false,id=0){
   if(!expert(s)||key==='flat'||!tariffs.includes(key)||s.today.made&&key!==(s.today.grid||'flat'))return null
   const now=tariffInfo(s,key,p,n,select)
   if(now.why||D.plan(s,p,n,select).blocked.some(x=>x.code!=='cash')||now.fee>s.cash)return null
   let best=null
   for(const m of gridTimes(s)){
    if(m<=now.minute)continue
-   const q=gridAhead(s,key,p,n,select,m)
-   if(!q||q.why||q.auto||q.window?.slack<0||q.finish>=s.day*840||q.grid.fee>=(best?.fee??now.fee))continue
-   best={minute:m,fee:q.grid.fee,save:now.fee-q.grid.fee,finish:q.finish}
+   const q=gridAhead(s,key,p,n,select,m,id)
+   if(!q||q.why||q.auto||id&&!q.window||q.window?.show&&!q.window.show.onTime||q.window?.slack<0||q.finish>=s.day*840||q.grid.fee>=(best?.fee??now.fee))continue
+   best={minute:m,fee:q.grid.fee,save:now.fee-q.grid.fee,finish:q.finish,show:q.window?.show}
   }
   return best
  }
@@ -3462,20 +3697,52 @@ function DairyInquiry(D){
   const hard=D.difficulty(s,'questions')==='hard'
   return (hard?3:2)+Math.floor(draw(s,p,46)*(hard?4:3))
  }
+ // Advanced cases always combine a delivery threshold and the net
+ // return on the entire consignment. Both numbers appear in the question.
+ function jointOffer(s,p,track,[a,b],aim,want){
+  const count=sampleCount(s,p),diff=(b.cost-a.cost)*count
+  if(diff<=0)return null
+  const grade=aim==='grade'&&b.quality>a.quality
+  const measure=grade?'quality':'life',value=a[measure]
+  if(b[measure]<=value)return null
+  const loss=Math.max(0,Math.min(value-1,1+Math.floor(draw(s,p,60+track)*2)))
+  const extraOnly=!!want&&draw(s,p,66+track)<.52
+  const minimum=(extraOnly?b:a)[measure]-loss
+  const step=Math.min(diff,10+10*Math.floor(draw(s,p,70+track)*6))
+  const storage=aim==='storage'?Math.min(diff-step,10+5*Math.floor(draw(s,p,75+track)*5)):0
+  const premium=diff-storage+(want&&!extraOnly?step:-step)
+  const price=Math.max(D.quote(s,p),b.cost+100)
+  const values=[count*(price-a.cost)-storage,count*(price-b.cost)+premium]
+  const allowed=[a,b].map(row=>row[measure]-loss>=minimum)
+  const expected=Number(!allowed[0]||allowed[1]&&values[1]>values[0])
+  const quantity=n=>n+' '+(grade?['баллов','балл','балла']:['дней','день','дня'])[n%100>=11&&n%100<=14?0:n%10===1?1:n%10>=2&&n%10<=4?2:0]
+  const terms=grade?'В пути качество снизится на '+quantity(loss)+'. Для приемки нужно хотя бы '+quantity(minimum)+'.':
+   'Дорога займет '+quantity(loss)+'. При получении до конца срока годности должно остаться хотя бы '+quantity(minimum)+'.'
+  const why=grade?'Качество при доставке':'Срок при доставке'
+  const names={margin:'Кафе',distance:'Дальний магазин',storage:'Склад',grade:'Кондитерская',limit:'Лавка'}
+  const brief=names[aim]+' примет '+crateCount(count)+' по '+price+' ₽. '+terms+
+   (storage?' За хранение обычной партии заплатим '+storage+' ₽.':'')+
+   ' За всю отборную партию доплатят '+premium+' ₽. Какую партию выгоднее отправить с учетом условий приемки?'
+  const reason=why+' у обычного образца '+quantity(value-loss)+', у отборного '+quantity(b[measure]-loss)+'. '+
+   'Обычная партия принесла бы '+values[0]+' ₽, отборная '+values[1]+' ₽.'+
+   (!allowed[0]?' Обычный вариант не пройдет приемку.':' Оба подходят, сравниваем прибыль.')
+  return {aim,brief,reason,expected,rule:{measure,minimum,loss,price,count,storage,premium}}
+ }
  function problem(s,p,track,samples,requested=''){
   const [a,b]=samples,hard=D.difficulty(s,'questions')==='hard',simple=D.difficulty(s,'questions')==='easy'
   const options=[],recent=s.practice?.topics||[],diff=b.cost-a.cost
   const keys=s.practice?.keys||[]
   const streak=fn=>keys.length===3&&keys.every(k=>fn(k)===fn(keys[0]))
   function add(aim,expected,brief,reason){
-   options.push({aim,expected,brief,reason})
+   const advanced=hard&&jointOffer(s,p,track,samples,aim,expected)
+   options.push(advanced||{aim,expected,brief,reason})
   }
   if(simple){
    if(diff)add('cost',Number(diff<0),'Какой ящик обойдется дешевле?','Обычный ящик стоит '+a.cost+' ₽, отборный стоит '+b.cost+' ₽.')
    if(b.quality!==a.quality)add('quality',Number(b.quality>a.quality),'У какого образца выше оценка?','У обычного образца '+a.quality+' из 100, у отборного '+b.quality+' из 100.')
    if(b.life!==a.life)add('life',Number(b.life>a.life),'Какой образец дольше сохранит свежесть?','Обычный хранится '+a.life+' дн., отборный хранится '+b.life+' дн.')
   }else{
-   const strict=streak(k=>k>>1)?!(keys[0]>>1):draw(s,p,41+track)<.5
+   const strict=streak(k=>k>>1)?!(keys[0]>>1):draw(s,p,(hard?193:41)+track)<.5
    const count=sampleCount(s,p)
    const fee=diff*count
    if(fee>0){
@@ -3518,7 +3785,7 @@ function DairyInquiry(D){
   const roll=salt=>D.roll(s.seed,s.day,p,attempts(s,p),round,salt,418)
   const easy=['cost','quality','life'].includes(q.aim)
   const seed=Math.floor(roll(7)*2147483647)+1
-  const local={...s,seed,practice:undefined,challenge:{questions:easy?'easy':D.difficulty(s,'questions')}}
+  const local={...s,seed,practice:undefined,challenge:{questions:easy?'easy':q.rule?'hard':'normal'}}
   const premium=90+5*((round*7+Math.floor(draw(s,p,129)*21))%21)
   const base=q.samples[0].cost+10*(1+round%7)
   const a={cost:base,quality:84+Math.floor(roll(8)*8),life:3+Math.floor(roll(9)*4)}
@@ -3566,10 +3833,21 @@ function DairyInquiry(D){
   r.score=Math.max(r.score,score);v.lesson.best=r.score
   return true
  }
- function finishTasting(s,id){
+ // A corrected answer keeps the study reward. Independent mastery requires
+ // the first answer on a fresh set of figures, with no second lab charge.
+ function markPractice(s,v){
+  const r=s.practice?.log?.find(x=>x.p===v.p&&x.visit===v.lesson?.visit&&x.day===s.day)
+  const d=v.drill
+  if(!r||r.method==='first'||r.mastered||!d||d.checked||d.n<=(r.drills||0)||![0,1].includes(v.sample))return false
+  r.drills=d.n
+  if(v.sample===d.task.expected)r.mastered=true
+  return true
+ }
+ function finishTasting(s,id,blend){
   if(!Number.isInteger(id)||id<0||id>14)return false
   const m=memory(s)
   m.tastes=m.tastes.slice(-3).concat(id)
+  if(['precise','range'].includes(blend))m.blend=blend
   return true
  }
  function studyResult(s,p,track,score=0){
@@ -3578,7 +3856,7 @@ function DairyInquiry(D){
   const duration=Math.max(1,a.days-Number(score>=75))
   return {...a,duration,ready:s.day+duration,saved:a.days-duration,interest:track<0?(score>=70?15:3):0,after:D.raw(s)-a.litres,left:s.cash-a.fee}
  }
- return {situation,problem,sampleCount,sameRule,stepOrder,answerOrder,problemIds,exercises,finishLesson,reviewLesson,finishTasting,studyResult,attempts}
+ return {situation,problem,sampleCount,sameRule,stepOrder,answerOrder,problemIds,exercises,finishLesson,reviewLesson,markPractice,finishTasting,studyResult,attempts}
 }
 if(typeof module!=='undefined')module.exports=DairyInquiry
 ;
@@ -3653,10 +3931,11 @@ function DairyCommitments(D){
  }
  // 22:00 is already the next day. Count the last legal minute, and
  // include the best attainable loading result until it has been used.
- function orderWindow(s,o){
-  const now=D.now(s),last=o.until*840-1,left=last-now
+ function firstRoad(s,o,at=D.now(s),allowLoad=true){
+  const day=Math.floor(at/840)+1,minute=at%840
+  s={...s,day,today:{...s.today,minutes:minute,...(day===s.day?{}:{load:{},drive:{}})}}
   const trained=s.today.load[o.id]!==undefined
-  const load=trained?s.today.load:{...s.today.load,[o.id]:100}
+  const load=trained||!allowLoad?s.today.load:{...s.today.load,[o.id]:100}
   const departures=[s.today.minutes,240,540,720].filter(m=>m>=s.today.minutes)
   let first=Infinity,normal=Infinity,wait=0
   for(const m of departures){
@@ -3668,6 +3947,11 @@ function DairyCommitments(D){
     if(!wait&&m===s.today.minutes)normal=Math.min(normal,D.freight(s,o,'hire',route).minutes)
    }
   }
+  return {first,normal,wait,trained,arrival:at+first}
+ }
+ function orderWindow(s,o){
+  const now=D.now(s),last=o.until*840-1,left=last-now
+  const {first,normal,wait,trained}=firstRoad(s,o)
   const late=left<first,loadFirst=!late&&normal>left&&!trained&&!wait
   const cover=D.cover(s,o)
   const ready=cover.missing?D.plan(s,o.p,cover.missing).finish:cover.at
@@ -3676,6 +3960,36 @@ function DairyCommitments(D){
    loadFirst?'Есть шанс успеть только с быстрой погрузкой. Попробуйте до принятия заказа.':
    risk?'Дорога еще позволяет успеть, но партия или погода могут задержать рейс. Проверьте время выезда.':''
   return {late,loadFirst,wait,risk,first,normal,left,last,why}
+ }
+ // Only block a binding promise if the physical upper bound rules it out.
+ // Cash, a milk shortage and an occupied but expandable warehouse are recoverable.
+ function promiseWindow(s,o){
+  const route=orderWindow(s,o)
+  if(route.late||o.until>s.day)return {...route,blocked:route.late,reason:route.late?route.why:''}
+  const c=D.cover(s,o),now=D.now(s),last=route.last
+  let ready=Math.max(now,c.at),reason='',upgrade=0
+  if(c.missing){
+   let v=s,from=now,plan=D.plan(s,o.p,c.missing)
+   if(plan.line<c.missing){
+    // An extension in progress or a build that can still finish today counts.
+    const b=s.building
+    from=b?b.end:now
+    let level=b?.id==='works'?b.to:s.buildings.works
+    for(;;){
+     v={...s,buildings:{...s.buildings,works:level},building:null}
+     plan=D.plan(v,o.p,c.missing)
+     if(plan.line>=c.missing||level>=3||from>=last)break
+     from+=D.buildInfo(v,'works').mins
+     level++
+    }
+    upgrade=level-s.buildings.works
+    if(plan.line<c.missing||from>=last)reason='Линия занята до завтра. Не хватит мест для выпуска еще '+c.missing+' ящ. Покупка молока не поможет.'
+   }
+   ready=Math.max(ready,Math.max(from,plan.busyUntil)+plan.minutes+10)
+  }
+  const fastest=firstRoad(s,o,ready)
+  if(!reason&&fastest.arrival>last)reason='После розлива, упаковки и дороги груз прибудет уже после закрытия. Срок приема заявок на сегодня прошел.'
+  return {...route,ready,upgrade,arrival:fastest.arrival,blocked:!!reason,reason}
  }
  function urgentOrder(s){
   const orders=s.orders.filter(o=>o.accepted&&o.until<=s.day)
@@ -3756,7 +4070,7 @@ function DairyCommitments(D){
   return {...best,risk}
  }
 
- return {orderWindow,urgentOrder,sharedPlan,coverage,regressions,previewUse,protects,compareBatch,saleCost,twoProducts,mixedBatch}
+ return {orderWindow,firstRoad,promiseWindow,urgentOrder,sharedPlan,coverage,regressions,previewUse,protects,compareBatch,saleCost,twoProducts,mixedBatch}
 }
 if(typeof module!=='undefined')module.exports=DairyCommitments
 ;
@@ -3820,6 +4134,7 @@ function DairyBids(D){
   if(!milk.why){raw(milk.qty,milk.quality,milk.fat);feed-=milk.feed;availableAt=max(availableAt,D.now(s)+14)}
   const beforeTomorrow=D.raw({lots})
   const next={...s,day:s.day+1,cows:s.cows.filter(c=>s.movingCow?.id!==c.id),feed,lots,jobs:[],inbound:[],today:{...s.today,cut:false,minutes:0}}
+  if(next.pasture?.back===next.day)delete next.pasture
   const harvest=D.harvestInfo(next)
   if(feed<D.feedNeed(next)&&!harvest.why&&cash>=harvest.cost){cash-=harvest.cost;next.feed+=harvest.qty}
   const morning=D.milkInfo(next)
@@ -3891,12 +4206,27 @@ function DairyBids(D){
    possible:f.possible,extra:f.extra,withBuy:f.withBuy,why:f.why,waiting:q.queued,make:q.missing}
   return plan
  }
+ // The starting offer is the same transaction, including when the round
+ // is skipped or reopened. Score only the final terms, never the click.
+ function rateBid(s,p,select=false,bid=bidInfo(s,p),unit=bid.price,qty=bid.q){
+  const rounds=typeof module!=='undefined'&&module.exports?require('./rounds.js'):DairyRounds
+  const {q,price,minUnit,store}=bid,t=D.products[p],b=D.shops[store]
+  const costTable=Array.from({length:q+1},(_,n)=>n?bidQuote(s,p,n,select,bid):null)
+  const m=rounds.create('trade',{quantity:q,price,minUnit,seed:s.seed,day:s.day,
+   product:t.name+' «'+t.brand+'»',buyer:b.name,priority:b.priority,costTable})
+  m.offer={unit,qty}
+  return rounds.press(m,'agree')
+ }
+ const openingBid=(s,p,select,bid)=>rateBid(s,p,select,bid)
  function bidMatch(s,p,unit,qty,score,select=false){
   const a=bidInfo(s,p),b=D.shops[a.store],key=b.priority
   const f=bidForecast(s,p,qty,a.store,select)
   const similar=qty<=3?min(1,s.total.ship/6):min(1,f.similar/3)
   const me=merit(key,unit/a.price,f.quality,s.rep,f.ready/qty,similar,f.trust/100)
-  me.total+=score*.087-(f.possible<qty?2:0)
+  // This score measures the farmer's return. It must not reward a higher
+  // price a second time when the shop ranks the competing offers.
+  score=rateBid(s,p,select,a,unit,qty).score
+  if(f.possible<qty)me.total-=2
   const candidates=[]
   if(D.active(s))for(const r of s.rivals){
    if(r.quality<b.standard||s.story?.id===25&&r.id===1)continue
@@ -3927,16 +4257,16 @@ function DairyBids(D){
     if(max(...diff)<=0)reason='Покупатель учел условия акции соседа и готовность партии.'
    }
   }
-  return {won,other,reason,f,store:a.store}
+  return {won,other,reason,f,score,store:a.store}
  }
  function negotiate(s,p,unit,qty,score,select=false){
   if(s.orders.length>=48&&qty)return false
-  if(D.archive(s))return D.historicNegotiation(s,p,unit,qty,score)
+  if(D.archive(s))return D.historicNegotiation(s,p,unit,qty,score,select)
   if(!s.recipes.includes(p)||s.today.bid||s.total.ship<2||!D.validScore(score))return false
   const a=bidInfo(s,p)
   if(!Number.isInteger(qty)||qty<0||qty>a.q||!Number.isInteger(unit)||qty&&(unit<a.minUnit||unit>a.maxUnit))return false
-  const {won,other,reason}=qty?bidMatch(s,p,unit,qty,score,select):{won:false,reason:''}
-  s.today.bid={p,unit,qty,won,store:a.store,rival:other?.r.id??0,score,reason,open:!won&&!other}
+  const {won,other,reason,score:rating}=qty?bidMatch(s,p,unit,qty,score,select):{won:false,reason:''}
+  s.today.bid={p,unit,qty,won,store:a.store,rival:other?.r.id??0,score:rating??score,reason,open:!won&&!other}
   s.lastBuyer=a.store
   if(won){
    const order=D.offer(s,p,qty,a.store,{unit,until:s.day+1,accepted:true,bid:true})
@@ -3951,7 +4281,7 @@ function DairyBids(D){
   }
   return true
  }
- return {bidInfo,bidQuote,bidPlan,bidForecast,bidMatch,criteria,negotiate}
+ return {openingBid,rateBid,bidInfo,bidQuote,bidPlan,bidForecast,bidMatch,criteria,negotiate}
 }
 if(typeof module!=='undefined')module.exports=DairyBids
 ;
@@ -4167,6 +4497,93 @@ function DairyGoals(D){
   delete s.invitation
   return true
  }
+ // Three optional season goals. The farm keeps one notebook until the end
+ // of the season. A pause or a mode switch never resets a completed day.
+ const regularBonus=12
+ const clubRules={
+  early:{name:'К открытию',goal:4,store:1,q:2,grade:92,
+   rule:'В четыре разных дня доставьте заказ в магазин до 12:00. В эти дни обойдитесь без срочной покупки молока у соседей.'},
+  pair:{name:'Один фургон',goal:3,store:2,q:4,grade:96,
+   rule:'В три разных дня развезите заказы в два магазина одним рейсом. Средняя оценка каждого заказа должна быть не ниже 96. Других поставок магазинам в этот день быть не должно.'},
+  care:{name:'Заботливый двор',goal:5,store:0,q:1,grade:94,
+   rule:'В пять разных дней накормите всех коров дома и погладьте хотя бы одну. Можно позвать Нину. К вечеру здоровье каждой коровы должно быть не ниже 85.'}
+ }
+ const hasClub=s=>D.adult(s)&&(!!s.club||!!s.regulars||D.expert(s)||s.buildings.works>=2||unlocked(s)||s.cows.some(c=>c.unfed>0))
+ function clubPlan(s,key=s.club?.active){
+  if(!Object.hasOwn(clubRules,key))return null
+  const r=clubRules[key],f=s.club,marks=f?.marks[key]||[]
+  const done=s.today.done.filter(o=>!o.trial),last=seasonStart(s.day)+13
+  const start=f?.start??(last-s.day+1<r.goal?last+1:last-13)
+  const active=f?.active===key,ready=active&&s.day>=start,won=marks.length>=r.goal
+  let reason=''
+  if(won)reason='Цель выполнена. Открыт постоянный покупатель.'
+  else if(s.day<start)reason='Старт в день '+start+'.'
+  else if(key==='care'){
+   if(s.pasture)reason='За стадом сейчас ухаживают соседи.'
+   else if(s.cows.some(c=>c.lastFeed!==s.day))reason='Покормите всех коров.'
+   else if(!s.cows.some(c=>c.lastCare===s.day))reason='Погладьте одну корову.'
+   else if(s.cows.some(c=>c.health<85))reason='Кому-то из стада нужен отдых.'
+  }else if(key==='early'){
+   if(s.today.ordered?.['0_raw'])reason='Сегодня купили молоко срочно. Попробуйте завтра.'
+   else if(!done.some(o=>o.clubDay===key&&o.arrived<240))reason=s.today.minutes>=240?'Сегодня не успели. Следующая попытка завтра до полудня.':'Нужна поставка до 12:00.'
+  }else{
+   const trips=new Set(done.map(o=>o.departure??-o.id))
+   if(trips.size>1)reason='Сегодня было несколько рейсов. Попробуйте завтра.'
+   else if(done.some(o=>o.grade<96))reason='В сегодняшней поставке оценка ниже 96.'
+   else if(new Set(done.filter(o=>o.clubDay===key).map(o=>o.store)).size<2)reason='Нужны две остановки в одной развозке.'
+  }
+  const today=ready&&!won&&!reason
+  const lock=!hasClub(s)?'Улучшите цех до второго уровня или выберите режим "Эксперт".':
+   key==='pair'&&!s.buildings.garage?'Сначала постройте гараж.':
+   !won&&f&&f.until-s.day+1<r.goal-marks.length?'До конца сезона не хватит дней. Заработанные отметки останутся до подведения итогов.':''
+  return {...r,key,start,until:start+13,marks:marks.slice(),active,won,today,reason,lock}
+ }
+ function chooseClub(s,key){
+  if(!hasClub(s))return false
+  if(key==='off'){
+   if(!s.club?.active)return false
+   s.club.active=''
+   return true
+  }
+  const a=clubPlan(s,key)
+  if(!a||a.lock||a.won||a.active)return false
+  s.club??={start:a.start,until:a.until,marks:{early:[],pair:[],care:[]}}
+  s.club.active=key
+  return true
+ }
+ function clubNight(s){
+  const f=s.club
+  if(!f||f.start>s.day)return
+  const a=clubPlan(s)
+  if(a?.today&&!f.marks[a.key].includes(s.day)){
+   const n=f.marks[a.key].push(s.day)
+   const success=n===a.goal
+   if(success){
+    const book=s.regulars??={}
+    book[a.key]=(book[a.key]||0)+1
+   }
+   D.note(s,a.name+'. Зачтено '+n+' из '+a.goal+'. '+(success?'Теперь вы выбираете продукт для заказа. Покупатель '+D.shops[a.store].name+'.':'День зачтен.'),'trophy')
+  }
+  if(s.day===f.until)delete s.club
+ }
+ // One non-binding call per buyer each week. The player selects a product.
+ // Ordinary stock allocation, deadlines, payment and transport still apply.
+ function regularOffer(s,key,p){
+  if(!Object.hasOwn(clubRules,key)||!s.regulars?.[key]||!Number.isInteger(p)||!s.recipes.includes(p))return null
+  const {store,q,grade}=clubRules[key],week=s.day-(s.day-1)%7
+  const why=s.calls?.[key]===week?'Следующий заказ в день '+(week+7)+'.':
+   s.orders.length>=46?'Сначала отправьте один из заказов.':''
+  const unit=round(D.quote(s,p)*D.shops[store].rate*(1+regularBonus/100))
+  return {p,q,store,unit,week,grade,until:s.day+1,why}
+ }
+ function callRegular(s,key,p){
+  const a=regularOffer(s,key,p)
+  if(!a||a.why)return false
+  const o=D.offer(s,p,a.q,a.store,{personal:true,regular:key,standard:a.grade,until:a.until,unit:a.unit})
+  s.orders.unshift(o);s.focusOrder=o.id
+  ;(s.calls??={})[key]=a.week
+  return true
+ }
  function weekStats(start,s){
   const a={start:start.day,until:start.day+6,p:start.p}
   return {qty:s.total.qty-start.qty,profit:s.total.profit-start.profit,rank:D.standings({...s,league:a}).rank}
@@ -4185,7 +4602,7 @@ function DairyGoals(D){
    D.note(s,'Повтор недели завершен. Сравните продажи, прибыль и место в профиле.','trophy')
   }
  }
- return {festivals,festivalMenu,showDeadline,festivalWindow,hasFestival,festivalQuote,enterFestival,festivalRequest,festivalOrder,festivalService,seasonStart,premiumCases,targetAfter,seasonPlan,stretch,chooseBonus,courses,courseUnlocked:unlocked,
+ return {regularBonus,clubRules,hasClub,clubPlan,chooseClub,clubNight,regularOffer,callRegular,festivals,festivalMenu,showDeadline,festivalWindow,hasFestival,festivalQuote,enterFestival,festivalRequest,festivalOrder,festivalService,seasonStart,premiumCases,targetAfter,seasonPlan,stretch,chooseBonus,courses,courseUnlocked:unlocked,
   courseStart,chooseCourse,addCourseOrder,courseService,finishSeason,awardSeason,inviteMaster,claimInvite,
   weekStats,weekBase,rematch,finishRematch}
 }
@@ -4322,10 +4739,14 @@ function assetValue(s){
  return s.cash+s.invested+s.feedValue+sum(s.cows,c=>c.meals)+sum(Object.values(s.supplies),a=>a.cost)+moving+
   sum(s.lots,l=>l.cost)+sum(s.inbound,l=>l.cost)+sum(s.due,d=>d.value)-s.loan
 }
-function overhead(s){
+function upkeepInfo(s){
  const b=s.buildings
  const upkeep=78+42*s.cows.length+48*b.works+32*b.cold+34*b.garage+24*b.lab+10*b.mill
- return (D.junior(s)&&s.day<=7?upkeep/2:upkeep)+D.wages(s)
+ const discount=D.junior(s)&&s.day<=7?upkeep/2:0
+ return {upkeep,discount,net:upkeep-discount,buildings:upkeep-78-42*s.cows.length}
+}
+function overhead(s){
+ return upkeepInfo(s).net+D.wages(s)
 }
 // The original total remains authoritative. An old undivided balance
 // is shown separately, never invented as an advance or a bank loan.
@@ -4354,7 +4775,15 @@ function credit(s,pay=false,limit){
 function employ(s,i){
  const a=staff[i]
  if(!Number.isInteger(i)||!a||s.buildings[a.building]<a.level||s.total.ship<5)return false
- s.staff[i]=!s.staff[i];return true
+ s.staff[i]=!s.staff[i]
+ if(s.staff[i]&&s.today.minutes>=795&&!s.today.worked?.includes(i)){
+  const list=s.today.startsTomorrow??=[]
+  if(!list.includes(i))list.push(i)
+ }else if(s.today.startsTomorrow){
+  s.today.startsTomorrow=s.today.startsTomorrow.filter(k=>k!==i)
+  if(!s.today.startsTomorrow.length)delete s.today.startsTomorrow
+ }
+ return true
 }
 const auto=D.auto
 function nextAt(s){
@@ -4424,16 +4853,19 @@ function closeDay(s){
  D.collectHonors(s)
  if(s.direction?.key==='north'&&s.direction.start<=s.day&&D.missingOrders(s).some(o=>o.store===3))s.direction.failed=true
  const season=s.day%14===0?D.finishSeason(s):null
- D.herdNight(s);D.closeCompetition(s);D.clientsNight(s)
+ const care=s.pasture?'shared':s.cows.every(c=>c.lastFeed===s.day)?'home':'missed'
+ D.clubNight(s);D.herdNight(s);D.closeCompetition(s);D.clientsNight(s)
  s.lots=s.lots.filter(l=>l.end>s.day);s.total.profit+=a.profit;s.total.waste+=a.waste
  s.streak=t.done.length&&!a.fines?s.streak+1:0;s.bestStreak=Math.max(s.streak,s.bestStreak)
  const record={...a,rainEnd:D.climate(s,839).rain,expire:a.expire.length,day:s.day,quotes:products.map((_,i)=>D.quote(s,i)),event:s.story?.id??-1,
   sent:t.sent,litres:t.litres,made:t.made,cash:s.cash,fineCases:D.premiumCases(t)}
+ if(D.adult(s))record.care=care
  if(t.agreement)record.power={grid:t.agreement.grid,delta:t.agreement.delta}
  else if(D.expert(s))record.power={grid:t.grid||'flat',delta:t.energyDelta||0}
  s.history.unshift(record);s.history.length=Math.min(30,s.history.length)
  if(s.pathsBook)delete s.pathsBook.run
  s.day++;s.today=today()
+ if(s.pasture?.back===s.day)delete s.pasture
  if(s.nextGrid){s.today.grid=s.nextGrid;delete s.nextGrid}
  D.moveMorning(s);D.morningStory(s);D.nextMarket(s,t);D.nextVisit(s)
  for(const d of s.due.filter(d=>d.day<=s.day)){
@@ -4443,10 +4875,11 @@ function closeDay(s){
  D.suppliesMorning(s);D.villageMorning(s);D.leagueMorning(s)
  if(s.invitation&&s.invitation.until<s.day)delete s.invitation
  D.finishRematch(s)
- const carried=s.orders.filter(o=>o.accepted&&o.until>=s.day)
+ // Regular buyers keep the quoted date even if the player hasn't signed.
+ const carried=s.orders.filter(o=>(o.accepted||o.regular)&&o.until>=s.day)
  s.orders=carried.concat(D.orders(s))
  D.addCourseOrder(s)
- s.today.newRequests=s.orders.filter(o=>!o.accepted).length
+ s.today.newRequests=s.orders.filter(o=>!o.accepted&&!o.regular).length
  D.addShelfOrder(s)
  if(s.focusOrder&&!s.orders.some(o=>o.id===s.focusOrder))delete s.focusOrder
  while(s.jobs.length&&s.jobs[0].end<=now(s))process(s,s.jobs.shift())
@@ -4458,7 +4891,7 @@ function closeDay(s){
  debtRescue(s);auto(s);D.queuedTasting(s);D.collectHonors(s)
  return record
 }
-Object.assign(D,{create,assetValue,overhead,debtProfile,creditQuote,credit,employ,auto,advance,fast,nextAt,forecast,closeDay})
+Object.assign(D,{create,assetValue,upkeepInfo,overhead,debtProfile,creditQuote,credit,employ,auto,advance,fast,nextAt,forecast,closeDay})
 return D
 })()
 if(typeof module!=='undefined')module.exports=Dairy
@@ -4516,8 +4949,8 @@ const Routes=(D=>{
   for(let i=0;ordered()&&i<36;i++){
    const missing=want()
    if(!missing){
-    info=D.choices(s,o,quick)[0]
-    if(!info)return fail(D.shipInfo(s,o).why)
+    info=o.festival?D.delivery(s,o).best:D.choices(s,o,quick)[0]
+    if(!info||info.why)return fail(info?.why||D.shipInfo(s,o).why)
     if(!run('ship',id,info.mode,info.route))return fail('Машина недоступна')
     wait()
     break
@@ -4577,11 +5010,13 @@ const Routes=(D=>{
  function planRank(a,b,goal){
   return a.f.fines-b.f.fines||a.risks-b.risks||
    (goal==='cash'?b.state.cash-a.state.cash:goal==='cup'?b.points-a.points:goal==='signed'?a.signed-b.signed:0)||
-   b.f.profit-a.f.profit||b.state.cash-a.state.cash||a.state.today.minutes-b.state.today.minutes
+   (b.f.profit+b.prize)-(a.f.profit+a.prize)||b.marks-a.marks||b.state.cash-a.state.cash||a.state.today.minutes-b.state.today.minutes
  }
  function search(s,allowBuy,goal,start){
   function candidate(state,orders,f){
-   return {state,orders,f,risks:D.sum(orders,x=>x.risks.length),signed:state.orders.filter(o=>o.accepted).length,
+   const active=state.festival,marks=active?.marks.length||0,rule=active&&D.festivals[active.key]
+   const prize=active?.until===state.day&&marks===rule.goal?rule.prize:0
+   return {state,orders,f,marks,prize,risks:D.sum(orders,x=>x.risks.length),signed:state.orders.filter(o=>o.accepted).length,
     points:state.league?state.market[state.league.p].filled:0}
   }
   const initial=candidate(copy(s),[],start)
@@ -4598,7 +5033,7 @@ const Routes=(D=>{
      const item=attempt(a.state,o.id,allowBuy,o.accepted&&a.state.today.minutes>730,o.pair,source)
      if(!item.item)continue
      const node=candidate(item.s,a.orders.concat(item.item),D.forecast(item.s))
-     const key=node.state.orders.map(o=>o.id).join('.')+'/'+item.s.today.used
+     const key=node.state.orders.map(o=>o.id).join('.')+'/'+item.s.today.used+'/'+node.marks
      if(!group.has(key)||rank(node,group.get(key))<0)group.set(key,node)
      if(rank(node,best)<0)best=node
     }
@@ -4607,13 +5042,25 @@ const Routes=(D=>{
   }
   return best
  }
+ // Replay against the complete farm, including history used by the seasonal closing.
+ // Only a prize actually credited at the next opening belongs in this projection.
+ function showResult(s,items){
+  const f=s.festival
+  if(!f||s.day<f.start)return null
+  const future=items.length?complete(s,items.flatMap(t=>t.moves)):JSON.parse(JSON.stringify(s))
+  if(!future)return null
+  const day=D.closeDay(future),r=D.festivals[f.key]
+  const finish=s.day===f.until?future.seasonResult?.festival:null
+  return {profit:day.profit,count:finish?.count??future.festival?.marks.length??f.marks.length,goal:r.goal,
+   closing:s.day===f.until,prize:finish?.prize||0,morning:future.cash}
+ }
  function suggest(s,allowBuy=false){
   const start=D.forecast(s),goal=objective(s)
   const own=search(s,false,goal,start)
   const shopping=allowBuy&&s.orders.length?search(s,true,goal,start):null
   const best=shopping&&planRank(shopping,own,goal)<0?shopping:own
   const t=best.state
-  return {goal,buy:best.orders.some(i=>i.moves.some(m=>m.action==='buy')),until:D.now(t),fines:best.f.fines,
+  return {goal,show:showResult(s,best.orders),buy:best.orders.some(i=>i.moves.some(m=>m.action==='buy')),until:D.now(t),fines:best.f.fines,
    raw:D.raw(t),stock:D.boxes(t),place:D.standings(t,true)?.rank||0,points:best.points,
    orders:best.orders,open:D.missingOrders(t),profit:best.f.profit,delta:best.f.profit-start.profit,
    revenue:t.today.rev-s.today.rev,cash:t.cash-s.cash,freight:t.today.freight-s.today.freight,cogs:t.today.cogs-s.today.cogs,
@@ -4763,7 +5210,7 @@ const Routes=(D=>{
   }
   return farm
  }
- return {suggest,attempt,cupIdeas,complete,objective,chooseGoal}
+ return {suggest,showResult,attempt,cupIdeas,complete,objective,chooseGoal}
 })(typeof module==='undefined'?Dairy:require('./sim.js'))
 if(typeof module!=='undefined')module.exports=Routes
 ;
@@ -4851,6 +5298,10 @@ function validate(s){
  ensure(num(s.today.minutes,0,839)&&[0,1,3].includes(s.speed)&&range(s.feedIdx,.3,2)&&range(s.rawIdx,.3,2))
  ensure(num(s.budget,0,20000)&&num(s.seasonGoal,1)&&num(s.base,-1e12)&&num(s.streak)&&num(s.bestStreak))
  if(s.recentRhythm!==undefined)ensure(D.validRhythm(s.recentRhythm,6))
+ if(s.today.calibration!==undefined){
+  const a=s.today.calibration
+  ensure(a&&num(a.litres,0,s.today.litres)&&num(a.bonus,0,a.litres)&&num(a.xp,0,5*s.nextCow))
+ }
  if(s.checkRhythm!==undefined)ensure(D.validRhythm(s.checkRhythm,3))
  if(s.helpDebt!==undefined||s.priorDebt!==undefined){
   ensure(num(s.helpDebt,0,s.loan)&&num(s.priorDebt,0,s.loan-s.helpDebt)&&D.debtProfile(s).principal<=30000)
@@ -4874,6 +5325,23 @@ function validate(s){
  }
  const score=v=>v&&num(v.rank,0,5)&&num(v.profit,-1e12)&&num(v.qty)
  for(const key of ['bonusGoal','nextBonus'])if(s[key]!==undefined)ensure(Object.hasOwn(D.stretch,s[key]))
+ if(s.pasture!==undefined)ensure(D.adult(s)&&s.pasture&&num(s.pasture.since,2,s.day)&&!s.movingCow&&
+  (s.pasture.back===undefined||s.pasture.back===s.day+1))
+ if(s.club!==undefined){
+  const c=s.club,keys=Object.keys(D.clubRules)
+  ensure(D.adult(s)&&c&&num(c.start,1,s.day+14)&&D.seasonStart(c.start)===c.start&&c.until===c.start+13&&c.until>=s.day&&
+   (c.active===''||keys.includes(c.active))&&c.marks&&Object.keys(c.marks).length===keys.length)
+  const all=[]
+  for(const k of keys){
+   const rows=c.marks[k]
+   ensure(arr(rows,D.clubRules[k].goal)&&rows.every((d,i)=>num(d,c.start,s.day-1)&&(!i||d>rows[i-1])))
+   if(rows.length===D.clubRules[k].goal)ensure(!!s.regulars?.[k])
+   all.push(...rows)
+  }
+  ensure(unique(all))
+ }
+ if(s.regulars!==undefined)ensure(D.adult(s)&&s.regulars&&!Array.isArray(s.regulars)&&Object.entries(s.regulars).every(([k,n])=>Object.hasOwn(D.clubRules,k)&&num(n,1)))
+ if(s.calls!==undefined)ensure(s.calls&&!Array.isArray(s.calls)&&Object.entries(s.calls).every(([k,d])=>Object.hasOwn(D.clubRules,k)&&s.regulars?.[k]&&num(d,1,s.day)&&d%7===1))
  if(s.seasonResult!==undefined){
   const a=s.seasonResult
   ensure(a&&num(a.start,1,s.day)&&num(a.sent)&&num(a.goal,1)&&num(a.next,1)&&num(a.base)&&num(a.extra)&&num(a.grade)&&num(a.fineCases)&&num(a.growth))
@@ -4918,8 +5386,10 @@ function validate(s){
  if(s.practice!==undefined){
   const a=s.practice
   if(a?.recent!==undefined)ensure(arr(a.recent,3)&&unique(a.recent)&&a.recent.every(v=>D.exercises.includes(v)))
+  if(a?.blend!==undefined)ensure(['precise','range'].includes(a.blend))
   if(a?.log!==undefined)ensure(arr(a.log,24)&&a.log.every(r=>r&&pid(r.p)&&num(r.day,1,s.day)&&num(r.visit,1,9999999)&&
    D.problemIds.includes(r.aim)&&['first','retry','guided','review','skipped'].includes(r.method)&&
+   (r.drills===undefined||num(r.drills,1,9999999))&&(r.mastered===undefined||r.mastered===true&&!!r.drills)&&
    typeof r.right==='boolean'&&typeof r.corrected==='boolean'&&num(r.score,0,100)))
   if(a?.step!==undefined)ensure(num(a.step,0,4))
   if(a?.places!==undefined)ensure(arr(a.places,2)&&a.places.every(v=>num(v,0,2)))
@@ -4943,6 +5413,8 @@ function validate(s){
   ensure(num(a.n,0,['milk','fill'].includes(a.page)?2:0)&&s.today.minutes===D.tinyTimes[D.tinyPages.indexOf(a.page)])
   if(a.lastPuzzle!==undefined)ensure(D.riddleKeys.includes(a.lastPuzzle))
   if(a.puzzles!==undefined)ensure(a.page==='star'&&num(a.puzzles,0,99999999))
+  if(a.ears!==undefined)ensure(a.puzzles>0&&num(a.ears,1,Math.ceil(a.puzzles/2)))
+  if(a.prior!==undefined)ensure(a.puzzles>0&&D.riddleKeys.includes(a.prior))
   if(a.road!==undefined)ensure(num(a.road,0,2))
   ensure(a.n===0?a.touched===undefined:num(a.touched,1,6)&&[1,2,4].filter(v=>v&a.touched).length===a.n)
   ensure(a.page!=='berry'||a.p!==0)
@@ -5045,6 +5517,8 @@ function validate(s){
    ensure(D.sellers[+i]?.kinds.includes(kind)&&key===Number(i)+'_'+kind&&num(n,1,48))
   }
  }
+ if(s.today.startsTomorrow!==undefined)ensure(s.today.minutes>=795&&arr(s.today.startsTomorrow,4)&&unique(s.today.startsTomorrow)&&
+  s.today.startsTomorrow.every(i=>num(i,0,3)&&s.staff[i]&&!s.today.worked?.includes(i)))
  if(s.today.worked!==undefined)ensure(arr(s.today.worked,4)&&s.today.worked.every(i=>num(i,0,3))&&unique(s.today.worked))
  if(s.walk!==undefined)ensure(s.walk&&num(s.walk.day,1,s.day)&&D.cow(s,s.walk.id)&&num(s.walk.place,0,2)&&(s.walk.xp===undefined||[4,6,8].includes(s.walk.xp)))
  if(s.showAward!==undefined)ensure(s.showAward&&num(s.showAward.day,1,s.day)&&D.cow(s,s.showAward.id)?.ribbon&&[320,1100].includes(s.showAward.prize))
@@ -5125,6 +5599,11 @@ function validate(s){
   ensure(o.lag===undefined||num(o.lag,0,2))
   ensure(o.standard===undefined||num(o.standard,0,100))
   ensure(o.grade===undefined||num(o.grade,0,100))
+  if(o.regular!==undefined){
+   const r=D.clubRules[o.regular]
+   ensure(Object.hasOwn(D.clubRules,o.regular)&&o.personal&&s.regulars?.[o.regular]&&o.q===r.q&&o.store===r.store&&o.standard===r.grade)
+  }
+  if(o.clubDay!==undefined)ensure((o.clubDay===''||Object.hasOwn(D.clubRules,o.clubDay))&&num(o.arrived,0,s.today.minutes)&&num(o.departure,1,s.seq-1))
   for(const field of ['full','pressure','move'])ensure(o[field]===undefined||num(o[field],-100,100))
   if(o.festival!==undefined)ensure(Object.hasOwn(D.festivals,o.festival)&&!o.accepted&&o.q===D.festivals[o.festival].q&&o.standard===D.festivals[o.festival].grade)
   if(o.shelf!==undefined)ensure(num(o.shelf,15,s.day)&&o.accepted&&num(o.stop,o.shelf,o.shelf+6)&&o.standard!==undefined)
@@ -5232,7 +5711,7 @@ function validate(s){
  ensure(arr(s.log,240)&&arr(s.history,30)&&arr(s.journal,70))
  for(const a of s.log)ensure(num(a.amount,-1e12)&&str(a.name)&&num(a.day,1))
  for(const r of s.history)if(r.power!==undefined)ensure(r.power&&D.tariffs.includes(r.power.grid)&&num(r.power.delta,-1000000,1000000))
- for(const r of s.history)ensure((r.fineCases===undefined||num(r.fineCases))&&(r.rainEnd===undefined||range(r.rainEnd,0,1))&&num(r.day,1)&&num(r.profit,-1e12)&&arr(r.quotes,size)&&r.quotes.every(x=>num(x)))
+ for(const r of s.history)ensure((r.care===undefined||['home','missed','shared'].includes(r.care))&&(r.fineCases===undefined||num(r.fineCases))&&(r.rainEnd===undefined||range(r.rainEnd,0,1))&&num(r.day,1)&&num(r.profit,-1e12)&&arr(r.quotes,size)&&r.quotes.every(x=>num(x)))
  for(const a of s.journal){
   ensure(str(a.text,300)&&str(a.pic)&&/^[\w-]+$/.test(a.pic)&&num(a.day,1))
   if(a.target!==undefined){
@@ -17234,7 +17713,12 @@ function milkPosition(m,t){
 // slider retains its position on each beat for an equivalent untimed path.
 const milkLabel=m=>m.hands?'Капля':m.c.check?'Проверка':m.machine?'Пульс':'Такт'
 function milkGoal(m){return m.rhythm[m.scores.length%milkSteps]}
-function milkWidth(m){return (m.c.milkLevel==='hard'?9:13)+round(m.trust/25)}
+// Experienced 12+ players sometimes see a more varied sequence. The first
+// round and the easy setting keep the wide, familiar targets.
+function mixedBeats(m){
+ return m.c.milkLevel==='normal'&&m.c.adult&&!!m.c.recentRhythm&&(int(m.c.seed)+int(m.c.day)+int(m.cow.id))%3!==0
+}
+function milkWidth(m){return mixedBeats(m)?11+round(m.trust/40):(m.c.milkLevel==='hard'?9:13)+round(m.trust/25)}
 // With three targets on one side, their centres span at least ten
 // ticks. One four-tick gold radius cannot cover all three.
 function freeTarget(m,radius,line,x){
@@ -17282,6 +17766,33 @@ function freshRhythm(m,rng){
   }
   return true
  }
+ // Hard: a broad green band no longer makes alternating two positions
+ // sufficient. Include a short move on the same side within each full
+ // sequence, and keep a usable gap between the two entire target bands.
+ if(m.c.milkLevel==='hard'||mixedBeats(m)){
+  const limit=radius+1,coords=Array.from({length:101-2*limit},(_,i)=>limit+i)
+  const right=first[0]>50
+  for(const gap of [9,5])for(const side of [right,!right]){
+   const pools=first.map((_,i)=>shuffle(coords.filter(x=>(i||x!==50&&(x>50)===side)&&previous.every(old=>abs(old[i]-x)>=gap)),rng))
+   const line=[]
+   let budget=320
+   function fill(i,near){
+    if(--budget<0)return false
+    for(const x of pools[i]){
+     if(!freeTarget(m,radius,line,x))continue
+     const same=near||i>0&&(x-50)*(line[i-1]-50)>0
+     const left=m.beats-i-1
+     if(!same&&left===0)continue
+     line.push(x)
+     if(varied(line,left)&&(!left||fill(i+1,same)))return true
+     line.pop()
+     if(budget<0)break
+    }
+    return false
+   }
+   if(fill(0,false))return line
+  }
+ }
  if(previous.every(old=>first.every((x,i)=>abs(old[i]-x)>=9))&&varied(first,0))return first
  // Keep the initial side if feasible. Always try the wider gap first.
  // Even five ticks puts the old centre outside the new gold target.
@@ -17316,8 +17827,25 @@ function freshRhythm(m,rng){
    for(let i=0;i<choices.length;i++)choices[i]=shuffle(choices[i],rng)
   }
  }
- // Incompatible optional history in an imported farm must not block play.
- return first
+ // At full trust two different histories can rule out all alternating
+ // patterns with four ticks of padding. Keep the bands disjoint and
+ // preserve the history gaps, allowing just one clear tick between bands.
+ const pools=first.map((_,i)=>shuffle(Array.from({length:99-2*radius},(_,j)=>radius+1+j)
+  .filter(x=>previous.every(old=>abs(x-old[i])>=5)),rng))
+ let budget=12000
+ const flex=[]
+ function recover(i){
+  if(--budget<0)return false
+  for(const x of pools[i]){
+   if(i&&abs(flex[i-1]-x)<=2*radius||i>1&&abs(flex[i-2]-x)<(m.beats===3?9:5)||i>=4&&abs(flex[i-4]-x)<5)continue
+   flex.push(x)
+   if(varied(flex,m.beats-flex.length)&&(flex.length===m.beats||recover(i+1)))return true
+   flex.pop()
+   if(budget<=0)break
+  }
+  return false
+ }
+ return recover(0)?flex:first
 }
 function breakfast(m,c,rng){
   const fav=m.fav=clamp(int(m.cow.favorite),0,2)
@@ -17410,7 +17938,29 @@ function tasting(m,c,rng){
    profiles.push([...Array(a).fill(0),...Array(b).fill(1),...Array(4-a-b).fill(2)])
   const available=profiles.map((_,i)=>i).filter(i=>!c.tastes?.includes(i))
   const hard=c.adult&&c.questionLevel==='hard'
-  m.taste=available[(hard?randomFor('taste-budget',c):rng)(available.length)]
+  const draw=randomFor('taste-budget',c)
+  m.taste=available[(hard?draw:rng)(available.length)]
+  const range=hard&&(c.blend?c.blend==='precise':draw(2)===1)
+  if(range){
+   const prices=shuffle([3,5,8],rng)
+   const offers=profiles.map((recipe,id)=>({id,v:qualities(recipe),cost:recipe.reduce((n,i)=>n+prices[i],0)}))
+   // Define ranges first, then solve all fifteen compositions. The minimum
+   // must be unique, attainable and distinct from the recent recipes.
+   const proposals=[]
+   for(const a of offers)for(const b of offers){
+    if(a.id>=b.id||a.v.some((v,i)=>abs(v-b.v[i])>2))continue
+    const band=a.v.map((v,i)=>[min(v,b.v[i]),max(v,b.v[i])])
+    const fit=offers.filter(z=>z.v.every((v,i)=>v>=band[i][0]&&v<=band[i][1])).sort((x,y)=>x.cost-y.cost)
+    if(fit.length<2||fit[0].cost===fit[1].cost||!available.includes(fit[0].id))continue
+    proposals.push({band,winner:fit[0],second:fit[1]})
+   }
+   if(proposals.length){
+    const {band,winner,second}=proposals[draw(proposals.length)]
+    m.band=band;m.taste=winner.id;m.target=winner.v;m.prices=prices
+    m.budget=second.cost+draw(3);m.minimum=winner.cost
+    return
+   }
+  }
   const notes=shuffle(profiles[m.taste],rng)
   m.target=qualities(notes)
   if(c.adult&&c.questionLevel!=='easy'&&rng(4)===1){
@@ -17430,9 +17980,10 @@ function tasteResult(m,picks){
  // on Practice and Tasks. A single correction has just one decision.
  const graded=m.budget||m.c.questionLevel==='normal'||m.c.questionLevel==='hard'
  const rate=graded?(m.correction?9:7):3
- const base=clamp(100-diff*rate,0,100)
+ const fits=m.band?actual.every((v,i)=>v>=m.band[i][0]&&v<=m.band[i][1]):diff===0
+ const base=m.band&&diff?(fits?72:clamp(84-diff*6,0,64)):clamp(100-diff*rate,0,100)
  const score=max(0,base-penalty)
- return {diff,cost,penalty,base,score}
+ return {diff,cost,penalty,base,score,fits}
 }
 const percent=x=>clamp(round(x),0,100)
 const average=list=>percent(list.reduce((a,b)=>a+b,0)/max(1,list.length))
@@ -17509,6 +18060,9 @@ function drivingReport(m){
  const tip=near?' Близкий темп тоже приносит часть баллов.':hits===0?' На поворотах и кочках стоит замедлиться.':''
  return answer(average(m.scores),hits===4?'Все четыре решения верны.':'Верных решений '+hits+' из 4.'+tip,{route:m.route,turns})
 }
+function chamberSize(m,temp){
+ return m.c.tour?max(1,m.crates.filter(a=>a.temp===temp).length):2
+}
 function loadCheck(m){
  const size=m.crates.length
  const placements=m.picks.map(({i,temp},index)=>{
@@ -17553,7 +18107,29 @@ function deliveryQuestions(m,rng){
   return question('Учебная очередь',start+'У ворот очередь на '+queue+' мин. '+sign,
    [n,...options.slice(0,2)].map(x=>x+' мин'),n+' мин','Сравните '+limit+' и '+(mins+queue)+' мин. Разница '+n+' мин.')
  }
- const a=rng(2)?times():wait()
+ const numberTask=(name,body,value,unit,step,reason)=>{
+  const delta=max(1,step)
+  const near=shuffle([value-delta,value+delta,value+2*delta,value-2*delta].filter(x=>x>=0),rng)
+  const choices=[value,...near.slice(0,2)].map(v=>v+' '+unit)
+  return question(name,body,choices,choices[0],reason)
+ }
+ const waitLimit=()=>{
+  const reserve=limit-mins
+  const prompt=reserve<0?'На сколько минут нужно сократить путь?':'Сколько минут можно ждать без опоздания?'
+  return numberTask('Время в пути',start+prompt,abs(reserve),'мин',1+rng(7),'Разница между '+limit+' и '+mins+' мин составляет '+abs(reserve)+' мин.')
+ }
+ const alternatives=Object.entries(c.rates||{}).filter(([k,t])=>k!==m.route&&Number.isFinite(t?.freight)&&Number.isFinite(rate.freight)&&t.minutes!==mins&&t.freight!==rate.freight)
+ const cost=()=>{
+  const [key,t]=alternatives[rng(alternatives.length)]
+  const other={short:'Грунтовка',safe:'Шоссе',fast:'Экспресс'}[key]
+  const diff=abs(t.freight-rate.freight),minutes=abs(mins-t.minutes),expensive=(t.minutes<mins)===(t.freight>rate.freight)
+  return numberTask('Сравнение дорог',route+', '+mins+' мин, '+rate.freight+' ₽. '+other+', '+t.minutes+' мин, '+t.freight+' ₽. На сколько '+(expensive?'дороже':'дешевле')+' быстрый рейс?',diff,'₽',5+rng(9),
+   'Разница '+diff+' ₽ и '+minutes+' мин. Учебное сравнение не меняет маршрут.')
+ }
+ const options=[wait,waitLimit]
+ if(abs(left)<=15)options.push(times)
+ if(alternatives.length)options.push(cost)
+ const a=options[rng(options.length)]()
  const label=c.product||'Заказ',cap=1+rng(max(2,min(6,q))),trips=Math.ceil(q/cap)
  const load=()=>{
   const values=trips>1&&rng(2)?[trips-1,trips,trips+1]:trips>2&&rng(2)?[trips-2,trips-1,trips]:[trips,trips+1,trips+2]
@@ -17570,11 +18146,14 @@ function deliveryQuestions(m,rng){
  }
  const quality=()=>{
   const quality=max(0,rate.quality||0),needed=c.standard,d=quality-needed
+  if(d!==0)return numberTask('Приемка груза',label+'. При выезде '+(quality+rate.loss)+' б., в пути потеряем '+rate.loss+' б. Нужно '+needed+'. '+
+   (d>0?'Сколько баллов останется сверх нормы?':'Сколько баллов не хватит?'),abs(d),'б.',1+rng(3),
+   'После дороги '+quality+' б. Разница с нормой '+abs(d)+' б.')
   const right=d===0?'Ровно норма':d<0?'Ниже нормы':'Выше нормы'
   return question('Приемка груза',label+'. Норма магазина '+needed+'. В пути потеряем '+rate.loss+'. В кузове при выезде '+(quality+rate.loss)+'. Что покажет проверка?',
    ['Выше нормы','Ровно норма','Ниже нормы'],right,'После дороги качество '+quality+'. '+right+'.')
  }
- const pool=[load,gate]
+ const pool=q>1?[load,gate]:[gate]
  if(c.standard>0&&rate.quality>0&&!rate.short&&!rate.expires)pool.push(quality)
  return [a,pool[rng(pool.length)]()]
 }
@@ -17816,7 +18395,7 @@ function press(m,action){
   if(i>=0&&i<m.crates.length&&!picks.some(a=>a.i===i))m.selected=i
   if((i===4||i===5)&&m.selected!==-1){
    const temp=i===4?2:5
-   if(picks.filter(x=>x.temp===temp).length>=2)return
+   if(picks.filter(x=>x.temp===temp).length>=chamberSize(m,temp))return
    picks.push({i:m.selected,temp})
    m.selected=-1
   }
@@ -17834,10 +18413,10 @@ function press(m,action){
   if(pick&&picks.length<4)picks.push(i)
   if(undo&&(!m.correction||picks.length>3))picks.pop()
   if(confirm&&picks.length===4){
-   const {cost,base,score,diff}=tasteResult(m,picks)
-   const summary=diff===0?'Все три свойства совпали с заданием.':m.correction?'Последняя нотка не подошла.':diff===4?'Одна нотка отличается от нужной.':'Вкус отличается от заданного.'
+   const {cost,base,score,diff,fits}=tasteResult(m,picks)
+   const summary=m.band?(!fits?'Смесь вышла за границы вкуса.':diff?'Вкус подошел. Самый дешевый вариант стоил '+m.minimum+' ₽.':'Вкус подошел, и вы нашли самый дешевый состав.'):diff===0?'Все три свойства совпали с заданием.':m.correction?'Последняя нотка не подошла.':diff===4?'Одна нотка отличается от нужной.':'Вкус отличается от заданного.'
    return answer(score,summary+
-    (m.budget?' Смесь стоит '+cost+' ₽ при лимите '+m.budget+' ₽.'+(score<base?' Из-за превышения оценка снизилась с '+base+' до '+score+'.':''):''),{taste:m.taste})
+    (m.budget?' Смесь стоит '+cost+' ₽ при лимите '+m.budget+' ₽.'+(score<base?' Из-за превышения оценка снизилась с '+base+' до '+score+'.':''):''),{taste:m.taste,blend:m.band?'range':m.budget?'precise':undefined})
   }
   break
  }
@@ -17870,7 +18449,7 @@ function press(m,action){
 }
 
 return {create,input,press,limit,tradeCost,askUnit,rpm,ideal,truckPosition,names,paths,
- speedNames,track,roadScore,drivingReport,loadCheck,crateInfo,qualities,tasting,tasteResult,randomFor,shuffle,milkSteps,milkLabel,milkGoal,milkWidth,milkPattern,milkPosition,breakfast,foodResult,pulse}
+ speedNames,track,roadScore,drivingReport,loadCheck,chamberSize,crateInfo,qualities,tasting,tasteResult,randomFor,shuffle,milkSteps,milkLabel,milkGoal,milkWidth,milkPattern,milkPosition,breakfast,foodResult,pulse}
 })()
 if(typeof module!=='undefined')module.exports=DairyRounds
 ;
@@ -18120,15 +18699,15 @@ function loadPanel(m){
    'mini-crate'+(m.c.helper?' store-'+crate.temp:'')+(used>=0&&used===check.bad?' mini-misplaced':''),used!==-1,((m.pool?'Ящик для остановки ':'Груз номер ')+crate.stop)+', плюс '+crate.temp+' градусов',m.selected===i)
  }))
  const chambers=row([2,5].map((temp,i)=>{
-  const content=m.picks.filter(x=>x.temp===temp)
-  return button('pick'+(i+4),(m.c.helper?icon(temp===2?'drop':'bloom'):'')+'<b>+'+temp+' °C</b><span>'+[0,1].map(k=>content[k]?'№ '+m.crates[content[k].i].stop:'·').join(' / ')+'</span>','mini-zone mini-zone'+i,m.selected<0||content.length===2,'Отсек плюс '+temp+' градусов, занято '+content.length+' из 2')
+  const content=m.picks.filter(x=>x.temp===temp),capacity=rounds.chamberSize(m,temp)
+  return button('pick'+(i+4),(m.c.helper?icon(temp===2?'drop':'bloom'):'')+'<b>+'+temp+' °C</b><span>'+Array.from({length:capacity},(_,k)=>content[k]?'№ '+m.crates[content[k].i].stop:'·').join(' / ')+'</span>','mini-zone mini-zone'+i,m.selected<0||content.length>=capacity,'Отсек плюс '+temp+' градусов, занято '+content.length+' из '+capacity)
  }))
  const size=m.crates.length
  const next=size-filled,box=m.crates[m.selected]
  const info=check.problem?check.problem+' Стрелка отменяет последний шаг.':
   filled===size?'Все на месте, можно закрывать кузов.':m.c.tour?
    (box?'Выберите отсек по температуре на этикетке.':'У двери должен оказаться груз для ближайшего магазина.'):box?box.stop!==next?'Сначала нужен № '+next+'. Смените груз.':'Выберите отсек +'+box.temp+' °C.':'Выберите груз № '+next+'.'
- const instruction=m.c.tour?'Сначала положите груз для последней остановки. Порядок поездки. '+m.c.tour.groups.map(g=>text(g.buyer)).join(' → ')+'.':m.pool?'Наш адрес первый, поэтому наш груз № 1 ставим у двери последним. Начните с № 4.':
+ const instruction=m.c.tour?'Начните с последней остановки. В этой игре температура указана на грузе. Маршрут. '+m.c.tour.groups.map(g=>text(g.buyer)).join(' → ')+'.':m.pool?'Наш адрес первый, поэтому наш груз № 1 ставим у двери последним. Начните с № 4.':
   size===1?'У ящика на этикетке указана температура хранения.':
   (m.c.quantity>size?'Разделили заказ на 4 группы. ':'')+'У двери нужен № 1. Начните с № '+size+' и сверьте температуру.'
  return line(label('Порядок погрузки')+tag(filled+' из '+size))+
@@ -18137,8 +18716,10 @@ function loadPanel(m){
 function labPanel(m){
  const amounts=qualities(m.picks),rating=rounds.tasteResult(m,m.picks)
  const profile=flavor.map((name,i)=>{
-  const n=amounts[i],target=m.target[i],state=n===target?'mini-perfect':n>target?'mini-excess':''
-  return '<div class="mini-sample '+state+'"><span>'+name+'</span><div class="mini-swatch"><i style="width:'+n*12.5+'%"></i><b style="left:'+target*12.5+'%"></b></div><strong>'+n+' / '+target+'</strong></div>'
+  const n=amounts[i],[lo,hi]=m.band?.[i]||[m.target[i],m.target[i]]
+  const state=n>hi?'mini-excess':n>=lo?'mini-perfect':'',target=lo===hi?lo:lo+'–'+hi
+  const marks=lo===hi?'<b style="left:'+lo*12.5+'%"></b>':'<em style="left:'+lo*12.5+'%;width:'+(hi-lo)*12.5+'%"></em>'
+  return '<div class="mini-sample '+(m.band?'mini-range ':'')+state+'"><span>'+name+'</span><div class="mini-swatch"><i style="width:'+n*12.5+'%"></i>'+marks+'</div><strong>'+n+' / '+target+'</strong></div>'
  }).join('')
  const done=m.picks.length===4
  const switches=row(flavor.map((v,i)=>{
@@ -18146,25 +18727,26 @@ function labPanel(m){
   return button('pick'+i,icon(['drop','bloom','cream'][i])+'<b>'+first+'</b><small>'+second+(price?'<br>'+price:'')+'</small>',
    'mini-tone',done,[first,second,price].filter(Boolean).join(', '))
  }))
- const instruction=done?'Сверьте смесь с метками. Последнюю нотку можно отменить.':
+ const instruction=m.band?(done?'Сравните цену и вкус. Последнюю нотку можно отменить.':'Выберите 4 нотки. Найдите самую дешевую смесь в указанных пределах.'):
+  done?'Сверьте смесь с метками. Последнюю нотку можно отменить.':
   (m.correction?'В основе три нотки. Выберите последнюю.':'Выберите четыре нотки. Каждая меняет две шкалы.')
- const budget=!m.budget?'':' Смесь стоит '+rating.cost+' ₽. Лимит '+m.budget+' ₽.'+(done?'':' За превышение оценка снизится.')
+ const budget=!m.budget?'':' Смесь стоит '+rating.cost+' ₽. Лимит '+m.budget+' ₽.'+(rating.cost<=m.budget?' Осталось '+(m.budget-rating.cost)+' ₽.':' Сверх лимита '+(rating.cost-m.budget)+' ₽.')
  const summary=m.picks.length?'Добавили '+marks[m.picks.at(-1)]+'. Сверьте полоски с метками.':'У каждой нотки свой оттенок во флаконе.'
  return line(label('Профиль вкуса')+tag(m.picks.length+' из 4'))+
  prompt(instruction+budget)+
  '<div class="mini-levels">'+profile+'</div>'+switches+
- note(m,done?rating.score+' из 100. '+(!rating.diff?'Все три метки совпали.':'Можно изменить смесь.'):summary)+
+ note(m,done?rating.score+' из 100. '+(m.band?(rating.fits?rating.diff?'Вкус подходит, есть смесь дешевле.':'Самый выгодный состав.':'Вкус вне диапазона.'):!rating.diff?'Все три метки совпали.':'Можно изменить смесь.'):summary)+
  pair(undo(m.picks.length<=(m.correction?3:0)),primary('Проверить вкус',!done))
 }
 function quoteLine(m,unit,qty){
  const gross=unit*qty,net=gross-tradeCost(m,qty),q=m.c.costTable?.[qty],f=q?.forecast
  return '<span>'+qty+' ящ. по '+rub(unit)+'</span><strong>'+rub(gross)+'</strong>'+
   (q||m.cost?'<small>До расходов на рейс '+(net>0?'+':'')+rub(net)+'</small>':'')+
-  (q?'<small>Со склада '+q.ready+' за '+rub(q.stock)+'. '+(q.queued?'В работе '+q.queued+' за '+rub(q.waitingCost)+'. ':'')+
+  (q?'<small>'+(q.ready?'Со склада '+q.ready+' ящ. за '+rub(q.stock)+'. ':'')+(q.queued?'В работе '+q.queued+' ящ. за '+rub(q.waitingCost)+'. ':'')+
    (q.missing?(q.select?'Отборный выпуск ':'Выпуск ')+q.missing+' за '+rub(q.make)+'.':'')+
-   (q.raw?' Для '+q.raw+' л заложено около '+rub(q.estimate)+'. Закупка '+q.litres+' л за '+rub(q.purchase)+'.':'')+
+   (q.raw?' Для розлива сейчас не хватает '+q.raw+' л. Их доля в затратах около '+rub(q.estimate)+'. Поставщик продаст '+q.litres+' л за '+rub(q.purchase)+'.':'')+
    (q.why?' '+text(q.why)+'.':'')+'</small>':'')+
-  (f?'<small>К сроку '+f.possible+' из '+qty+' без закупки.'+(f.extra?' С докупкой на '+rub(f.extra)+' получится '+f.withBuy+'.':'')+
+  (f?'<small>К завтрашнему вечеру '+f.possible+' из '+qty+' без докупки молока.'+(f.extra?' С докупкой на '+rub(f.extra)+' получится '+f.withBuy+'.':'')+
     (q.risk?' В резерве других заказов '+q.risk+' л.':'')+
     (f.lag?' При поставке завтра оплата в день '+f.payDay+'.':' Оплата при получении.')+
     ' Штраф за срыв '+rub(m.c.fine(unit,qty))+'.</small>':'')
@@ -18899,16 +19481,18 @@ function warehouse(g,m,age){
   box(g,x+50,76,64,25,5,ink,'#fffdf7',1.6)
   g.font='bold 18px system-ui, sans-serif';g.fillStyle='#fff';g.textAlign='center'
   g.fillText('+'+temp+'°',x+82,95)
-  for(let j=0;j<2;j++){
-   const p=boxes[j],cx=x+46+72*j,cy=165
-   box(g,cx-32,cy-3,64,7,2,'#fff9e26b')
+  const slots=rounds.chamberSize(m,temp),scale=Math.min(1,2/slots)
+  for(let j=0;j<slots;j++){
+   const p=boxes[j],cx=x+10+(j+.5)*144/slots,cy=165
+   box(g,cx-32*scale,cy-3,64*scale,7,2,'#fff9e26b')
    if(!p)continue
    const active=p===m.picks.at(-1)&&('pick'+(i+4))===m.flash
    const drop=active?1-clamp(age/.49):0
    const crateData=m.crates[p.i]
-   crate(g,cx+(i?-69:69)*drop,cy+40*drop-19*sin(drop*PI),crateData.stop,crateData.temp)
+   g.save();g.translate(cx+(i?-69:69)*drop,cy+40*drop-19*sin(drop*PI));g.scale(scale,scale)
+   crate(g,0,0,crateData.stop,crateData.temp);g.restore()
   }
-  if(m.selected>=0&&boxes.length<2&&(!m.c.helper||!m.c.point||m.crates[m.selected].temp===temp)){
+  if(m.selected>=0&&boxes.length<slots&&(!m.c.helper||!m.c.point||m.crates[m.selected].temp===temp)){
    g.save();g.setLineDash([6,6]);g.lineDashOffset=-m.t*16
    box(g,x+10,103,144,66,5,null,'#e8f7d7',1.7);g.restore()
   }
@@ -18936,7 +19520,7 @@ function lab(g,m,age){
    const u=clamp(age/.54)
    oval(g,x,48+u*31,4,5+u*2,fills[i][1])
   }
-  if(values[i]===m.target[i])shine(g,x+25,128,3+sin(4*t+i)*1.9)
+  if(m.band?values[i]>=m.band[i][0]&&values[i]<=m.band[i][1]:values[i]===m.target[i])shine(g,x+25,128,3+sin(4*t+i)*1.9)
  }
  dust(g,t)
 }
@@ -19120,7 +19704,7 @@ function mount(host,kind,context={},finish,ending=null){
   if(kind==='drive'&&!direction&&!context.adult)context.guideVoice?.(m.started?'drivePractice':'drive')
   const noteEl=get('.mini-note')
   const detail=kind==='feed'?m.picks.map(i=>names[i]).join(', '):
-   kind==='lab'?qualities(m.picks).map((n,i)=>flavor[i]+' '+n+' из '+m.target[i]).join('. '):
+   kind==='lab'?qualities(m.picks).map((n,i)=>flavor[i]+' '+n+(m.band?' в пределах '+m.band[i].join('–'):' из '+m.target[i])).join('. '):
    kind==='mill'?'Цель '+ideal(m)+', сейчас '+rpm(m)+' оборотов в минуту':
    kind==='milk'&&m.training===3?'Закрепите четыре стакана. Установлено '+[1,2,4,8].filter(x=>x&m.cups).length+' из 4.':
    kind==='milk'&&m.manual&&!m.training&&!m.paused&&!m.hands?'Цель от '+(milkGoal(m)-milkWidth(m))+' до '+(milkGoal(m)+milkWidth(m)):
@@ -21007,7 +21591,7 @@ for(const event of ['pointerup','pointercancel','visibilitychange'])document.add
 ;
 /* river.js */
 // Generated from normal play by scripts/scenario.cjs --embed. No player data.
-const RiverFarm=()=>({"v":3,"day":59,"seed":14,"streams":{"market":2204,"story":24,"rivals":5300,"orders":718,"inbound":0},"seq":1792,"nextCow":11,"name":"Долина у реки","guide":true,"sound":true,"ambient":true,"reduce":false,"animationChoice":false,"speed":1,"cash":651910,"loan":0,"invested":171230,"feed":28,"feedValue":95,"feedIdx":1.1121204989716345,"rawIdx":0.993323956337813,"supplies":{"pack":{"qty":0,"cost":0},"fruit":{"qty":0,"cost":0},"starter":{"qty":0,"cost":0}},"cows":[{"id":1,"breed":2,"coat":0,"basis":0,"name":"Ива","trust":100,"mood":100,"health":100,"xp":290,"skills":[2,0,2],"favorite":1,"temper":2,"litres":1725,"record":32,"bought":1,"lastMilk":58,"lastFeed":58,"lastCare":0,"lastRest":0,"meals":0,"unfed":0,"lastYield":32,"quality":100,"forage":94,"treat":0},{"id":2,"breed":2,"coat":0,"basis":2050,"name":"Ягодка","trust":100,"mood":100,"health":100,"xp":265,"skills":[2,0,2],"favorite":1,"temper":0,"litres":1582,"record":32,"bought":6,"lastMilk":58,"lastFeed":58,"lastCare":0,"lastRest":0,"meals":0,"unfed":0,"lastYield":32,"quality":100,"forage":94,"treat":0},{"id":3,"breed":4,"coat":0,"basis":3380,"name":"Гречка","trust":100,"mood":100,"health":100,"xp":165,"skills":[2,0,2],"favorite":0,"temper":0,"litres":1186,"record":39,"bought":26,"lastMilk":58,"lastFeed":58,"lastCare":0,"lastRest":0,"meals":0,"unfed":0,"lastYield":39,"quality":100,"forage":94,"treat":0},{"id":4,"breed":0,"coat":0,"basis":2250,"name":"Снежка","trust":100,"mood":100,"health":100,"xp":155,"skills":[2,0,2],"favorite":0,"temper":1,"litres":990,"record":35,"bought":28,"lastMilk":58,"lastFeed":58,"lastCare":0,"lastRest":0,"meals":0,"unfed":0,"lastYield":35,"quality":100,"forage":94,"treat":0},{"id":5,"breed":1,"coat":0,"basis":2100,"name":"Рада","trust":100,"mood":100,"health":100,"xp":150,"skills":[0,2,2],"favorite":2,"temper":1,"litres":762,"record":27,"bought":29,"lastMilk":58,"lastFeed":58,"lastCare":0,"lastRest":0,"meals":0,"unfed":0,"lastYield":27,"quality":100,"forage":94,"treat":0},{"id":6,"breed":0,"coat":0,"basis":2250,"name":"Малина","trust":100,"mood":100,"health":100,"xp":125,"skills":[0,2,1],"favorite":0,"temper":3,"litres":756,"record":32,"bought":34,"lastMilk":58,"lastFeed":58,"lastCare":0,"lastRest":0,"meals":0,"unfed":0,"lastYield":32,"quality":100,"forage":94,"treat":0},{"id":7,"breed":1,"coat":0,"basis":2100,"name":"Умка","trust":100,"mood":100,"health":100,"xp":120,"skills":[2,1,0],"favorite":2,"temper":2,"litres":634,"record":29,"bought":35,"lastMilk":58,"lastFeed":58,"lastCare":0,"lastRest":0,"meals":0,"unfed":0,"lastYield":29,"quality":100,"forage":94,"treat":0},{"id":8,"breed":3,"coat":0,"basis":3150,"name":"Бусинка","trust":100,"mood":100,"health":100,"xp":132,"skills":[3,0,1],"favorite":2,"temper":3,"litres":726,"record":38,"bought":37,"lastMilk":58,"lastFeed":58,"lastCare":0,"lastRest":0,"meals":0,"unfed":0,"lastYield":38,"quality":100,"forage":94,"treat":0},{"id":9,"breed":4,"coat":0,"basis":3380,"name":"Зорька","trust":100,"mood":100,"health":100,"xp":105,"skills":[1,0,2],"favorite":0,"temper":1,"litres":738,"record":38,"bought":38,"lastMilk":58,"lastFeed":58,"lastCare":0,"lastRest":0,"meals":0,"unfed":0,"lastYield":38,"quality":100,"forage":94,"treat":0},{"id":10,"breed":5,"coat":0,"basis":3520,"name":"Карамелька","trust":100,"mood":100,"health":100,"xp":100,"skills":[0,2,1],"favorite":1,"temper":2,"litres":544,"record":29,"bought":39,"lastMilk":58,"lastFeed":58,"lastCare":0,"lastRest":0,"meals":0,"unfed":0,"lastYield":29,"quality":100,"forage":94,"treat":0}],"buildings":{"barn":3,"field":3,"mill":3,"works":3,"garage":3,"lab":3,"cold":3},"building":null,"staff":[false,false,false,false],"budget":1500,"xp":9720,"rep":100,"streak":31,"bestStreak":31,"indices":[1.0076643562953982,0.9026309404089088,0.8617770761037434,0.9661653050938289,0.9865377675181703,0.9426051974858711,0.92276131477886,0.9066715438875139,0.8840849167979595,0.8605973052329111,1.0094647629059923,0.9115919076044728],"taste":[1,1.0000194193099223,1.000141284744014,1.0003124926878415,1.0022670353581755,1.0000059035997708,1.0000107071860733,1.0000523798838423,1.0000949998618751,1.003371557641546,1.0050142142200271,1.0090941335369974],"tech":[[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0]],"loyalty":[10,0,1,0,0,0,0],"jobs":[],"orders":[{"id":1791,"p":0,"q":5,"unit":1905,"store":3,"until":59,"accepted":true,"series":true},{"id":1785,"p":0,"q":1,"unit":1595,"store":0,"until":59,"accepted":false,"lag":0,"move":-2,"full":0,"pressure":7},{"id":1786,"p":5,"q":2,"unit":2083,"store":1,"until":59,"accepted":false,"lag":0,"move":-4,"full":0,"pressure":9},{"id":1787,"p":8,"q":2,"unit":2070,"store":1,"until":59,"accepted":false,"lag":0,"move":0,"full":0,"pressure":5},{"id":1788,"p":0,"q":7,"unit":2048,"store":4,"until":60,"accepted":false,"lag":0,"move":-2,"full":0,"pressure":7},{"id":1789,"p":4,"q":7,"unit":4475,"store":4,"until":60,"accepted":false,"lag":0,"move":-1,"full":0,"pressure":6},{"id":1790,"p":10,"q":5,"unit":4570,"store":2,"until":60,"accepted":false,"lag":0,"move":0,"full":0,"pressure":5}],"lots":[{"p":-1,"id":1751,"qty":3,"quality":100,"cost":6,"day":58,"end":59,"fat":4.3,"sources":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cowIds":[1,2,3,4,5,6,7,8,9,10]}],"inbound":[{"qty":80,"cost":896,"unit":11.2,"discount":0,"rush":0,"kind":"feed","i":2,"day":60,"quality":79,"why":"","id":1748}],"due":[{"id":1757,"value":9525,"day":60,"name":"Сеть «Север»"},{"id":1762,"value":5846,"day":60,"name":"Сеть «Север»"}],"log":[{"day":59,"amount":25518,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":58,"amount":-942,"name":"Содержание и зарплаты","kind":"trade"},{"day":58,"amount":4815,"name":"Оплата · Оптовый рынок","kind":"trade"},{"day":58,"amount":-1540,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":58,"amount":1552,"name":"Оплата · У дома","kind":"trade"},{"day":58,"amount":-115,"name":"Рейс · У дома","kind":"trade"},{"day":58,"amount":-240,"name":"Розлив · Молоко","kind":"trade"},{"day":58,"amount":10900,"name":"Оплата · Городской маркет","kind":"trade"},{"day":58,"amount":-367,"name":"Рейс · Городской маркет","kind":"trade"},{"day":58,"amount":-1950,"name":"Розлив · Кефир","kind":"trade"},{"day":58,"amount":-520,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":58,"amount":-10650,"name":"Розлив · Кисломолочный напиток","kind":"trade"},{"day":58,"amount":-455,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":58,"amount":-1665,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":58,"amount":-507,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":58,"amount":-1825,"name":"Розлив · Молоко","kind":"trade"},{"day":58,"amount":-680,"name":"Заготовка корма","kind":"trade"},{"day":58,"amount":-896,"name":"Корм · Кооператив «Колос»","kind":"trade"},{"day":58,"amount":8490,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":58,"amount":6969,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":58,"amount":5328,"name":"Поступление · Городской маркет","kind":"trade"},{"day":58,"amount":9565,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":57,"amount":-942,"name":"Содержание и зарплаты","kind":"trade"},{"day":57,"amount":4016,"name":"Оплата · Оптовый рынок","kind":"trade"},{"day":57,"amount":-1650,"name":"Розлив · Кисломолочный напиток","kind":"trade"},{"day":57,"amount":1440,"name":"Оплата · У дома","kind":"trade"},{"day":57,"amount":-136,"name":"Рейс · У дома","kind":"trade"},{"day":57,"amount":-240,"name":"Розлив · Молоко","kind":"trade"},{"day":57,"amount":15364,"name":"Оплата · Городской маркет","kind":"trade"},{"day":57,"amount":-417,"name":"Рейс · Городской маркет","kind":"trade"},{"day":57,"amount":-2360,"name":"Розлив · Сливки","kind":"trade"},{"day":57,"amount":-567,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":57,"amount":-1755,"name":"Розлив · Сметана","kind":"trade"},{"day":57,"amount":-532,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":57,"amount":-1545,"name":"Розлив · Ряженка","kind":"trade"},{"day":57,"amount":-348,"name":"Рейс · Городской маркет","kind":"trade"},{"day":57,"amount":-1540,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":57,"amount":-680,"name":"Заготовка корма","kind":"trade"},{"day":57,"amount":5860,"name":"Успешный сезон","kind":"trade"},{"day":57,"amount":22125,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":57,"amount":9600,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":57,"amount":9565,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":56,"amount":-942,"name":"Содержание и зарплаты","kind":"trade"},{"day":56,"amount":-507,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":56,"amount":-7025,"name":"Розлив · Творожный десерт","kind":"trade"},{"day":56,"amount":-494,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":56,"amount":-2060,"name":"Розлив · Кефир","kind":"trade"},{"day":56,"amount":4625,"name":"Оплата · Добрая лавка","kind":"trade"},{"day":56,"amount":-197,"name":"Рейс · Добрая лавка","kind":"trade"},{"day":56,"amount":-1540,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":56,"amount":-554,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":56,"amount":-1825,"name":"Розлив · Молоко","kind":"trade"},{"day":56,"amount":-680,"name":"Заготовка корма","kind":"trade"},{"day":56,"amount":4955,"name":"Поступление · Отель «Берег»","kind":"trade"},{"day":56,"amount":9565,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":55,"amount":-942,"name":"Содержание и зарплаты","kind":"trade"},{"day":55,"amount":11075,"name":"Оплата · Городской маркет","kind":"trade"},{"day":55,"amount":-408,"name":"Рейс · Городской маркет","kind":"trade"},{"day":55,"amount":-1950,"name":"Розлив · Ряженка","kind":"trade"},{"day":55,"amount":10710,"name":"Оплата · Отель «Берег»","kind":"trade"},{"day":55,"amount":-407,"name":"Рейс · Отель «Берег»","kind":"trade"},{"day":55,"amount":-4740,"name":"Розлив · Йогурт с персиком","kind":"trade"},{"day":55,"amount":14121,"name":"Оплата · Отель «Берег»","kind":"trade"},{"day":55,"amount":-407,"name":"Рейс · Отель «Берег»","kind":"trade"},{"day":55,"amount":-3840,"name":"Розлив · Творожный десерт","kind":"trade"},{"day":55,"amount":-409,"name":"Рейс · Отель «Берег»","kind":"trade"},{"day":55,"amount":-1540,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":55,"amount":-610,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":55,"amount":-1825,"name":"Розлив · Молоко","kind":"trade"},{"day":55,"amount":-532,"name":"Корм · Соседняя ферма","kind":"trade"},{"day":55,"amount":-680,"name":"Заготовка корма","kind":"trade"},{"day":55,"amount":20650,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":55,"amount":16936,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":54,"amount":-942,"name":"Содержание и зарплаты","kind":"trade"},{"day":54,"amount":3714,"name":"Оплата · Оптовый рынок","kind":"trade"},{"day":54,"amount":-1650,"name":"Розлив · Кисломолочный напиток","kind":"trade"},{"day":54,"amount":20150,"name":"Оплата · Отель «Берег»","kind":"trade"},{"day":54,"amount":-465,"name":"Рейс · Отель «Берег»","kind":"trade"},{"day":54,"amount":-7350,"name":"Розлив · Клубничный йогурт","kind":"trade"},{"day":54,"amount":-601,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":54,"amount":-7975,"name":"Розлив · Клубничный йогурт","kind":"trade"},{"day":54,"amount":-586,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":54,"amount":-7100,"name":"Розлив · Кисломолочный напиток","kind":"trade"},{"day":54,"amount":4060,"name":"Оплата · У дома","kind":"trade"},{"day":54,"amount":-129,"name":"Рейс · У дома","kind":"trade"},{"day":54,"amount":-1540,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":54,"amount":-567,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":54,"amount":-1825,"name":"Розлив · Молоко","kind":"trade"},{"day":54,"amount":-472,"name":"Корм · Соседняя ферма","kind":"trade"},{"day":54,"amount":-680,"name":"Заготовка корма","kind":"trade"},{"day":54,"amount":4487,"name":"Поступление · Городской маркет","kind":"trade"},{"day":54,"amount":4739,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":54,"amount":9695,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":53,"amount":-942,"name":"Содержание и зарплаты","kind":"trade"},{"day":53,"amount":3946,"name":"Оплата · Оптовый рынок","kind":"trade"},{"day":53,"amount":-1540,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":53,"amount":3936,"name":"Оплата · Добрая лавка","kind":"trade"},{"day":53,"amount":-224,"name":"Рейс · Добрая лавка","kind":"trade"},{"day":53,"amount":-780,"name":"Розлив · Кефир","kind":"trade"},{"day":53,"amount":3616,"name":"Оплата · Добрая лавка","kind":"trade"},{"day":53,"amount":-208,"name":"Рейс · Добрая лавка","kind":"trade"},{"day":53,"amount":-1650,"name":"Розлив · Кисломолочный напиток","kind":"trade"},{"day":53,"amount":7944,"name":"Оплата · Добрая лавка","kind":"trade"},{"day":53,"amount":-239,"name":"Рейс · Добрая лавка","kind":"trade"},{"day":53,"amount":-1380,"name":"Розлив · Сметана","kind":"trade"},{"day":53,"amount":1477,"name":"Оплата · У дома","kind":"trade"},{"day":53,"amount":-133,"name":"Рейс · У дома","kind":"trade"},{"day":53,"amount":-240,"name":"Розлив · Молоко","kind":"trade"},{"day":53,"amount":10482,"name":"Оплата · Городской маркет","kind":"trade"},{"day":53,"amount":-448,"name":"Рейс · Городской маркет","kind":"trade"},{"day":53,"amount":-1440,"name":"Розлив · Молоко","kind":"trade"},{"day":53,"amount":-371,"name":"Рейс · Городской маркет","kind":"trade"},{"day":53,"amount":-1540,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":53,"amount":-500,"name":"Корм · Соседняя ферма","kind":"trade"},{"day":53,"amount":-680,"name":"Заготовка корма","kind":"trade"},{"day":53,"amount":14645,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":53,"amount":9695,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":52,"amount":-942,"name":"Содержание и зарплаты","kind":"trade"},{"day":52,"amount":3903,"name":"Оплата · Оптовый рынок","kind":"trade"},{"day":52,"amount":-1540,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":52,"amount":1970,"name":"Оплата · Добрая лавка","kind":"trade"},{"day":52,"amount":-180,"name":"Рейс · Добрая лавка","kind":"trade"},{"day":52,"amount":-390,"name":"Розлив · Ряженка","kind":"trade"},{"day":52,"amount":1487,"name":"Оплата · У дома","kind":"trade"},{"day":52,"amount":-115,"name":"Рейс · У дома","kind":"trade"},{"day":52,"amount":-240,"name":"Розлив · Молоко","kind":"trade"},{"day":52,"amount":20300,"name":"Оплата · Отель «Берег»","kind":"trade"},{"day":52,"amount":-392,"name":"Рейс · Отель «Берег»","kind":"trade"},{"day":52,"amount":-7350,"name":"Розлив · Клубничный йогурт","kind":"trade"},{"day":52,"amount":-507,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":52,"amount":-5075,"name":"Розлив · Сывороточный напиток","kind":"trade"},{"day":52,"amount":-455,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":52,"amount":-1665,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":52,"amount":-507,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":52,"amount":-1825,"name":"Розлив · Молоко","kind":"trade"},{"day":52,"amount":-492,"name":"Корм · Соседняя ферма","kind":"trade"},{"day":52,"amount":-680,"name":"Заготовка корма","kind":"trade"},{"day":52,"amount":11937,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":52,"amount":9695,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":51,"amount":-942,"name":"Содержание и зарплаты","kind":"trade"},{"day":51,"amount":3574,"name":"Оплата · Оптовый рынок","kind":"trade"},{"day":51,"amount":-1650,"name":"Розлив · Кисломолочный напиток","kind":"trade"},{"day":51,"amount":-538,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":51,"amount":-4785,"name":"Розлив · Клубничный йогурт","kind":"trade"},{"day":51,"amount":13720,"name":"Оплата · Кофейня «Чашка»","kind":"trade"},{"day":51,"amount":-322,"name":"Рейс · Кофейня «Чашка»","kind":"trade"},{"day":51,"amount":-2555,"name":"Розлив · Молоко","kind":"trade"},{"day":51,"amount":4285,"name":"Оплата · Добрая лавка","kind":"trade"},{"day":51,"amount":-203,"name":"Рейс · Добрая лавка","kind":"trade"},{"day":51,"amount":-1540,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":51,"amount":-573,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":51,"amount":-1825,"name":"Розлив · Молоко","kind":"trade"},{"day":51,"amount":-680,"name":"Заготовка корма","kind":"trade"},{"day":51,"amount":33376,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":51,"amount":24168,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":51,"amount":5121,"name":"Поступление · Отель «Берег»","kind":"trade"},{"day":50,"amount":-942,"name":"Содержание и зарплаты","kind":"trade"},{"day":50,"amount":3648,"name":"Оплата · Оптовый рынок","kind":"trade"},{"day":50,"amount":-1470,"name":"Розлив · Клубничный йогурт","kind":"trade"},{"day":50,"amount":1530,"name":"Оплата · У дома","kind":"trade"},{"day":50,"amount":-115,"name":"Рейс · У дома","kind":"trade"},{"day":50,"amount":-240,"name":"Розлив · Молоко","kind":"trade"},{"day":50,"amount":-546,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":50,"amount":-14200,"name":"Розлив · Кисломолочный напиток","kind":"trade"},{"day":50,"amount":-520,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":50,"amount":-10230,"name":"Розлив · Йогурт с персиком","kind":"trade"},{"day":50,"amount":-340,"name":"Рейс · Отель «Берег»","kind":"trade"},{"day":50,"amount":-1540,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":50,"amount":-507,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":50,"amount":-1825,"name":"Розлив · Молоко","kind":"trade"},{"day":50,"amount":-596,"name":"Корм · Соседняя ферма","kind":"trade"},{"day":50,"amount":-680,"name":"Заготовка корма","kind":"trade"},{"day":50,"amount":4761,"name":"Поступление · Городской маркет","kind":"trade"},{"day":50,"amount":9150,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":49,"amount":-942,"name":"Содержание и зарплаты","kind":"trade"},{"day":49,"amount":4187,"name":"Оплата · Оптовый рынок","kind":"trade"},{"day":49,"amount":-1540,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":49,"amount":10008,"name":"Оплата · Добрая лавка","kind":"trade"},{"day":49,"amount":-227,"name":"Рейс · Добрая лавка","kind":"trade"},{"day":49,"amount":-1740,"name":"Розлив · Творог","kind":"trade"},{"day":49,"amount":1422,"name":"Оплата · У дома","kind":"trade"},{"day":49,"amount":-127,"name":"Рейс · У дома","kind":"trade"},{"day":49,"amount":-240,"name":"Розлив · Молоко","kind":"trade"},{"day":49,"amount":12229,"name":"Оплата · Кофейня «Чашка»","kind":"trade"},{"day":49,"amount":-339,"name":"Рейс · Кофейня «Чашка»","kind":"trade"},{"day":49,"amount":-2555,"name":"Розлив · Молоко","kind":"trade"},{"day":49,"amount":-371,"name":"Рейс · Городской маркет","kind":"trade"},{"day":49,"amount":-1540,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":49,"amount":-680,"name":"Корм · Соседняя ферма","kind":"trade"},{"day":49,"amount":-680,"name":"Заготовка корма","kind":"trade"},{"day":49,"amount":5324,"name":"Поступление · Отель «Берег»","kind":"trade"},{"day":49,"amount":9150,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":48,"amount":-942,"name":"Содержание и зарплаты","kind":"trade"},{"day":48,"amount":3815,"name":"Оплата · Оптовый рынок","kind":"trade"},{"day":48,"amount":-1580,"name":"Розлив · Йогурт с персиком","kind":"trade"},{"day":48,"amount":3773,"name":"Оплата · Добрая лавка","kind":"trade"},{"day":48,"amount":-200,"name":"Рейс · Добрая лавка","kind":"trade"},{"day":48,"amount":-1580,"name":"Розлив · Йогурт с персиком","kind":"trade"},{"day":48,"amount":1383,"name":"Оплата · У дома","kind":"trade"},{"day":48,"amount":-128,"name":"Рейс · У дома","kind":"trade"},{"day":48,"amount":-240,"name":"Розлив · Молоко","kind":"trade"},{"day":48,"amount":9573,"name":"Оплата · Городской маркет","kind":"trade"},{"day":48,"amount":-379,"name":"Рейс · Городской маркет","kind":"trade"},{"day":48,"amount":-1740,"name":"Розлив · Творог","kind":"trade"},{"day":48,"amount":15480,"name":"Оплата · Городской маркет","kind":"trade"},{"day":48,"amount":-393,"name":"Рейс · Городской маркет","kind":"trade"},{"day":48,"amount":-6600,"name":"Розлив · Кисломолочный напиток","kind":"trade"},{"day":48,"amount":-410,"name":"Рейс · Отель «Берег»","kind":"trade"},{"day":48,"amount":-1540,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":48,"amount":-611,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":48,"amount":-1825,"name":"Розлив · Молоко","kind":"trade"},{"day":48,"amount":-704,"name":"Корм · Соседняя ферма","kind":"trade"},{"day":48,"amount":-680,"name":"Заготовка корма","kind":"trade"},{"day":48,"amount":9150,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":47,"amount":-942,"name":"Содержание и зарплаты","kind":"trade"},{"day":47,"amount":3655,"name":"Оплата · Оптовый рынок","kind":"trade"},{"day":47,"amount":-1580,"name":"Розлив · Йогурт с персиком","kind":"trade"},{"day":47,"amount":10863,"name":"Оплата · Добрая лавка","kind":"trade"},{"day":47,"amount":-376,"name":"Рейс · Добрая лавка","kind":"trade"},{"day":47,"amount":-4410,"name":"Розлив · Клубничный йогурт","kind":"trade"},{"day":47,"amount":6828,"name":"Оплата · Добрая лавка","kind":"trade"},{"day":47,"amount":-225,"name":"Рейс · Добрая лавка","kind":"trade"},{"day":47,"amount":-3300,"name":"Розлив · Кисломолочный напиток","kind":"trade"},{"day":47,"amount":2550,"name":"Оплата · Добрая лавка","kind":"trade"},{"day":47,"amount":-210,"name":"Рейс · Добрая лавка","kind":"trade"},{"day":47,"amount":-890,"name":"Розлив · Сывороточный напиток","kind":"trade"},{"day":47,"amount":1378,"name":"Оплата · У дома","kind":"trade"},{"day":47,"amount":-134,"name":"Рейс · У дома","kind":"trade"},{"day":47,"amount":-240,"name":"Розлив · Молоко","kind":"trade"},{"day":47,"amount":6452,"name":"Оплата · Городской маркет","kind":"trade"},{"day":47,"amount":-413,"name":"Рейс · Городской маркет","kind":"trade"},{"day":47,"amount":-960,"name":"Розлив · Молоко","kind":"trade"},{"day":47,"amount":5253,"name":"Оплата · Добрая лавка","kind":"trade"},{"day":47,"amount":-203,"name":"Рейс · Добрая лавка","kind":"trade"},{"day":47,"amount":-1540,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":47,"amount":-573,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":47,"amount":-1825,"name":"Розлив · Молоко","kind":"trade"},{"day":47,"amount":-720,"name":"Корм · Соседняя ферма","kind":"trade"},{"day":47,"amount":-680,"name":"Заготовка корма","kind":"trade"},{"day":47,"amount":6227,"name":"Поступление · Отель «Берег»","kind":"trade"}],"history":[{"receipts":47619,"rev":58156,"bonus":0,"cogs":18504,"freight":1964,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":36746,"overhead":942,"cash":626392,"rainEnd":0.7556646973732859,"day":58,"quotes":[1522,3206,3320,3756,3393,1801,2200,2617,1890,2132,3679,4377],"event":-1,"sent":19,"litres":331,"made":19,"fineCases":18},{"receipts":67970,"rev":41607,"bonus":5860,"cogs":9745,"freight":2000,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":34780,"overhead":942,"cash":601125,"rainEnd":0,"day":57,"quotes":[1413,3282,3651,3555,3300,1793,2173,2586,1836,2167,3502,4260],"event":-1,"sent":13,"litres":329,"made":13,"fineCases":12},{"receipts":19145,"rev":45915,"bonus":0,"cogs":13326,"freight":1752,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":29895,"overhead":942,"cash":545867,"rainEnd":0,"day":56,"quotes":[1441,2990,3347,3523,3400,1830,2392,2849,1675,2197,3140,4040],"event":-1,"sent":15,"litres":327,"made":15,"fineCases":15},{"receipts":73492,"rev":50426,"bonus":0,"cogs":15074,"freight":2241,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":32169,"overhead":942,"cash":542546,"rainEnd":0,"day":55,"quotes":[1478,3035,3373,3564,3329,1864,2143,2782,1837,2261,2897,3863],"event":6,"sent":17,"litres":324,"made":17,"fineCases":17},{"receipts":46845,"rev":75075,"bonus":0,"cogs":28548,"freight":2348,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":43237,"overhead":942,"cash":487344,"rainEnd":0,"day":54,"quotes":[1505,3146,3376,3354,3725,1839,2227,2814,1855,2263,3037,3830],"event":-1,"sent":21,"litres":324,"made":21,"fineCases":20},{"receipts":55741,"rev":35888,"bonus":0,"cogs":9687,"freight":1623,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":23636,"overhead":942,"cash":472381,"rainEnd":0,"day":53,"quotes":[1419,3125,3134,3226,3567,1840,2432,2800,1797,2394,3155,3587],"event":-1,"sent":15,"litres":323,"made":15,"fineCases":14},{"receipts":49292,"rev":56739,"bonus":0,"cogs":19201,"freight":2156,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":34440,"overhead":942,"cash":428955,"rainEnd":0,"day":52,"quotes":[1504,3142,3363,3431,3371,1733,2181,2643,1768,2284,3219,3548],"event":-1,"sent":19,"litres":321,"made":19,"fineCases":18},{"receipts":84244,"rev":43211,"bonus":0,"cogs":13249,"freight":1636,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":27384,"overhead":942,"cash":402018,"rainEnd":0,"day":51,"quotes":[1516,3066,3249,3309,3185,1846,2256,2801,1828,2084,3258,3743],"event":14,"sent":17,"litres":321,"made":17,"fineCases":16},{"receipts":19089,"rev":77538,"bonus":0,"cogs":30786,"freight":2028,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":43782,"overhead":942,"cash":333387,"rainEnd":0,"day":50,"quotes":[1548,3316,3037,3577,3094,1771,2169,2773,1906,2132,3252,3993],"event":-1,"sent":22,"litres":318,"made":22,"fineCases":21},{"receipts":42320,"rev":32607,"bonus":0,"cogs":8880,"freight":1064,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":21721,"overhead":942,"cash":348049,"rainEnd":0,"day":49,"quotes":[1438,3462,3289,3416,3088,1842,2194,2960,1811,2182,3470,3806],"event":-1,"sent":13,"litres":314,"made":13,"fineCases":12},{"receipts":43174,"rev":48498,"bonus":0,"cogs":16420,"freight":2121,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":29015,"overhead":942,"cash":316710,"rainEnd":0,"day":48,"quotes":[1399,3405,3280,3521,2979,1831,2362,2762,1790,2245,3468,4151],"event":-1,"sent":16,"litres":313,"made":16,"fineCases":15},{"receipts":43206,"rev":46129,"bonus":0,"cogs":16088,"freight":2134,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":26965,"overhead":942,"cash":293088,"rainEnd":0,"day":47,"quotes":[1393,3244,3133,3285,3043,1723,2360,2919,1639,2344,3323,4589],"event":-1,"sent":18,"litres":313,"made":18,"fineCases":17},{"receipts":77693,"rev":33978,"bonus":0,"cogs":8604,"freight":1392,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":23040,"overhead":942,"cash":269103,"rainEnd":0,"day":46,"quotes":[1396,3199,3097,3172,3328,1793,2329,3106,1701,2345,3342,5063],"event":31,"sent":15,"litres":311,"made":15,"fineCases":15},{"receipts":64478,"rev":58888,"bonus":0,"cogs":20801,"freight":1585,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":35560,"overhead":942,"cash":202124,"rainEnd":0,"day":45,"quotes":[1357,3210,3050,3367,3580,1770,2284,2926,1760,2347,3560,4767],"event":-1,"sent":15,"litres":309,"made":15,"fineCases":13},{"receipts":26693,"rev":66195,"bonus":0,"cogs":19657,"freight":1935,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":43661,"overhead":942,"cash":161038,"rainEnd":0,"day":44,"quotes":[1408,2984,3118,3061,3514,1685,2086,2839,1768,2432,4207,4752],"event":-1,"sent":18,"litres":307,"made":18,"fineCases":17},{"receipts":27817,"rev":38592,"bonus":4400,"cogs":8808,"freight":1367,"extra":6817,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":25058,"overhead":942,"cash":156966,"rainEnd":0,"day":43,"quotes":[1506,2947,3120,3158,3556,1719,2188,2924,1775,2508,4203,5062],"event":-1,"sent":12,"litres":306,"made":12,"fineCases":12},{"receipts":82655,"rev":42251,"bonus":0,"cogs":11497,"freight":1476,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":28336,"overhead":942,"cash":147023,"rainEnd":0,"day":42,"quotes":[1391,3161,3158,3226,3361,1607,2237,3026,1732,2752,4375,5438],"event":-1,"sent":18,"litres":306,"made":18,"fineCases":18},{"receipts":24105,"rev":49927,"bonus":0,"cogs":16866,"freight":1214,"extra":4109,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":26796,"overhead":942,"cash":78366,"rainEnd":0,"day":41,"quotes":[1484,2993,2929,3266,3848,1697,2238,2889,1859,3126,4185,5433],"event":-1,"sent":14,"litres":303,"made":14,"fineCases":13},{"receipts":58491,"rev":33291,"bonus":0,"cogs":7399,"freight":1451,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":23499,"overhead":942,"cash":76877,"rainEnd":0,"day":40,"quotes":[1371,3060,3087,3522,4228,1711,2093,2770,1732,2836,4403,5164],"event":29,"sent":14,"litres":303,"made":14,"fineCases":13},{"receipts":30039,"rev":48373,"bonus":0,"cogs":15438,"freight":1679,"extra":4758,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":25556,"overhead":942,"cash":28304,"rainEnd":0,"day":39,"quotes":[1349,3022,3006,3749,4534,1789,2187,2963,1780,3013,4384,4860],"event":-1,"sent":15,"litres":296,"made":15,"fineCases":14},{"receipts":44175,"rev":39963,"bonus":0,"cogs":13696,"freight":1622,"extra":0,"expire":0,"waste":0,"costs":900,"fines":0,"interest":0,"profit":23745,"overhead":900,"cash":24726,"rainEnd":0,"day":38,"quotes":[1448,2888,3067,3848,4146,1923,2071,2729,1764,2836,4297,4887],"event":-1,"sent":16,"litres":271,"made":16,"fineCases":16},{"receipts":34118,"rev":45475,"bonus":0,"cogs":13674,"freight":1573,"extra":3922,"expire":0,"waste":0,"costs":848,"fines":0,"interest":0,"profit":25458,"overhead":848,"cash":8463,"rainEnd":0.5213695406075567,"day":37,"quotes":[1393,2965,3306,3862,3965,1849,2183,3043,1785,2932,4507,4897],"event":-1,"sent":13,"litres":239,"made":12,"fineCases":12},{"receipts":23324,"rev":23324,"bonus":0,"cogs":6556,"freight":1188,"extra":0,"expire":0,"waste":0,"costs":774,"fines":0,"interest":0,"profit":14806,"overhead":774,"cash":6916,"rainEnd":0,"day":36,"quotes":[1367,3086,3195,4325,3897,1829,2228,2995,1807,2911,4416,5193],"event":9,"sent":11,"litres":209,"made":12,"fineCases":11},{"receipts":25085,"rev":25932,"bonus":0,"cogs":8583,"freight":1126,"extra":0,"expire":0,"waste":0,"costs":740,"fines":0,"interest":0,"profit":15483,"overhead":740,"cash":10889,"rainEnd":0.33016895504668353,"day":35,"quotes":[1371,3034,3383,4561,3939,1679,2312,3094,1859,2826,4272,5003],"event":-1,"sent":10,"litres":205,"made":10,"fineCases":6},{"receipts":41982,"rev":32053,"bonus":0,"cogs":11013,"freight":2100,"extra":5615,"expire":0,"waste":0,"costs":664,"fines":0,"interest":0,"profit":12661,"overhead":664,"cash":7820,"rainEnd":0,"day":34,"quotes":[1415,3281,3324,4349,3888,1763,2547,2947,1891,2967,4247,5134],"event":-1,"sent":11,"litres":180,"made":11,"fineCases":10},{"receipts":27408,"rev":37156,"bonus":0,"cogs":9501,"freight":2852,"extra":0,"expire":0,"waste":0,"costs":574,"fines":0,"interest":0,"profit":24229,"overhead":574,"cash":5622,"rainEnd":0,"day":33,"quotes":[1468,3121,3719,4603,3850,1902,2385,3109,2025,2835,4339,5149],"event":-1,"sent":11,"litres":152,"made":11,"fineCases":10},{"receipts":10430,"rev":10430,"bonus":0,"cogs":2031,"freight":507,"extra":0,"expire":0,"waste":0,"costs":574,"fines":0,"interest":0,"profit":7318,"overhead":574,"cash":-405,"rainEnd":0,"day":32,"quotes":[1444,3342,4118,4481,3952,1795,2224,3036,1915,2945,4388,5156],"event":-1,"sent":5,"litres":145,"made":5,"fineCases":5},{"receipts":2783,"rev":13212,"bonus":0,"cogs":2598,"freight":1051,"extra":0,"expire":0,"waste":0,"costs":574,"fines":0,"interest":0,"profit":8989,"overhead":574,"cash":-549,"rainEnd":0,"day":31,"quotes":[1438,3170,3812,4515,3755,1940,2121,2939,2083,2922,4342,5406],"event":-1,"sent":6,"litres":145,"made":6,"fineCases":6},{"receipts":27700,"rev":14757,"bonus":0,"cogs":2767,"freight":822,"extra":4959,"expire":0,"waste":0,"costs":574,"fines":0,"interest":0,"profit":5635,"overhead":574,"cash":1093,"rainEnd":0,"day":30,"quotes":[1404,3211,3996,4443,3953,1845,2141,3100,2225,3073,4299,5280],"event":10,"sent":7,"litres":142,"made":7,"fineCases":6},{"receipts":13161,"rev":29577,"bonus":1900,"cogs":7948,"freight":2493,"extra":2164,"expire":0,"waste":0,"costs":550,"fines":0,"interest":0,"profit":18322,"overhead":550,"cash":194,"rainEnd":0,"day":29,"quotes":[1547,3203,4328,4482,4012,1893,2239,2941,2254,3029,4264,4954],"event":-1,"sent":9,"litres":141,"made":9,"fineCases":9}],"journal":[{"id":1784,"text":"Сеть «Север» · получена оплата 25518 ₽","pic":"coin","day":59,"time":0},{"id":1783,"text":"Оптовый рынок · получено 4815 ₽","pic":"coin","day":58,"time":548},{"id":1781,"text":"1 ящ. на складе · Десерт с вишней","pic":"p11","day":58,"time":533},{"id":1778,"text":"У дома · получено 1552 ₽","pic":"coin","day":58,"time":511,"target":{"receipt":1741}},{"id":1776,"text":"1 ящ. на складе · Молоко","pic":"p0","day":58,"time":491},{"id":1773,"text":"Городской маркет · получено 10900 ₽","pic":"coin","day":58,"time":469,"target":{"receipt":1744}},{"id":1771,"text":"5 ящ. на складе · Кефир","pic":"p5","day":58,"time":412},{"id":1768,"text":"Сеть «Север» · получим 25518 ₽ в день 59","pic":"coin","day":58,"time":378,"target":{"receipt":1743}},{"id":1766,"text":"6 ящ. на складе · Кисломолочный напиток","pic":"p2","day":58,"time":295},{"id":1763,"text":"Сеть «Север» · получим 5846 ₽ в день 60","pic":"coin","day":58,"time":258,"target":{"receipt":1753}},{"id":1761,"text":"1 ящ. на складе · Десерт с вишней","pic":"p11","day":58,"time":175},{"id":1758,"text":"Сеть «Север» · получим 9525 ₽ в день 60","pic":"coin","day":58,"time":153,"target":{"receipt":1747}},{"id":1756,"text":"5 ящ. на складе · Молоко","pic":"p0","day":58,"time":70},{"id":1752,"text":"Молоко · получено 331 л","pic":"milk","day":58,"time":36},{"id":1750,"text":"Корм · получено 200 кг","pic":"hay","day":58,"time":22},{"id":1740,"text":"Сеть «Север» · получена оплата 8490 ₽","pic":"coin","day":58,"time":0},{"id":1739,"text":"Сеть «Север» · получена оплата 6969 ₽","pic":"coin","day":58,"time":0},{"id":1738,"text":"Городской маркет · получена оплата 5328 ₽","pic":"coin","day":58,"time":0},{"id":1737,"text":"Сеть «Север» · получена оплата 9565 ₽","pic":"coin","day":58,"time":0},{"id":1736,"text":"Оптовый рынок · получено 4016 ₽","pic":"coin","day":57,"time":547},{"id":1734,"text":"1 ящ. на складе · Кисломолочный напиток","pic":"p2","day":57,"time":532},{"id":1731,"text":"У дома · получено 1440 ₽","pic":"coin","day":57,"time":510,"target":{"receipt":1694}},{"id":1729,"text":"1 ящ. на складе · Молоко","pic":"p0","day":57,"time":487},{"id":1726,"text":"Городской маркет · получено 15364 ₽","pic":"coin","day":57,"time":465,"target":{"receipt":1698}},{"id":1724,"text":"4 ящ. на складе · Сливки","pic":"p4","day":57,"time":398},{"id":1721,"text":"Сеть «Север» · получим 8490 ₽ в день 58","pic":"coin","day":57,"time":367,"target":{"receipt":1697}},{"id":1719,"text":"3 ящ. на складе · Сметана","pic":"p6","day":57,"time":269},{"id":1716,"text":"Сеть «Север» · получим 6969 ₽ в день 58","pic":"coin","day":57,"time":241,"target":{"receipt":1696}},{"id":1714,"text":"3 ящ. на складе · Ряженка","pic":"p8","day":57,"time":149},{"id":1711,"text":"Городской маркет · получим 5328 ₽ в день 58","pic":"coin","day":57,"time":121,"target":{"receipt":1706}},{"id":1709,"text":"1 ящ. на складе · Десерт с вишней","pic":"p11","day":57,"time":58},{"id":1705,"text":"Молоко · получено 329 л","pic":"milk","day":57,"time":36},{"id":1703,"text":"Корм · получено 200 кг","pic":"hay","day":57,"time":22},{"id":1701,"text":"Сеть «Север». Личное приглашение на заказ без очереди до дня 63.","pic":"trophy","day":57,"time":0},{"id":1700,"text":"Успешный сезон · 5860 ₽","pic":"trophy","day":57,"time":0},{"id":1693,"text":"Кубок долины · Творожный десерт. Считаем продажи до конца дня 63.","pic":"p3","day":57,"time":0},{"id":1692,"text":"Сеть «Север» · получена оплата 22125 ₽","pic":"coin","day":57,"time":0},{"id":1691,"text":"Сеть «Север» · получена оплата 9600 ₽","pic":"coin","day":57,"time":0},{"id":1690,"text":"Сеть «Север» · получена оплата 9565 ₽","pic":"coin","day":57,"time":0},{"id":1689,"text":"Сеть «Север» · получим 22125 ₽ в день 57","pic":"coin","day":56,"time":449,"target":{"receipt":1663}},{"id":1687,"text":"5 ящ. на складе · Творожный десерт","pic":"p3","day":56,"time":366},{"id":1684,"text":"Сеть «Север» · получим 9600 ₽ в день 57","pic":"coin","day":56,"time":332,"target":{"receipt":1661}},{"id":1682,"text":"4 ящ. на складе · Кефир","pic":"p5","day":56,"time":249},{"id":1679,"text":"Добрая лавка · получено 4625 ₽","pic":"coin","day":56,"time":218,"target":{"receipt":1669}},{"id":1677,"text":"1 ящ. на складе · Десерт с вишней","pic":"p11","day":56,"time":183},{"id":1674,"text":"Сеть «Север» · получим 9565 ₽ в день 58","pic":"coin","day":56,"time":161,"target":{"receipt":1664}},{"id":1672,"text":"5 ящ. на складе · Молоко","pic":"p0","day":56,"time":70},{"id":1668,"text":"Молоко · получено 327 л","pic":"milk","day":56,"time":36},{"id":1666,"text":"Корм · получено 156 кг","pic":"hay","day":56,"time":22},{"id":1657,"text":"Отель «Берег» · получена оплата 4955 ₽","pic":"coin","day":56,"time":0},{"id":1656,"text":"Сеть «Север» · получена оплата 9565 ₽","pic":"coin","day":56,"time":0},{"id":1655,"text":"Городской маркет · получено 11075 ₽","pic":"coin","day":55,"time":573,"target":{"receipt":1619}},{"id":1653,"text":"5 ящ. на складе · Ряженка","pic":"p8","day":55,"time":509},{"id":1650,"text":"Отель «Берег» · получено 10710 ₽","pic":"coin","day":55,"time":475,"target":{"receipt":1622}},{"id":1648,"text":"3 ящ. на складе · Йогурт с персиком","pic":"p10","day":55,"time":406},{"id":1645,"text":"Отель «Берег» · получено 14121 ₽","pic":"coin","day":55,"time":378,"target":{"receipt":1621}},{"id":1643,"text":"3 ящ. на складе · Творожный десерт","pic":"p3","day":55,"time":309},{"id":1640,"text":"Отель «Берег» · получим 4955 ₽ в день 56","pic":"coin","day":55,"time":281,"target":{"receipt":1630}},{"id":1638,"text":"1 ящ. на складе · Десерт с вишней","pic":"p11","day":55,"time":207},{"id":1635,"text":"Сеть «Север» · получим 9565 ₽ в день 57","pic":"coin","day":55,"time":185,"target":{"receipt":1623}},{"id":1633,"text":"5 ящ. на складе · Молоко","pic":"p0","day":55,"time":85},{"id":1629,"text":"Молоко · получено 324 л","pic":"milk","day":55,"time":51},{"id":1627,"text":"Корм · получено 40 кг","pic":"hay","day":55,"time":37},{"id":1625,"text":"Корм · получено 156 кг","pic":"hay","day":55,"time":22},{"id":1616,"text":"Сеть «Север» · получена оплата 20650 ₽","pic":"coin","day":55,"time":0},{"id":1615,"text":"Сеть «Север» · получена оплата 16936 ₽","pic":"coin","day":55,"time":0},{"id":1614,"text":"Оптовый рынок · получено 3714 ₽","pic":"coin","day":54,"time":629},{"id":1612,"text":"1 ящ. на складе · Кисломолочный напиток","pic":"p2","day":54,"time":614},{"id":1609,"text":"Отель «Берег» · получено 20150 ₽","pic":"coin","day":54,"time":592,"target":{"receipt":1575}},{"id":1607,"text":"5 ящ. на складе · Клубничный йогурт","pic":"p1","day":54,"time":519}],"storyLog":[{"day":59,"id":4,"chosen":null},{"day":55,"id":6,"chosen":0},{"day":51,"id":14,"chosen":0},{"day":46,"id":31,"chosen":0},{"day":40,"id":29,"chosen":0},{"day":36,"id":9,"chosen":0},{"day":30,"id":10,"chosen":0},{"day":24,"id":4,"chosen":0},{"day":18,"id":20,"chosen":0},{"day":12,"id":13,"chosen":0},{"day":6,"id":2,"chosen":0}],"story":{"id":4,"day":59,"chosen":null,"ends":59},"nextStory":{"day":64,"id":13},"market":[{"shelf":0,"loyal":1.3440738959476857,"buyers":27,"filled":0,"lastSold":6,"rivalSales":19},{"shelf":0,"loyal":0.9760493040320438,"buyers":18,"filled":0,"lastSold":0,"rivalSales":18},{"shelf":0,"loyal":1.0017818955658324,"buyers":20,"filled":0,"lastSold":6,"rivalSales":13},{"shelf":0,"loyal":0.9355194144469083,"buyers":17,"filled":0,"lastSold":0,"rivalSales":18},{"shelf":0,"loyal":0.8959308730513846,"buyers":17,"filled":0,"lastSold":0,"rivalSales":16},{"shelf":0,"loyal":0.926941331752119,"buyers":19,"filled":0,"lastSold":5,"rivalSales":11},{"shelf":0,"loyal":0.8874259512650455,"buyers":18,"filled":0,"lastSold":0,"rivalSales":15},{"shelf":0,"loyal":0.8895590718461175,"buyers":19,"filled":0,"lastSold":0,"rivalSales":16},{"shelf":0,"loyal":0.9092198089891335,"buyers":17,"filled":0,"lastSold":0,"rivalSales":17},{"shelf":0,"loyal":0.8932172998317449,"buyers":20,"filled":0,"lastSold":0,"rivalSales":15},{"shelf":0,"loyal":0.9442589435731878,"buyers":20,"filled":0,"lastSold":0,"rivalSales":20},{"shelf":0,"loyal":0.9302444543613915,"buyers":17,"filled":0,"lastSold":2,"rivalSales":18}],"rivals":[{"id":0,"size":24,"wallet":220699,"quality":91,"reliability":61,"stock":[17,6,6,7,5,5,6,5,5,4,6,7],"sold":[0,0,0,0,0,0,0,0,0,0,0,0],"rates":[0.864849254187485,0.9186242155310539,0.8516800523278366,0.9123577284891528,0.8832355882192016,0.8186169818311011,0.8751085593509172,0.9162353277647548,0.9067319012180339,0.8672868712917049,0.8978218761324533,0.8992836277202161],"won":1},{"id":1,"size":24,"wallet":67542,"quality":99,"reliability":89,"stock":[5,6,6,6,17,7,18,16,7,6,7,6],"sold":[0,0,0,0,0,0,0,0,0,0,0,0],"rates":[1.128977234155228,1.0857447060894991,1.0662105030109237,1.046807600398026,1.043052074887043,1.081325273112116,1.04761583542029,1.0438175145046464,1.068864513517208,1.0602504445538004,1.1641776063158757,1.1306748977691323],"won":0},{"id":2,"size":24,"wallet":169132,"quality":99,"reliability":97,"stock":[4,6,12,5,6,13,5,5,12,10,4,4],"sold":[0,0,0,0,0,0,0,0,0,0,0,0],"rates":[1.1002066051925623,1.0396850551430907,0.9865994498980295,1.0530596215170245,0.9997018268855273,0.9212176502763307,1.006742327954123,0.9953618836844019,0.9993934044734011,1.0164245843254107,1.1007498488068233,1.0538183171503637],"won":5},{"id":3,"size":24,"wallet":122814,"quality":99,"reliability":87,"stock":[4,12,5,14,5,5,5,4,5,4,14,13],"sold":[0,0,0,0,0,0,0,0,0,0,0,0],"rates":[1.1543464817072355,1.0148299696435061,0.9568968170796586,1.0372066420767827,1.0665299916604518,0.947792777334062,1.0290357248256599,1.1061418567852728,1.100792534177042,1.0540566127486606,1.043001858839358,1.0112314211033675],"won":0}],"recipes":[0,5,6,1,7,8,2,3,4,9,10,11],"research":null,"contract":{"p":0,"store":3,"q":5,"unit":1905,"start":58,"end":60},"today":{"minutes":0,"in":25518,"out":0,"rev":0,"cogs":0,"freight":0,"bonus":0,"extra":0,"litres":0,"fed":0,"used":0,"sent":0,"made":0,"discard":0,"waste":0,"farmCost":0,"purchases":0,"cut":false,"milked":false,"done":[],"drive":{},"load":{},"bid":null,"spot":[],"fair":null,"openVolume":[0,0,0,0,0,0,0,0,0,0,0,0],"autoSpent":0,"newRequests":6},"total":{"ship":209,"qty":489,"milk":9643,"made":489,"deals":184,"supply":49,"brands":[0,5,6,1,7,8,2,3,4,9,10,11],"profit":836068,"waste":190,"fairs":0,"series":29,"research":11},"badges":[],"lessons":[],"tips":[],"seasonGoal":174,"base":3440,"receipts":[{"id":1741,"day":58,"p":0,"store":0,"qty":1,"value":1552,"freight":115,"lag":0,"cost":279,"grade":100,"loss":0,"lots":[1774],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1774,"q":1,"day":58,"grade":100}]},{"id":1744,"day":58,"p":5,"store":2,"qty":5,"value":10900,"freight":367,"lag":0,"cost":2144,"grade":100,"loss":0,"lots":[1769],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1769,"q":5,"day":58,"grade":100}]},{"id":1743,"day":58,"p":2,"store":3,"qty":6,"value":25518,"freight":520,"lag":1,"cost":10766,"grade":100,"loss":0,"lots":[1764],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1764,"q":6,"day":58,"grade":100}]},{"id":1753,"day":58,"p":11,"store":3,"qty":1,"value":5846,"freight":455,"lag":2,"cost":1711,"grade":100,"loss":0,"lots":[1759],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1759,"q":1,"day":58,"grade":100}]},{"id":1747,"day":58,"p":0,"store":3,"qty":5,"value":9525,"freight":507,"lag":2,"cost":2018,"grade":100,"loss":0,"lots":[1754],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1754,"q":5,"day":58,"grade":100}]},{"id":1694,"day":57,"p":0,"store":0,"qty":1,"value":1440,"freight":136,"lag":0,"cost":279,"grade":100,"loss":0,"lots":[1727],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1727,"q":1,"day":57,"grade":100}]},{"id":1698,"day":57,"p":4,"store":2,"qty":4,"value":15364,"freight":417,"lag":0,"cost":2641,"grade":100,"loss":0,"lots":[1722],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1722,"q":4,"day":57,"grade":100}]},{"id":1697,"day":57,"p":6,"store":3,"qty":3,"value":8490,"freight":567,"lag":1,"cost":1914,"grade":100,"loss":0,"lots":[1717],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1717,"q":3,"day":57,"grade":100}]},{"id":1696,"day":57,"p":8,"store":3,"qty":3,"value":6969,"freight":532,"lag":1,"cost":1651,"grade":100,"loss":0,"lots":[1712],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1712,"q":3,"day":57,"grade":100}]},{"id":1706,"day":57,"p":11,"store":2,"qty":1,"value":5328,"freight":348,"lag":1,"cost":1590,"grade":100,"loss":0,"lots":[1707],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1707,"q":1,"day":57,"grade":100}]},{"id":1663,"day":56,"p":3,"store":3,"qty":5,"value":22125,"freight":507,"lag":1,"cost":7349,"grade":100,"loss":0,"lots":[1685],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1685,"q":5,"day":56,"grade":100}]},{"id":1661,"day":56,"p":5,"store":3,"qty":4,"value":9600,"freight":494,"lag":1,"cost":2276,"grade":100,"loss":0,"lots":[1680],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1680,"q":4,"day":56,"grade":100}]},{"id":1669,"day":56,"p":11,"store":1,"qty":1,"value":4625,"freight":197,"lag":0,"cost":1605,"grade":100,"loss":0,"lots":[1675],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1675,"q":1,"day":56,"grade":100}]},{"id":1664,"day":56,"p":0,"store":3,"qty":5,"value":9565,"freight":554,"lag":2,"cost":2096,"grade":100,"loss":0,"lots":[1670],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1670,"q":5,"day":56,"grade":100}]},{"id":1619,"day":55,"p":8,"store":2,"qty":5,"value":11075,"freight":408,"lag":0,"cost":2270,"grade":100,"loss":0,"lots":[1651],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1651,"q":5,"day":55,"grade":100}]},{"id":1622,"day":55,"p":10,"store":5,"qty":3,"value":10710,"freight":407,"lag":0,"cost":4900,"grade":100,"loss":0,"lots":[1646],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1646,"q":3,"day":55,"grade":100}]},{"id":1621,"day":55,"p":3,"store":5,"qty":3,"value":14121,"freight":407,"lag":0,"cost":4097,"grade":100,"loss":0,"lots":[1641],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1641,"q":3,"day":55,"grade":100}]},{"id":1630,"day":55,"p":11,"store":5,"qty":1,"value":4955,"freight":409,"lag":1,"cost":1626,"grade":100,"loss":0,"lots":[1636],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1636,"q":1,"day":55,"grade":100}]},{"id":1623,"day":55,"p":0,"store":3,"qty":5,"value":9565,"freight":610,"lag":2,"cost":2181,"grade":100,"loss":0,"lots":[1631],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1631,"q":5,"day":55,"grade":100}]},{"id":1575,"day":54,"p":1,"store":5,"qty":5,"value":20150,"freight":465,"lag":0,"cost":7606,"grade":100,"loss":0,"lots":[1605],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1605,"q":5,"day":54,"grade":100}]},{"id":1576,"day":54,"p":1,"store":3,"qty":5,"value":20650,"freight":601,"lag":1,"cost":8231,"grade":100,"loss":0,"lots":[1600],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1600,"q":5,"day":54,"grade":100}]},{"id":1574,"day":54,"p":2,"store":3,"qty":4,"value":16936,"freight":586,"lag":1,"cost":7237,"grade":100,"loss":0,"lots":[1595],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1595,"q":4,"day":54,"grade":100}]},{"id":1584,"day":54,"p":11,"store":0,"qty":1,"value":4060,"freight":129,"lag":0,"cost":1622,"grade":100,"loss":0,"lots":[1590],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1590,"q":1,"day":54,"grade":100}]},{"id":1577,"day":54,"p":0,"store":3,"qty":5,"value":9565,"freight":567,"lag":2,"cost":2168,"grade":100,"loss":0,"lots":[1585],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1585,"q":5,"day":54,"grade":100}]}],"clients":[{"trust":100,"delivered":37,"lost":0,"last":58,"grade":100,"seals":0,"stock":[0,0,0,0,0,0,0,0,0,0,0,0],"bought":{"0":58,"2":34,"4":40,"5":16,"7":28,"11":54}},{"trust":100,"delivered":48,"lost":2,"last":56,"grade":100,"seals":0,"stock":[0,0,0,0,0,0,0,0,0,0,0,0],"bought":{"0":11,"1":47,"2":53,"3":42,"4":39,"5":53,"6":53,"7":49,"8":52,"9":47,"10":48,"11":56}},{"trust":100,"delivered":58,"lost":0,"last":58,"grade":100,"seals":0,"stock":[0,0,0,0,0,2,0,0,0,0,0,0],"bought":{"0":53,"2":48,"3":38,"4":57,"5":58,"6":21,"7":48,"8":55,"9":41,"10":45,"11":57}},{"trust":100,"delivered":209,"lost":2,"last":58,"grade":100,"seals":0,"stock":[3,0,3,0,0,0,0,0,0,0,0,0],"bought":{"0":58,"1":54,"2":58,"3":56,"4":39,"5":56,"6":57,"8":57,"9":52,"10":50,"11":58}},{"trust":90,"delivered":52,"lost":0,"last":51,"grade":100,"seals":0,"stock":[0,0,0,0,0,0,0,0,0,0,0,0],"bought":{"0":51,"4":43}},{"trust":96,"delivered":54,"lost":0,"last":55,"grade":100,"seals":0,"stock":[0,0,0,0,0,0,0,0,0,0,0,0],"bought":{"1":54,"3":55,"5":17,"7":33,"10":55,"11":55}}],"service":[{"day":58,"store":0,"p":0,"q":1,"quality":100},{"day":58,"store":2,"p":5,"q":5,"quality":100},{"day":58,"store":3,"p":2,"q":6,"quality":100},{"day":58,"store":3,"p":11,"q":1,"quality":100},{"day":58,"store":3,"p":0,"q":5,"quality":100},{"day":57,"store":0,"p":0,"q":1,"quality":100},{"day":57,"store":2,"p":4,"q":4,"quality":100},{"day":57,"store":3,"p":6,"q":3,"quality":100},{"day":57,"store":3,"p":8,"q":3,"quality":100},{"day":57,"store":2,"p":11,"q":1,"quality":100},{"day":56,"store":3,"p":3,"q":5,"quality":100},{"day":56,"store":3,"p":5,"q":4,"quality":100},{"day":56,"store":1,"p":11,"q":1,"quality":100},{"day":56,"store":3,"p":0,"q":5,"quality":100},{"day":55,"store":2,"p":8,"q":5,"quality":100},{"day":55,"store":5,"p":10,"q":3,"quality":100},{"day":55,"store":5,"p":3,"q":3,"quality":100},{"day":55,"store":5,"p":11,"q":1,"quality":100},{"day":55,"store":3,"p":0,"q":5,"quality":100},{"day":54,"store":5,"p":1,"q":5,"quality":100},{"day":54,"store":3,"p":1,"q":5,"quality":100},{"day":54,"store":3,"p":2,"q":4,"quality":100},{"day":54,"store":0,"p":11,"q":1,"quality":100},{"day":54,"store":3,"p":0,"q":5,"quality":100},{"day":53,"store":1,"p":5,"q":2,"quality":100},{"day":53,"store":1,"p":2,"q":1,"quality":100},{"day":53,"store":1,"p":6,"q":3,"quality":100},{"day":53,"store":0,"p":0,"q":1,"quality":100},{"day":53,"store":2,"p":0,"q":6,"quality":100},{"day":53,"store":2,"p":11,"q":1,"quality":100},{"day":52,"store":1,"p":8,"q":1,"quality":100},{"day":52,"store":0,"p":0,"q":1,"quality":100},{"day":52,"store":5,"p":1,"q":5,"quality":100},{"day":52,"store":3,"p":9,"q":5,"quality":100},{"day":52,"store":3,"p":11,"q":1,"quality":100},{"day":52,"store":3,"p":0,"q":5,"quality":100},{"day":51,"store":3,"p":1,"q":3,"quality":100},{"day":51,"store":4,"p":0,"q":7,"quality":100},{"day":51,"store":1,"p":11,"q":1,"quality":100},{"day":51,"store":3,"p":0,"q":5,"quality":100}],"honors":{"0":1,"1":19,"2":22,"3":39,"4":8,"6":6,"8":22,"9":46,"10":46,"12":33,"14":38,"15":43,"19":38},"lastGuest":1,"lastVisit":"cow","nextVisit":60,"feedGrade":94,"trading":[{"day":58,"sales":[[6,7,3,4,5],[0,5,3,4,6],[6,5,2,4,2],[0,6,3,4,5],[0,5,2,5,4],[5,3,2,4,2],[0,4,3,4,4],[0,5,3,3,5],[0,5,3,6,3],[0,4,3,5,3],[0,6,4,5,5],[2,6,3,4,5]]},{"day":57,"sales":[[1,9,6,4,5],[0,5,3,4,6],[1,4,3,7,4],[0,5,4,4,4],[4,5,2,4,2],[0,4,2,5,5],[3,3,3,4,1],[0,4,3,4,3],[3,4,1,5,2],[0,5,3,4,4],[0,5,3,4,7],[1,5,3,5,5]]},{"day":56,"sales":[[5,10,3,4,4],[0,5,3,3,5],[0,5,3,5,4],[5,4,1,3,3],[0,6,4,4,4],[4,3,3,3,2],[0,4,3,4,5],[0,5,4,5,3],[0,4,3,5,3],[0,3,2,6,3],[0,5,4,3,4],[1,5,3,4,3]]},{"day":55,"sales":[[5,9,5,4,5],[0,5,3,4,4],[0,4,3,8,4],[3,3,4,4,4],[0,5,4,4,4],[0,5,2,6,2],[0,6,3,4,3],[0,5,4,4,3],[5,3,1,2,2],[0,4,3,4,3],[3,4,2,3,3],[1,5,2,3,5]]},{"day":54,"sales":[[5,9,3,5,4],[10,2,1,2,2],[5,3,3,4,2],[0,5,3,4,4],[0,5,5,5,3],[0,4,4,4,4],[0,3,4,4,4],[0,5,5,5,5],[0,5,2,6,3],[0,4,3,6,3],[0,3,3,3,5],[1,5,3,4,4]]},{"day":53,"sales":[[7,5,3,5,5],[0,4,4,4,5],[1,5,3,5,4],[0,5,3,3,4],[0,7,4,5,5],[2,5,2,5,2],[3,5,3,4,3],[0,6,3,4,4],[0,3,3,5,2],[0,5,3,6,3],[0,5,2,4,5],[2,3,2,3,3]]},{"day":52,"sales":[[6,10,4,5,4],[5,3,1,4,3],[0,6,2,5,4],[0,5,2,4,5],[0,6,4,5,4],[0,3,3,6,3],[0,4,3,5,4],[0,4,4,5,4],[1,4,2,5,2],[5,3,1,4,2],[0,4,3,3,5],[2,4,2,3,2]]}],"previewBrand":{"p":7,"foe":1,"day":12,"delta":166,"qty":6},"lastBuyer":3,"league":{"start":57,"until":63,"p":3,"cups":[1,0,0],"recent":[{"until":56,"p":9,"rank":5,"sold":[5,26,16,36,20]},{"until":49,"p":2,"rank":5,"sold":[6,35,17,35,23]},{"until":42,"p":0,"rank":1,"sold":[44,40,14,26,22]},{"until":35,"p":7,"rank":5,"sold":[8,38,27,31,28]},{"until":28,"p":6,"rank":5,"sold":[1,40,31,22,22]},{"until":21,"p":0,"rank":4,"sold":[10,56,9,29,28]}]},"seasonResult":{"start":43,"goal":60,"sent":233,"fineCases":222,"choice":"","growth":71,"grade":66,"base":5860,"extra":0,"next":174},"launched":{"1":22,"2":32,"3":36,"4":39,"5":16,"6":19,"7":27,"8":30,"9":41,"10":43,"11":46},"recentRequests":[[0,17,20,48,52,34],[0,16,38,29,52,40]],"masterDay":30,"reviews":{"4":{"day":39,"quality":100,"boost":9},"9":{"day":41,"quality":100,"boost":9},"10":{"day":43,"quality":100,"boost":9},"11":{"day":46,"quality":100,"boost":9}},"invitation":{"day":57,"until":63,"store":3,"p":3,"q":3,"unit":5286}})
+const RiverFarm=()=>({"v":3,"day":59,"seed":14,"streams":{"market":2204,"story":24,"rivals":5300,"orders":726,"inbound":1},"seq":1833,"nextCow":11,"name":"Долина у реки","guide":true,"sound":true,"ambient":true,"reduce":false,"animationChoice":false,"speed":1,"cash":766437,"loan":0,"invested":169480,"feed":36,"feedValue":123,"feedIdx":1.1121204989716345,"rawIdx":0.993323956337813,"supplies":{"pack":{"qty":0,"cost":0},"fruit":{"qty":0,"cost":0},"starter":{"qty":0,"cost":0}},"cows":[{"id":1,"breed":2,"coat":0,"basis":0,"name":"Ива","trust":100,"mood":100,"health":100,"xp":290,"skills":[2,0,2],"favorite":1,"temper":2,"litres":1727,"record":32,"bought":1,"lastMilk":58,"lastFeed":58,"lastCare":0,"lastRest":0,"meals":0,"unfed":0,"lastYield":32,"quality":100,"forage":94,"treat":0},{"id":2,"breed":2,"coat":0,"basis":2050,"name":"Ягодка","trust":100,"mood":100,"health":100,"xp":265,"skills":[2,0,2],"favorite":2,"temper":0,"litres":1582,"record":32,"bought":6,"lastMilk":58,"lastFeed":58,"lastCare":0,"lastRest":0,"meals":0,"unfed":0,"lastYield":32,"quality":100,"forage":94,"treat":0},{"id":3,"breed":0,"coat":0,"basis":2250,"name":"Гречка","trust":100,"mood":100,"health":100,"xp":185,"skills":[0,2,2],"favorite":0,"temper":0,"litres":1132,"record":32,"bought":22,"lastMilk":58,"lastFeed":58,"lastCare":0,"lastRest":0,"meals":0,"unfed":0,"lastYield":32,"quality":100,"forage":94,"treat":0},{"id":4,"breed":2,"coat":0,"basis":2050,"name":"Снежка","trust":100,"mood":100,"health":100,"xp":175,"skills":[0,2,2],"favorite":0,"temper":1,"litres":982,"record":29,"bought":24,"lastMilk":58,"lastFeed":58,"lastCare":0,"lastRest":0,"meals":0,"unfed":0,"lastYield":29,"quality":100,"forage":94,"treat":0},{"id":5,"breed":4,"coat":0,"basis":3380,"name":"Рада","trust":100,"mood":100,"health":100,"xp":165,"skills":[0,2,2],"favorite":0,"temper":1,"litres":1142,"record":36,"bought":26,"lastMilk":58,"lastFeed":58,"lastCare":0,"lastRest":0,"meals":0,"unfed":0,"lastYield":36,"quality":100,"forage":94,"treat":0},{"id":6,"breed":2,"coat":0,"basis":2050,"name":"Малина","trust":100,"mood":100,"health":100,"xp":145,"skills":[2,2,0],"favorite":1,"temper":3,"litres":871,"record":32,"bought":30,"lastMilk":58,"lastFeed":58,"lastCare":0,"lastRest":0,"meals":0,"unfed":0,"lastYield":32,"quality":100,"forage":94,"treat":0},{"id":7,"breed":3,"coat":0,"basis":3150,"name":"Умка","trust":100,"mood":100,"health":100,"xp":168,"skills":[0,1,3],"favorite":2,"temper":2,"litres":894,"record":33,"bought":31,"lastMilk":58,"lastFeed":58,"lastCare":0,"lastRest":0,"meals":0,"unfed":0,"lastYield":33,"quality":100,"forage":94,"treat":0},{"id":8,"breed":0,"coat":0,"basis":2250,"name":"Бусинка","trust":100,"mood":100,"health":100,"xp":125,"skills":[2,1,0],"favorite":2,"temper":3,"litres":793,"record":35,"bought":34,"lastMilk":58,"lastFeed":58,"lastCare":0,"lastRest":0,"meals":0,"unfed":0,"lastYield":35,"quality":100,"forage":94,"treat":0},{"id":9,"breed":1,"coat":0,"basis":2100,"name":"Зорька","trust":100,"mood":100,"health":100,"xp":120,"skills":[1,0,2],"favorite":2,"temper":1,"litres":628,"record":28,"bought":35,"lastMilk":58,"lastFeed":58,"lastCare":0,"lastRest":0,"meals":0,"unfed":0,"lastYield":28,"quality":100,"forage":94,"treat":0},{"id":10,"breed":3,"coat":0,"basis":3150,"name":"Карамелька","trust":100,"mood":100,"health":100,"xp":132,"skills":[0,1,3],"favorite":0,"temper":2,"litres":691,"record":33,"bought":37,"lastMilk":58,"lastFeed":58,"lastCare":0,"lastRest":0,"meals":0,"unfed":0,"lastYield":33,"quality":100,"forage":94,"treat":0}],"buildings":{"barn":3,"field":3,"mill":3,"works":3,"garage":3,"lab":3,"cold":3},"building":null,"staff":[false,false,false,false],"budget":1500,"xp":10110,"rep":100,"streak":27,"bestStreak":29,"indices":[0.996515549958338,0.8985803792692197,0.8758532334365787,0.9728831312996598,0.9994077997179065,0.9564506872780498,0.9372068432809796,0.9012781450949714,0.879809223295864,0.84907089512675,1.010439828991786,0.9160925231423692],"taste":[1,1.0000194193099223,1.000063877907125,1.0012499707513665,1.000141284744014,1.0000107071860733,1.0000236820852713,1.0001408809355823,1.0003810886437092,1.0022670353581755,1.003371557641546,1.006114895390277],"tech":[[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0]],"loyalty":[9,0,2,0,0,0,0],"jobs":[],"orders":[{"id":1832,"p":0,"q":5,"unit":1900,"store":3,"until":59,"accepted":true,"series":true},{"id":1826,"p":0,"q":1,"unit":1578,"store":0,"until":59,"accepted":false,"lag":0,"move":-2,"full":0,"pressure":7},{"id":1827,"p":1,"q":2,"unit":3545,"store":1,"until":59,"accepted":false,"lag":0,"move":1,"full":0,"pressure":4},{"id":1828,"p":0,"q":6,"unit":1960,"store":4,"until":60,"accepted":false,"lag":0,"move":-2,"full":0,"pressure":7},{"id":1829,"p":11,"q":1,"unit":4450,"store":1,"until":59,"accepted":false,"lag":0,"move":0,"full":0,"pressure":5},{"id":1830,"p":11,"q":6,"unit":4860,"store":2,"until":60,"accepted":false,"lag":0,"move":0,"full":0,"pressure":5},{"id":1831,"p":6,"q":7,"unit":2980,"store":3,"until":60,"accepted":false,"lag":1,"move":-1,"full":0,"pressure":6}],"lots":[{"p":-1,"id":1788,"qty":4,"quality":100,"cost":8,"day":58,"end":59,"fat":4.2,"sources":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cowIds":[1,2,3,4,5,6,7,8,9,10]}],"inbound":[{"qty":80,"cost":896,"unit":11.2,"discount":0,"rush":0,"kind":"feed","i":2,"day":60,"quality":79,"why":"","id":1785}],"due":[{"id":1794,"value":9500,"day":60,"name":"Сеть «Север»"},{"id":1799,"value":5696,"day":60,"name":"Сеть «Север»"}],"log":[{"day":58,"amount":-942,"name":"Содержание и зарплаты","kind":"trade"},{"day":58,"amount":3638,"name":"Оплата · Добрая лавка","kind":"trade"},{"day":58,"amount":-258,"name":"Рейс · Добрая лавка","kind":"trade"},{"day":58,"amount":-1650,"name":"Розлив · Кисломолочный напиток","kind":"trade"},{"day":58,"amount":3406,"name":"Оплата · Добрая лавка","kind":"trade"},{"day":58,"amount":-193,"name":"Рейс · Добрая лавка","kind":"trade"},{"day":58,"amount":-480,"name":"Розлив · Молоко","kind":"trade"},{"day":58,"amount":4660,"name":"Оплата · Добрая лавка","kind":"trade"},{"day":58,"amount":-193,"name":"Рейс · Добрая лавка","kind":"trade"},{"day":58,"amount":-1780,"name":"Розлив · Сывороточный напиток","kind":"trade"},{"day":58,"amount":1547,"name":"Оплата · У дома","kind":"trade"},{"day":58,"amount":-115,"name":"Рейс · У дома","kind":"trade"},{"day":58,"amount":-240,"name":"Розлив · Молоко","kind":"trade"},{"day":58,"amount":9160,"name":"Оплата · Городской маркет","kind":"trade"},{"day":58,"amount":-367,"name":"Рейс · Городской маркет","kind":"trade"},{"day":58,"amount":-1200,"name":"Розлив · Молоко","kind":"trade"},{"day":58,"amount":-455,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":58,"amount":-1665,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":58,"amount":-507,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":58,"amount":-1825,"name":"Розлив · Молоко","kind":"trade"},{"day":58,"amount":-680,"name":"Заготовка корма","kind":"trade"},{"day":58,"amount":-896,"name":"Корм · Кооператив «Колос»","kind":"trade"},{"day":58,"amount":29750,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":58,"amount":5260,"name":"Поступление · Городской маркет","kind":"trade"},{"day":58,"amount":9635,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":57,"amount":-942,"name":"Содержание и зарплаты","kind":"trade"},{"day":57,"amount":4626,"name":"Оплата · Оптовый рынок","kind":"trade"},{"day":57,"amount":-1540,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":57,"amount":1436,"name":"Оплата · У дома","kind":"trade"},{"day":57,"amount":-136,"name":"Рейс · У дома","kind":"trade"},{"day":57,"amount":-240,"name":"Розлив · Молоко","kind":"trade"},{"day":57,"amount":12670,"name":"Оплата · Городской маркет","kind":"trade"},{"day":57,"amount":-433,"name":"Рейс · Городской маркет","kind":"trade"},{"day":57,"amount":-4450,"name":"Розлив · Сывороточный напиток","kind":"trade"},{"day":57,"amount":9087,"name":"Оплата · Городской маркет","kind":"trade"},{"day":57,"amount":-402,"name":"Рейс · Городской маркет","kind":"trade"},{"day":57,"amount":-1740,"name":"Розлив · Творог","kind":"trade"},{"day":57,"amount":-590,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":57,"amount":-11165,"name":"Розлив · Клубничный йогурт","kind":"trade"},{"day":57,"amount":-348,"name":"Рейс · Городской маркет","kind":"trade"},{"day":57,"amount":-1540,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":57,"amount":-680,"name":"Заготовка корма","kind":"trade"},{"day":57,"amount":5780,"name":"Успешный сезон","kind":"trade"},{"day":57,"amount":17268,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":57,"amount":6498,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":57,"amount":9635,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":56,"amount":-942,"name":"Содержание и зарплаты","kind":"trade"},{"day":56,"amount":3697,"name":"Оплата · Оптовый рынок","kind":"trade"},{"day":56,"amount":-1650,"name":"Розлив · Кисломолочный напиток","kind":"trade"},{"day":56,"amount":-494,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":56,"amount":-2860,"name":"Розлив · Сливки","kind":"trade"},{"day":56,"amount":-481,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":56,"amount":-1545,"name":"Розлив · Ряженка","kind":"trade"},{"day":56,"amount":4485,"name":"Оплата · Добрая лавка","kind":"trade"},{"day":56,"amount":-197,"name":"Рейс · Добрая лавка","kind":"trade"},{"day":56,"amount":-1540,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":56,"amount":-554,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":56,"amount":-1825,"name":"Розлив · Молоко","kind":"trade"},{"day":56,"amount":-492,"name":"Корм · Соседняя ферма","kind":"trade"},{"day":56,"amount":-680,"name":"Заготовка корма","kind":"trade"},{"day":56,"amount":15284,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":56,"amount":5037,"name":"Поступление · Отель «Берег»","kind":"trade"},{"day":56,"amount":9635,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":55,"amount":-942,"name":"Содержание и зарплаты","kind":"trade"},{"day":55,"amount":8640,"name":"Оплата · Оптовый рынок","kind":"trade"},{"day":55,"amount":-3080,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":55,"amount":2000,"name":"Оплата · Добрая лавка","kind":"trade"},{"day":55,"amount":-200,"name":"Рейс · Добрая лавка","kind":"trade"},{"day":55,"amount":-390,"name":"Розлив · Кефир","kind":"trade"},{"day":55,"amount":11241,"name":"Оплата · Добрая лавка","kind":"trade"},{"day":55,"amount":-229,"name":"Рейс · Добрая лавка","kind":"trade"},{"day":55,"amount":-4950,"name":"Розлив · Кисломолочный напиток","kind":"trade"},{"day":55,"amount":1491,"name":"Оплата · У дома","kind":"trade"},{"day":55,"amount":-128,"name":"Рейс · У дома","kind":"trade"},{"day":55,"amount":-240,"name":"Розлив · Молоко","kind":"trade"},{"day":55,"amount":-549,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":55,"amount":-6380,"name":"Розлив · Клубничный йогурт","kind":"trade"},{"day":55,"amount":-409,"name":"Рейс · Отель «Берег»","kind":"trade"},{"day":55,"amount":-1540,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":55,"amount":-610,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":55,"amount":-1825,"name":"Розлив · Молоко","kind":"trade"},{"day":55,"amount":-540,"name":"Корм · Соседняя ферма","kind":"trade"},{"day":55,"amount":-680,"name":"Заготовка корма","kind":"trade"},{"day":54,"amount":-942,"name":"Содержание и зарплаты","kind":"trade"},{"day":54,"amount":3736,"name":"Оплата · Оптовый рынок","kind":"trade"},{"day":54,"amount":-1650,"name":"Розлив · Кисломолочный напиток","kind":"trade"},{"day":54,"amount":1506,"name":"Оплата · У дома","kind":"trade"},{"day":54,"amount":-136,"name":"Рейс · У дома","kind":"trade"},{"day":54,"amount":-240,"name":"Розлив · Молоко","kind":"trade"},{"day":54,"amount":23940,"name":"Оплата · Отель «Берег»","kind":"trade"},{"day":54,"amount":-480,"name":"Рейс · Отель «Берег»","kind":"trade"},{"day":54,"amount":-8820,"name":"Розлив · Клубничный йогурт","kind":"trade"},{"day":54,"amount":7756,"name":"Оплата · Кофейня «Чашка»","kind":"trade"},{"day":54,"amount":-295,"name":"Рейс · Кофейня «Чашка»","kind":"trade"},{"day":54,"amount":-1460,"name":"Розлив · Молоко","kind":"trade"},{"day":54,"amount":4174,"name":"Оплата · У дома","kind":"trade"},{"day":54,"amount":-129,"name":"Рейс · У дома","kind":"trade"},{"day":54,"amount":-1540,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":54,"amount":-567,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":54,"amount":-1825,"name":"Розлив · Молоко","kind":"trade"},{"day":54,"amount":-472,"name":"Корм · Соседняя ферма","kind":"trade"},{"day":54,"amount":-680,"name":"Заготовка корма","kind":"trade"},{"day":54,"amount":15720,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":54,"amount":11185,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":54,"amount":4499,"name":"Поступление · Городской маркет","kind":"trade"},{"day":54,"amount":4713,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":54,"amount":9745,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":53,"amount":-942,"name":"Содержание и зарплаты","kind":"trade"},{"day":53,"amount":3486,"name":"Оплата · Оптовый рынок","kind":"trade"},{"day":53,"amount":-1470,"name":"Розлив · Клубничный йогурт","kind":"trade"},{"day":53,"amount":1487,"name":"Оплата · У дома","kind":"trade"},{"day":53,"amount":-115,"name":"Рейс · У дома","kind":"trade"},{"day":53,"amount":-240,"name":"Розлив · Молоко","kind":"trade"},{"day":53,"amount":10510,"name":"Оплата · Городской маркет","kind":"trade"},{"day":53,"amount":-425,"name":"Рейс · Городской маркет","kind":"trade"},{"day":53,"amount":-1950,"name":"Розлив · Кефир","kind":"trade"},{"day":53,"amount":11613,"name":"Оплата · Отель «Берег»","kind":"trade"},{"day":53,"amount":-424,"name":"Рейс · Отель «Берег»","kind":"trade"},{"day":53,"amount":-4740,"name":"Розлив · Йогурт с персиком","kind":"trade"},{"day":53,"amount":-572,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":53,"amount":-6820,"name":"Розлив · Йогурт с персиком","kind":"trade"},{"day":53,"amount":-598,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":53,"amount":-2575,"name":"Розлив · Кефир","kind":"trade"},{"day":53,"amount":-371,"name":"Рейс · Городской маркет","kind":"trade"},{"day":53,"amount":-512,"name":"Корм · Соседняя ферма","kind":"trade"},{"day":53,"amount":-680,"name":"Заготовка корма","kind":"trade"},{"day":53,"amount":9745,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":52,"amount":-942,"name":"Содержание и зарплаты","kind":"trade"},{"day":52,"amount":3882,"name":"Оплата · Оптовый рынок","kind":"trade"},{"day":52,"amount":-3080,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":52,"amount":7444,"name":"Оплата · Добрая лавка","kind":"trade"},{"day":52,"amount":-193,"name":"Рейс · Добрая лавка","kind":"trade"},{"day":52,"amount":-3300,"name":"Розлив · Кисломолочный напиток","kind":"trade"},{"day":52,"amount":1513,"name":"Оплата · У дома","kind":"trade"},{"day":52,"amount":-115,"name":"Рейс · У дома","kind":"trade"},{"day":52,"amount":-240,"name":"Розлив · Молоко","kind":"trade"},{"day":52,"amount":25398,"name":"Оплата · Отель «Берег»","kind":"trade"},{"day":52,"amount":-405,"name":"Рейс · Отель «Берег»","kind":"trade"},{"day":52,"amount":-8820,"name":"Розлив · Клубничный йогурт","kind":"trade"},{"day":52,"amount":-455,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":52,"amount":-1665,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":52,"amount":-507,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":52,"amount":-1825,"name":"Розлив · Молоко","kind":"trade"},{"day":52,"amount":-504,"name":"Корм · Соседняя ферма","kind":"trade"},{"day":52,"amount":-680,"name":"Заготовка корма","kind":"trade"},{"day":52,"amount":32872,"name":"Поступление · Отель «Берег»","kind":"trade"},{"day":52,"amount":9745,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":51,"amount":-942,"name":"Содержание и зарплаты","kind":"trade"},{"day":51,"amount":-482,"name":"Рейс · Отель «Берег»","kind":"trade"},{"day":51,"amount":-10240,"name":"Розлив · Творожный десерт","kind":"trade"},{"day":51,"amount":4275,"name":"Оплата · Добрая лавка","kind":"trade"},{"day":51,"amount":-203,"name":"Рейс · Добрая лавка","kind":"trade"},{"day":51,"amount":-1540,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":51,"amount":-573,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":51,"amount":-1825,"name":"Розлив · Молоко","kind":"trade"},{"day":51,"amount":-680,"name":"Заготовка корма","kind":"trade"},{"day":51,"amount":8346,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":51,"amount":24870,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":51,"amount":5066,"name":"Поступление · Отель «Берег»","kind":"trade"},{"day":50,"amount":-942,"name":"Содержание и зарплаты","kind":"trade"},{"day":50,"amount":3356,"name":"Оплата · Оптовый рынок","kind":"trade"},{"day":50,"amount":-1650,"name":"Розлив · Кисломолочный напиток","kind":"trade"},{"day":50,"amount":1586,"name":"Оплата · У дома","kind":"trade"},{"day":50,"amount":-115,"name":"Рейс · У дома","kind":"trade"},{"day":50,"amount":-240,"name":"Розлив · Молоко","kind":"trade"},{"day":50,"amount":-481,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":50,"amount":-1755,"name":"Розлив · Сметана","kind":"trade"},{"day":50,"amount":-520,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":50,"amount":-10230,"name":"Розлив · Йогурт с персиком","kind":"trade"},{"day":50,"amount":-340,"name":"Рейс · Отель «Берег»","kind":"trade"},{"day":50,"amount":-1540,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":50,"amount":-507,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":50,"amount":-1825,"name":"Розлив · Молоко","kind":"trade"},{"day":50,"amount":-596,"name":"Корм · Соседняя ферма","kind":"trade"},{"day":50,"amount":-680,"name":"Заготовка корма","kind":"trade"},{"day":50,"amount":21865,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":50,"amount":4489,"name":"Поступление · Городской маркет","kind":"trade"},{"day":50,"amount":9170,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":49,"amount":-942,"name":"Содержание и зарплаты","kind":"trade"},{"day":49,"amount":3861,"name":"Оплата · Оптовый рынок","kind":"trade"},{"day":49,"amount":-1580,"name":"Розлив · Йогурт с персиком","kind":"trade"},{"day":49,"amount":1536,"name":"Оплата · Добрая лавка","kind":"trade"},{"day":49,"amount":-198,"name":"Рейс · Добрая лавка","kind":"trade"},{"day":49,"amount":-240,"name":"Розлив · Молоко","kind":"trade"},{"day":49,"amount":6850,"name":"Оплата · Добрая лавка","kind":"trade"},{"day":49,"amount":-213,"name":"Рейс · Добрая лавка","kind":"trade"},{"day":49,"amount":-1180,"name":"Розлив · Сливки","kind":"trade"},{"day":49,"amount":15572,"name":"Оплата · Добрая лавка","kind":"trade"},{"day":49,"amount":-241,"name":"Рейс · Добрая лавка","kind":"trade"},{"day":49,"amount":-6600,"name":"Розлив · Кисломолочный напиток","kind":"trade"},{"day":49,"amount":1429,"name":"Оплата · У дома","kind":"trade"},{"day":49,"amount":-127,"name":"Рейс · У дома","kind":"trade"},{"day":49,"amount":-240,"name":"Розлив · Молоко","kind":"trade"},{"day":49,"amount":-596,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":49,"amount":-7025,"name":"Розлив · Творожный десерт","kind":"trade"},{"day":49,"amount":-371,"name":"Рейс · Городской маркет","kind":"trade"},{"day":49,"amount":-1540,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":49,"amount":-692,"name":"Корм · Соседняя ферма","kind":"trade"},{"day":49,"amount":-680,"name":"Заготовка корма","kind":"trade"},{"day":49,"amount":14455,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":49,"amount":25872,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":49,"amount":4841,"name":"Поступление · Отель «Берег»","kind":"trade"},{"day":49,"amount":9170,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":48,"amount":-942,"name":"Содержание и зарплаты","kind":"trade"},{"day":48,"amount":3903,"name":"Оплата · Оптовый рынок","kind":"trade"},{"day":48,"amount":-1580,"name":"Розлив · Йогурт с персиком","kind":"trade"},{"day":48,"amount":2479,"name":"Оплата · Добрая лавка","kind":"trade"},{"day":48,"amount":-180,"name":"Рейс · Добрая лавка","kind":"trade"},{"day":48,"amount":-890,"name":"Розлив · Сывороточный напиток","kind":"trade"},{"day":48,"amount":1397,"name":"Оплата · У дома","kind":"trade"},{"day":48,"amount":-115,"name":"Рейс · У дома","kind":"trade"},{"day":48,"amount":-240,"name":"Розлив · Молоко","kind":"trade"},{"day":48,"amount":-563,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":48,"amount":-5075,"name":"Розлив · Сывороточный напиток","kind":"trade"},{"day":48,"amount":-578,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":48,"amount":-9570,"name":"Розлив · Клубничный йогурт","kind":"trade"},{"day":48,"amount":-410,"name":"Рейс · Отель «Берег»","kind":"trade"},{"day":48,"amount":-1540,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":48,"amount":-611,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":48,"amount":-1825,"name":"Розлив · Молоко","kind":"trade"},{"day":48,"amount":-720,"name":"Корм · Соседняя ферма","kind":"trade"},{"day":48,"amount":-680,"name":"Заготовка корма","kind":"trade"},{"day":48,"amount":5891,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":48,"amount":9170,"name":"Поступление · Сеть «Север»","kind":"trade"},{"day":47,"amount":-942,"name":"Содержание и зарплаты","kind":"trade"},{"day":47,"amount":4761,"name":"Оплата · Городской маркет","kind":"trade"},{"day":47,"amount":-398,"name":"Рейс · Городской маркет","kind":"trade"},{"day":47,"amount":-720,"name":"Розлив · Молоко","kind":"trade"},{"day":47,"amount":19110,"name":"Оплата · Городской маркет","kind":"trade"},{"day":47,"amount":-429,"name":"Рейс · Городской маркет","kind":"trade"},{"day":47,"amount":-8250,"name":"Розлив · Кисломолочный напиток","kind":"trade"},{"day":47,"amount":19685,"name":"Оплата · Городской маркет","kind":"trade"},{"day":47,"amount":-429,"name":"Рейс · Городской маркет","kind":"trade"},{"day":47,"amount":-7350,"name":"Розлив · Клубничный йогурт","kind":"trade"},{"day":47,"amount":4555,"name":"Оплата · Добрая лавка","kind":"trade"},{"day":47,"amount":-203,"name":"Рейс · Добрая лавка","kind":"trade"},{"day":47,"amount":-1540,"name":"Розлив · Десерт с вишней","kind":"trade"},{"day":47,"amount":-573,"name":"Рейс · Сеть «Север»","kind":"trade"},{"day":47,"amount":-1825,"name":"Розлив · Молоко","kind":"trade"},{"day":47,"amount":-720,"name":"Корм · Соседняя ферма","kind":"trade"}],"history":[{"receipts":67056,"rev":37607,"bonus":0,"cogs":9491,"freight":2088,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":25086,"overhead":942,"cash":766437,"rainEnd":0.7556646973732859,"day":58,"quotes":[1517,3140,3347,3819,3421,1810,2253,2585,1901,2100,3681,4265],"event":-1,"sent":17,"litres":322,"made":17,"fineCases":17,"care":"home"},{"receipts":67000,"rev":62829,"bonus":5780,"cogs":21402,"freight":1909,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":44356,"overhead":942,"cash":712827,"rainEnd":0,"day":57,"quotes":[1409,3250,3581,3633,3281,1812,2201,2568,1845,2184,3516,4205],"event":-1,"sent":18,"litres":321,"made":18,"fineCases":17,"care":"home"},{"receipts":38138,"rev":41583,"bonus":0,"cogs":10613,"freight":1726,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":28302,"overhead":942,"cash":670033,"rainEnd":0,"day":56,"quotes":[1437,2945,3361,3579,3416,1822,2417,2830,1714,2227,3161,3918],"event":-1,"sent":14,"litres":321,"made":14,"fineCases":13,"care":"home"},{"receipts":23372,"rev":53328,"bonus":0,"cogs":19526,"freight":2125,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":30735,"overhead":942,"cash":645155,"rainEnd":0,"day":55,"quotes":[1477,3030,3427,3579,3334,1855,2172,2763,1845,2279,2886,3927],"event":6,"sent":17,"litres":321,"made":17,"fineCases":15,"care":"home"},{"receipts":86974,"rev":50747,"bonus":0,"cogs":16676,"freight":1607,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":31522,"overhead":942,"cash":644475,"rainEnd":0,"day":54,"quotes":[1523,3119,3396,3369,3734,1816,2260,2803,1867,2276,2982,3938],"event":-1,"sent":18,"litres":321,"made":18,"fineCases":17,"care":"home"},{"receipts":36841,"rev":58500,"bonus":0,"cogs":20657,"freight":2505,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":34396,"overhead":942,"cash":576737,"rainEnd":0,"day":53,"quotes":[1429,3169,3162,3203,3583,1847,2455,2784,1806,2420,3139,3597],"event":-1,"sent":20,"litres":321,"made":19,"fineCases":19,"care":"home"},{"receipts":80854,"rev":52695,"bonus":0,"cogs":18393,"freight":1675,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":31685,"overhead":942,"cash":562330,"rainEnd":0,"day":52,"quotes":[1530,3205,3424,3358,3386,1743,2201,2630,1775,2264,3185,3529],"event":-1,"sent":16,"litres":321,"made":17,"fineCases":15,"care":"home"},{"receipts":42557,"rev":46892,"bonus":0,"cogs":14513,"freight":1258,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":30179,"overhead":942,"cash":504207,"rainEnd":0,"day":51,"quotes":[1531,3110,3251,3284,3187,1856,2263,2790,1838,2049,3212,3734],"event":14,"sent":14,"litres":319,"made":14,"fineCases":14,"care":"home"},{"receipts":40466,"rev":52969,"bonus":0,"cogs":18534,"freight":1963,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":31530,"overhead":942,"cash":478135,"rainEnd":0,"day":50,"quotes":[1571,3280,3051,3540,3089,1784,2189,2768,1919,2090,3188,3950],"event":-1,"sent":17,"litres":318,"made":17,"fineCases":16,"care":"home"},{"receipts":83586,"rev":55602,"bonus":0,"cogs":19721,"freight":1746,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":33193,"overhead":942,"cash":459090,"rainEnd":0,"day":49,"quotes":[1446,3395,3330,3429,3108,1862,2213,2952,1830,2123,3510,3589],"event":-1,"sent":15,"litres":318,"made":15,"fineCases":14,"care":"home"},{"receipts":22840,"rev":62117,"bonus":0,"cogs":22107,"freight":2457,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":36611,"overhead":942,"cash":397969,"rainEnd":0,"day":48,"quotes":[1413,3368,3278,3547,2978,1858,2384,2750,1812,2221,3548,3774],"event":-1,"sent":20,"litres":316,"made":20,"fineCases":19,"care":"home"},{"receipts":48111,"rev":57281,"bonus":0,"cogs":20986,"freight":2032,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":33321,"overhead":942,"cash":400648,"rainEnd":0,"day":47,"quotes":[1405,3249,3149,3349,3047,1756,2372,2923,1675,2311,3332,3979],"event":-1,"sent":19,"litres":314,"made":19,"fineCases":19,"care":"home"},{"receipts":68250,"rev":52618,"bonus":0,"cogs":15340,"freight":1807,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":34529,"overhead":942,"cash":376596,"rainEnd":0,"day":46,"quotes":[1386,3206,3131,3261,3318,1828,2327,3119,1740,2301,3356,4411],"event":31,"sent":14,"litres":312,"made":14,"fineCases":13,"care":"home"},{"receipts":30957,"rev":35287,"bonus":0,"cogs":8543,"freight":1420,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":24382,"overhead":942,"cash":326285,"rainEnd":0,"day":45,"quotes":[1360,3225,3089,3394,3551,1799,2298,2925,1803,2283,3396,4696],"event":-1,"sent":14,"litres":312,"made":14,"fineCases":13,"care":"home"},{"receipts":54982,"rev":35424,"bonus":0,"cogs":8471,"freight":1301,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":24710,"overhead":942,"cash":306095,"rainEnd":0,"day":44,"quotes":[1430,3000,3155,3092,3481,1716,2106,2847,1810,2325,3737,5030],"event":-1,"sent":15,"litres":310,"made":15,"fineCases":15,"care":"home"},{"receipts":92323,"rev":53131,"bonus":4640,"cogs":17703,"freight":1902,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":37224,"overhead":942,"cash":261736,"rainEnd":0,"day":43,"quotes":[1545,2987,3131,3259,3448,1764,2217,2946,1839,2355,3587,5062],"event":-1,"sent":16,"litres":309,"made":16,"fineCases":16,"care":"home"},{"receipts":14937,"rev":80473,"bonus":0,"cogs":24570,"freight":1760,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":53201,"overhead":942,"cash":189927,"rainEnd":0,"day":42,"quotes":[1413,3239,3156,3349,3162,1657,2269,3065,1817,2455,4236,5438],"event":-1,"sent":19,"litres":311,"made":19,"fineCases":19,"care":"home"},{"receipts":109034,"rev":46795,"bonus":0,"cogs":11287,"freight":910,"extra":6815,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":26841,"overhead":942,"cash":202377,"rainEnd":0,"day":41,"quotes":[1508,3042,2891,3330,3472,1745,2284,2936,1968,2696,4429,5433],"event":-1,"sent":11,"litres":307,"made":11,"fineCases":10,"care":"home"},{"receipts":30870,"rev":71130,"bonus":0,"cogs":27039,"freight":1773,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":41376,"overhead":942,"cash":113415,"rainEnd":0,"day":40,"quotes":[1399,3229,3131,3573,3569,1721,2169,2834,1875,2716,4403,5164],"event":29,"sent":21,"litres":306,"made":21,"fineCases":20,"care":"home"},{"receipts":25315,"rev":37446,"bonus":0,"cogs":8169,"freight":1254,"extra":4109,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":22972,"overhead":942,"cash":112410,"rainEnd":0,"day":39,"quotes":[1384,3090,3032,3798,3566,1821,2261,3014,1967,3188,4384,4860],"event":-1,"sent":16,"litres":303,"made":16,"fineCases":15,"care":"home"},{"receipts":83009,"rev":36896,"bonus":0,"cogs":7286,"freight":1954,"extra":0,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":26714,"overhead":942,"cash":101686,"rainEnd":0,"day":38,"quotes":[1476,2971,3023,3943,3432,1944,2112,2782,2083,2836,4297,4887],"event":-1,"sent":16,"litres":302,"made":16,"fineCases":15,"care":"home"},{"receipts":36067,"rev":61109,"bonus":0,"cogs":17167,"freight":1027,"extra":4757,"expire":0,"waste":0,"costs":942,"fines":0,"interest":0,"profit":37216,"overhead":942,"cash":28278,"rainEnd":0.5213695406075567,"day":37,"quotes":[1408,3096,3217,3974,3236,1853,2209,3077,2229,2932,4507,4897],"event":-1,"sent":13,"litres":303,"made":13,"fineCases":12,"care":"home"},{"receipts":22868,"rev":48894,"bonus":0,"cogs":15771,"freight":1731,"extra":2161,"expire":0,"waste":0,"costs":900,"fines":0,"interest":0,"profit":28331,"overhead":900,"cash":19380,"rainEnd":0,"day":36,"quotes":[1407,3287,3102,4510,3153,1836,2249,3033,2191,2911,4416,5193],"event":9,"sent":17,"litres":269,"made":17,"fineCases":17,"care":"home"},{"receipts":35353,"rev":28060,"bonus":0,"cogs":7375,"freight":1353,"extra":0,"expire":0,"waste":0,"costs":868,"fines":0,"interest":0,"profit":18464,"overhead":868,"cash":28383,"rainEnd":0.33016895504668353,"day":35,"quotes":[1381,3063,3286,4561,3316,1695,2329,3145,2218,2826,4272,5003],"event":-1,"sent":11,"litres":266,"made":11,"fineCases":10,"care":"home"},{"receipts":28866,"rev":40330,"bonus":0,"cogs":9952,"freight":1870,"extra":5615,"expire":0,"waste":0,"costs":792,"fines":0,"interest":0,"profit":22101,"overhead":792,"cash":22166,"rainEnd":0,"day":34,"quotes":[1424,3351,3130,4349,3346,1795,2558,3035,2220,2967,4247,5134],"event":-1,"sent":14,"litres":243,"made":13,"fineCases":13,"care":"home"},{"receipts":46469,"rev":31731,"bonus":0,"cogs":5009,"freight":892,"extra":0,"expire":0,"waste":0,"costs":716,"fines":0,"interest":0,"profit":25114,"overhead":716,"cash":22367,"rainEnd":0,"day":33,"quotes":[1471,3233,3277,4603,3713,1954,2400,3187,2310,2835,4339,5149],"event":-1,"sent":8,"litres":214,"made":9,"fineCases":5,"care":"home"},{"receipts":16554,"rev":31304,"bonus":0,"cogs":6031,"freight":1988,"extra":0,"expire":0,"waste":0,"costs":668,"fines":0,"interest":0,"profit":22617,"overhead":668,"cash":1071,"rainEnd":0,"day":32,"quotes":[1491,3487,3531,4481,4011,1871,2286,3133,2135,2945,4388,5156],"event":-1,"sent":12,"litres":209,"made":7,"fineCases":11,"care":"home"},{"receipts":8810,"rev":6596,"bonus":0,"cogs":2200,"freight":497,"extra":0,"expire":0,"waste":0,"costs":1942,"fines":1284,"interest":0,"profit":1957,"overhead":658,"cash":-242,"rainEnd":0,"day":31,"quotes":[1489,3333,3342,4474,3721,2006,2178,3015,2159,2896,4302,5357],"event":-1,"sent":2,"litres":209,"made":7,"fineCases":1,"care":"home"},{"receipts":9380,"rev":12320,"bonus":0,"cogs":2304,"freight":507,"extra":3926,"expire":0,"waste":0,"costs":1253,"fines":637,"interest":0,"profit":4330,"overhead":616,"cash":377,"rainEnd":0,"day":30,"quotes":[1463,3440,3679,4413,3926,1907,2192,3179,2178,3052,4270,5244],"event":10,"sent":6,"litres":178,"made":6,"fineCases":5,"care":"home"},{"receipts":32439,"rev":20190,"bonus":2320,"cogs":4504,"freight":1150,"extra":0,"expire":0,"waste":0,"costs":574,"fines":0,"interest":0,"profit":16282,"overhead":574,"cash":10352,"rainEnd":0,"day":29,"quotes":[1587,3479,4242,4482,4012,1929,2305,2961,2254,3029,4264,4954],"event":-1,"sent":6,"litres":145,"made":6,"fineCases":6,"care":"home"}],"journal":[{"id":1825,"text":"Добрая лавка · получено 3638 ₽","pic":"coin","day":58,"time":563,"target":{"receipt":1782}},{"id":1823,"text":"1 ящ. на складе · Кисломолочный напиток","pic":"p2","day":58,"time":527},{"id":1820,"text":"Добрая лавка · получено 3406 ₽","pic":"coin","day":58,"time":505,"target":{"receipt":1781}},{"id":1818,"text":"2 ящ. на складе · Молоко","pic":"p0","day":58,"time":473},{"id":1815,"text":"Добрая лавка · получено 4660 ₽","pic":"coin","day":58,"time":448,"target":{"receipt":1779}},{"id":1813,"text":"2 ящ. на складе · Сывороточный напиток","pic":"p9","day":58,"time":416},{"id":1810,"text":"У дома · получено 1547 ₽","pic":"coin","day":58,"time":391,"target":{"receipt":1778}},{"id":1808,"text":"1 ящ. на складе · Молоко","pic":"p0","day":58,"time":371},{"id":1805,"text":"Городской маркет · получено 9160 ₽","pic":"coin","day":58,"time":349,"target":{"receipt":1780}},{"id":1803,"text":"5 ящ. на складе · Молоко","pic":"p0","day":58,"time":292},{"id":1800,"text":"Сеть «Север» · получим 5696 ₽ в день 60","pic":"coin","day":58,"time":258,"target":{"receipt":1790}},{"id":1798,"text":"1 ящ. на складе · Десерт с вишней","pic":"p11","day":58,"time":175},{"id":1795,"text":"Сеть «Север» · получим 9500 ₽ в день 60","pic":"coin","day":58,"time":153,"target":{"receipt":1784}},{"id":1793,"text":"5 ящ. на складе · Молоко","pic":"p0","day":58,"time":70},{"id":1789,"text":"Молоко · получено 322 л","pic":"milk","day":58,"time":36},{"id":1787,"text":"Корм · получено 200 кг","pic":"hay","day":58,"time":22},{"id":1777,"text":"Сеть «Север» · получена оплата 29750 ₽","pic":"coin","day":58,"time":0},{"id":1776,"text":"Городской маркет · получена оплата 5260 ₽","pic":"coin","day":58,"time":0},{"id":1775,"text":"Сеть «Север» · получена оплата 9635 ₽","pic":"coin","day":58,"time":0},{"id":1774,"text":"Оптовый рынок · получено 4626 ₽","pic":"coin","day":57,"time":531},{"id":1772,"text":"1 ящ. на складе · Десерт с вишней","pic":"p11","day":57,"time":516},{"id":1769,"text":"У дома · получено 1436 ₽","pic":"coin","day":57,"time":494,"target":{"receipt":1732}},{"id":1767,"text":"1 ящ. на складе · Молоко","pic":"p0","day":57,"time":471},{"id":1764,"text":"Городской маркет · получено 12670 ₽","pic":"coin","day":57,"time":449,"target":{"receipt":1737}},{"id":1762,"text":"5 ящ. на складе · Сывороточный напиток","pic":"p9","day":57,"time":382},{"id":1759,"text":"Городской маркет · получено 9087 ₽","pic":"coin","day":57,"time":348,"target":{"receipt":1734}},{"id":1757,"text":"3 ящ. на складе · Творог","pic":"p7","day":57,"time":281},{"id":1754,"text":"Сеть «Север» · получим 29750 ₽ в день 58","pic":"coin","day":57,"time":253,"target":{"receipt":1736}},{"id":1752,"text":"7 ящ. на складе · Клубничный йогурт","pic":"p1","day":57,"time":161},{"id":1749,"text":"Городской маркет · получим 5260 ₽ в день 58","pic":"coin","day":57,"time":121,"target":{"receipt":1744}},{"id":1747,"text":"1 ящ. на складе · Десерт с вишней","pic":"p11","day":57,"time":58},{"id":1743,"text":"Молоко · получено 321 л","pic":"milk","day":57,"time":36},{"id":1741,"text":"Корм · получено 200 кг","pic":"hay","day":57,"time":22},{"id":1739,"text":"Сеть «Север». Личное приглашение на заказ без очереди до дня 63.","pic":"trophy","day":57,"time":0},{"id":1738,"text":"Успешный сезон · 5780 ₽","pic":"trophy","day":57,"time":0},{"id":1731,"text":"Кубок долины · Сливки. Считаем продажи до конца дня 63.","pic":"p4","day":57,"time":0},{"id":1730,"text":"Сеть «Север» · получена оплата 17268 ₽","pic":"coin","day":57,"time":0},{"id":1729,"text":"Сеть «Север» · получена оплата 6498 ₽","pic":"coin","day":57,"time":0},{"id":1728,"text":"Сеть «Север» · получена оплата 9635 ₽","pic":"coin","day":57,"time":0},{"id":1727,"text":"Оптовый рынок · получено 3697 ₽","pic":"coin","day":56,"time":495},{"id":1725,"text":"1 ящ. на складе · Кисломолочный напиток","pic":"p2","day":56,"time":480},{"id":1722,"text":"Сеть «Север» · получим 17268 ₽ в день 57","pic":"coin","day":56,"time":458,"target":{"receipt":1694}},{"id":1720,"text":"4 ящ. на складе · Сливки","pic":"p4","day":56,"time":375},{"id":1717,"text":"Сеть «Север» · получим 6498 ₽ в день 57","pic":"coin","day":56,"time":344,"target":{"receipt":1693}},{"id":1715,"text":"3 ящ. на складе · Ряженка","pic":"p8","day":56,"time":261},{"id":1712,"text":"Добрая лавка · получено 4485 ₽","pic":"coin","day":56,"time":233,"target":{"receipt":1702}},{"id":1710,"text":"1 ящ. на складе · Десерт с вишней","pic":"p11","day":56,"time":198},{"id":1707,"text":"Сеть «Север» · получим 9635 ₽ в день 58","pic":"coin","day":56,"time":176,"target":{"receipt":1695}},{"id":1705,"text":"5 ящ. на складе · Молоко","pic":"p0","day":56,"time":85},{"id":1701,"text":"Молоко · получено 321 л","pic":"milk","day":56,"time":51},{"id":1699,"text":"Корм · получено 40 кг","pic":"hay","day":56,"time":37},{"id":1697,"text":"Корм · получено 156 кг","pic":"hay","day":56,"time":22},{"id":1688,"text":"Сеть «Север» · получена оплата 15284 ₽","pic":"coin","day":56,"time":0},{"id":1687,"text":"Отель «Берег» · получена оплата 5037 ₽","pic":"coin","day":56,"time":0},{"id":1686,"text":"Сеть «Север» · получена оплата 9635 ₽","pic":"coin","day":56,"time":0},{"id":1685,"text":"Оптовый рынок · получено 8640 ₽","pic":"coin","day":55,"time":609},{"id":1683,"text":"2 ящ. на складе · Десерт с вишней","pic":"p11","day":55,"time":594},{"id":1680,"text":"Добрая лавка · получено 2000 ₽","pic":"coin","day":55,"time":569,"target":{"receipt":1641}},{"id":1678,"text":"1 ящ. на складе · Кефир","pic":"p5","day":55,"time":534},{"id":1675,"text":"Добрая лавка · получено 11241 ₽","pic":"coin","day":55,"time":512,"target":{"receipt":1638}},{"id":1673,"text":"3 ящ. на складе · Кисломолочный напиток","pic":"p2","day":55,"time":477},{"id":1670,"text":"У дома · получено 1491 ₽","pic":"coin","day":55,"time":449,"target":{"receipt":1637}},{"id":1668,"text":"1 ящ. на складе · Молоко","pic":"p0","day":55,"time":427},{"id":1665,"text":"Сеть «Север» · получим 15284 ₽ в день 56","pic":"coin","day":55,"time":405,"target":{"receipt":1642}},{"id":1663,"text":"4 ящ. на складе · Клубничный йогурт","pic":"p1","day":55,"time":312},{"id":1660,"text":"Отель «Берег» · получим 5037 ₽ в день 56","pic":"coin","day":55,"time":281,"target":{"receipt":1650}},{"id":1658,"text":"1 ящ. на складе · Десерт с вишней","pic":"p11","day":55,"time":207},{"id":1655,"text":"Сеть «Север» · получим 9635 ₽ в день 57","pic":"coin","day":55,"time":185,"target":{"receipt":1643}},{"id":1653,"text":"5 ящ. на складе · Молоко","pic":"p0","day":55,"time":85},{"id":1649,"text":"Молоко · получено 321 л","pic":"milk","day":55,"time":51}],"storyLog":[{"day":59,"id":4,"chosen":null},{"day":55,"id":6,"chosen":0},{"day":51,"id":14,"chosen":0},{"day":46,"id":31,"chosen":0},{"day":40,"id":29,"chosen":0},{"day":36,"id":9,"chosen":0},{"day":30,"id":10,"chosen":0},{"day":24,"id":4,"chosen":0},{"day":18,"id":20,"chosen":0},{"day":12,"id":13,"chosen":0},{"day":6,"id":2,"chosen":0}],"story":{"id":4,"day":59,"chosen":null,"ends":59},"nextStory":{"day":64,"id":13},"market":[{"shelf":0,"loyal":1.320490511337833,"buyers":26,"filled":0,"lastSold":13,"rivalSales":12},{"shelf":0,"loyal":1.0364497862300355,"buyers":19,"filled":0,"lastSold":0,"rivalSales":20},{"shelf":0,"loyal":0.9534807063633844,"buyers":19,"filled":0,"lastSold":1,"rivalSales":17},{"shelf":0,"loyal":0.932226638524439,"buyers":17,"filled":0,"lastSold":0,"rivalSales":18},{"shelf":0,"loyal":0.9119127748551495,"buyers":17,"filled":0,"lastSold":0,"rivalSales":17},{"shelf":0,"loyal":0.9151811507633012,"buyers":19,"filled":0,"lastSold":0,"rivalSales":16},{"shelf":0,"loyal":0.8914068607772285,"buyers":18,"filled":0,"lastSold":0,"rivalSales":15},{"shelf":0,"loyal":0.8764357989825748,"buyers":19,"filled":0,"lastSold":0,"rivalSales":16},{"shelf":0,"loyal":0.8856109292052298,"buyers":17,"filled":0,"lastSold":0,"rivalSales":16},{"shelf":0,"loyal":0.9212601386926472,"buyers":20,"filled":0,"lastSold":2,"rivalSales":13},{"shelf":0,"loyal":0.9522484881564507,"buyers":20,"filled":0,"lastSold":0,"rivalSales":19},{"shelf":0,"loyal":0.9568736696045238,"buyers":18,"filled":0,"lastSold":1,"rivalSales":18}],"rivals":[{"id":0,"size":24,"wallet":220909,"quality":91,"reliability":61,"stock":[16,6,6,7,5,5,6,5,6,5,6,7],"sold":[0,0,0,0,0,0,0,0,0,0,0,0],"rates":[0.8639772748043304,0.913383671616661,0.8988520704064549,0.9168422569977991,0.885872248060413,0.8848393061912123,0.8809705129459803,0.913213750222701,0.8630972694282184,0.8189977407223092,0.8982175551237899,0.8927467199513526],"won":0},{"id":1,"size":24,"wallet":75375,"quality":99,"reliability":89,"stock":[5,5,7,6,17,7,18,15,7,6,7,6],"sold":[0,0,0,0,0,0,0,0,0,0,0,0],"rates":[1.0631052547720734,1.0805041621751064,1.1333825210895419,1.0512921289066723,1.0456887347282546,1.0825475974722272,1.053477789015353,1.0407959369625925,1.0702298817273925,0.9919613139844046,1.1645732853072124,1.1241379900002686],"won":0},{"id":2,"size":24,"wallet":174490,"quality":99,"reliability":97,"stock":[4,6,11,6,5,13,5,5,13,10,4,4],"sold":[0,0,0,0,0,0,0,0,0,0,0,0],"rates":[1.0543346258094077,1.034444511228698,0.9887714679766477,1.0575441500256708,1.0473384867267388,0.922439974636442,1.012604281549186,1.037340306142348,0.9357587726835859,0.9481354537560152,1.0561455277981597,1.0472814093815],"won":7},{"id":3,"size":24,"wallet":125355,"quality":99,"reliability":87,"stock":[4,11,4,15,5,5,5,4,5,4,14,12],"sold":[0,0,0,0,0,0,0,0,0,0,0,0],"rates":[1.108474502324081,1.0745894257291133,1.0240688351582767,1.106691170585429,1.0691666515016633,1.0140151016941732,1.0798976784207228,1.1031202792432189,1.0571579023872266,1.0507674821792647,1.0433975378306943,1.0046945133345038],"won":0}],"recipes":[0,5,1,6,7,2,4,3,8,9,10,11],"research":null,"contract":{"p":0,"store":3,"q":5,"unit":1900,"start":58,"end":60},"today":{"minutes":0,"in":0,"out":0,"rev":0,"cogs":0,"freight":0,"bonus":0,"extra":0,"litres":0,"fed":0,"used":0,"sent":0,"made":0,"discard":0,"waste":0,"farmCost":0,"purchases":0,"cut":false,"milked":false,"done":[],"drive":{},"load":{},"bid":null,"spot":[],"fair":null,"openVolume":[0,0,0,0,0,0,0,0,0,0,0,0],"autoSpent":0,"newRequests":6},"total":{"ship":219,"qty":521,"milk":10442,"made":521,"deals":193,"supply":48,"brands":[0,5,1,6,7,2,4,3,8,9,10,11],"profit":948700,"waste":0,"fairs":0,"series":30,"research":11},"badges":[],"lessons":[],"tips":[],"seasonGoal":180,"base":3440,"receipts":[{"id":1782,"day":58,"p":2,"store":1,"qty":1,"value":3638,"freight":258,"lag":0,"cost":1671,"grade":100,"loss":0,"lots":[1821],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1821,"q":1,"day":58,"grade":100}]},{"id":1781,"day":58,"p":0,"store":1,"qty":2,"value":3406,"freight":193,"lag":0,"cost":561,"grade":100,"loss":0,"lots":[1816],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1816,"q":2,"day":58,"grade":100}]},{"id":1779,"day":58,"p":9,"store":1,"qty":2,"value":4660,"freight":193,"lag":0,"cost":1829,"grade":100,"loss":0,"lots":[1811],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1811,"q":2,"day":58,"grade":100}]},{"id":1778,"day":58,"p":0,"store":0,"qty":1,"value":1547,"freight":115,"lag":0,"cost":281,"grade":100,"loss":0,"lots":[1806],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1806,"q":1,"day":58,"grade":100}]},{"id":1780,"day":58,"p":0,"store":2,"qty":5,"value":9160,"freight":367,"lag":0,"cost":1405,"grade":100,"loss":0,"lots":[1801],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1801,"q":5,"day":58,"grade":100}]},{"id":1790,"day":58,"p":11,"store":3,"qty":1,"value":5696,"freight":455,"lag":2,"cost":1714,"grade":100,"loss":0,"lots":[1796],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1796,"q":1,"day":58,"grade":100}]},{"id":1784,"day":58,"p":0,"store":3,"qty":5,"value":9500,"freight":507,"lag":2,"cost":2030,"grade":100,"loss":0,"lots":[1791],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1791,"q":5,"day":58,"grade":100}]},{"id":1732,"day":57,"p":0,"store":0,"qty":1,"value":1436,"freight":136,"lag":0,"cost":284,"grade":100,"loss":0,"lots":[1765],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1765,"q":1,"day":57,"grade":100}]},{"id":1737,"day":57,"p":9,"store":2,"qty":5,"value":12670,"freight":433,"lag":0,"cost":4580,"grade":100,"loss":0,"lots":[1760],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1760,"q":5,"day":57,"grade":100}]},{"id":1734,"day":57,"p":7,"store":2,"qty":3,"value":9087,"freight":402,"lag":0,"cost":1949,"grade":100,"loss":0,"lots":[1755],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1755,"q":3,"day":57,"grade":100}]},{"id":1736,"day":57,"p":1,"store":3,"qty":7,"value":29750,"freight":590,"lag":1,"cost":11393,"grade":100,"loss":0,"lots":[1750],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1750,"q":7,"day":57,"grade":100}]},{"id":1744,"day":57,"p":11,"store":2,"qty":1,"value":5260,"freight":348,"lag":1,"cost":1604,"grade":100,"loss":0,"lots":[1745],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1745,"q":1,"day":57,"grade":100}]},{"id":1694,"day":56,"p":4,"store":3,"qty":4,"value":17268,"freight":494,"lag":1,"cost":3376,"grade":100,"loss":0,"lots":[1718],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1718,"q":4,"day":56,"grade":100}]},{"id":1693,"day":56,"p":8,"store":3,"qty":3,"value":6498,"freight":481,"lag":1,"cost":1739,"grade":100,"loss":0,"lots":[1713],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1713,"q":3,"day":56,"grade":100}]},{"id":1702,"day":56,"p":11,"store":1,"qty":1,"value":4485,"freight":197,"lag":0,"cost":1626,"grade":100,"loss":0,"lots":[1708],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1708,"q":1,"day":56,"grade":100}]},{"id":1695,"day":56,"p":0,"store":3,"qty":5,"value":9635,"freight":554,"lag":2,"cost":2186,"grade":100,"loss":0,"lots":[1703],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1703,"q":5,"day":56,"grade":100}]},{"id":1641,"day":55,"p":5,"store":1,"qty":1,"value":2000,"freight":200,"lag":0,"cost":464,"grade":100,"loss":0,"lots":[1676],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1676,"q":1,"day":55,"grade":100}]},{"id":1638,"day":55,"p":2,"store":1,"qty":3,"value":11241,"freight":229,"lag":0,"cost":5062,"grade":100,"loss":0,"lots":[1671],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1671,"q":3,"day":55,"grade":100}]},{"id":1637,"day":55,"p":0,"store":0,"qty":1,"value":1491,"freight":128,"lag":0,"cost":314,"grade":100,"loss":0,"lots":[1666],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1666,"q":1,"day":55,"grade":100}]},{"id":1642,"day":55,"p":1,"store":3,"qty":4,"value":15284,"freight":549,"lag":1,"cost":6603,"grade":100,"loss":0,"lots":[1661],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1661,"q":4,"day":55,"grade":100}]},{"id":1650,"day":55,"p":11,"store":5,"qty":1,"value":5037,"freight":409,"lag":1,"cost":1629,"grade":100,"loss":0,"lots":[1656],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1656,"q":1,"day":55,"grade":100}]},{"id":1643,"day":55,"p":0,"store":3,"qty":5,"value":9635,"freight":610,"lag":2,"cost":2196,"grade":100,"loss":0,"lots":[1651],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1651,"q":5,"day":55,"grade":100}]},{"id":1593,"day":54,"p":0,"store":0,"qty":1,"value":1506,"freight":136,"lag":0,"cost":310,"grade":100,"loss":0,"lots":[1627],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1627,"q":1,"day":54,"grade":100}]},{"id":1595,"day":54,"p":1,"store":5,"qty":6,"value":23940,"freight":480,"lag":0,"cost":9137,"grade":100,"loss":0,"lots":[1622],"names":["Ива","Ягодка","Гречка","Снежка","Рада","Малина","Умка","Бусинка","Зорька","Карамелька"],"cows":[1,2,3,4,5,6,7,8,9,10],"parts":[{"id":1622,"q":6,"day":54,"grade":100}]}],"clients":[{"trust":100,"delivered":40,"lost":0,"last":58,"grade":100,"seals":0,"stock":[0,0,0,0,0,0,0,0,0,0,0,0],"bought":{"0":58,"4":32,"6":24,"8":37,"9":39,"11":54}},{"trust":100,"delivered":59,"lost":0,"last":58,"grade":100,"seals":0,"stock":[0,0,0,0,0,0,0,0,0,0,0,0],"bought":{"0":58,"1":41,"2":58,"3":36,"4":49,"5":55,"6":34,"7":29,"8":38,"9":58,"10":43,"11":56}},{"trust":100,"delivered":70,"lost":1,"last":58,"grade":100,"seals":0,"stock":[2,0,0,0,0,0,0,0,0,0,0,0],"bought":{"0":58,"1":47,"2":47,"4":34,"5":53,"7":57,"8":38,"9":57,"10":42,"11":57}},{"trust":100,"delivered":229,"lost":1,"last":58,"grade":100,"seals":0,"stock":[3,1,0,0,0,0,0,0,0,0,0,0],"bought":{"0":58,"1":57,"2":40,"3":49,"4":56,"5":53,"6":50,"8":56,"9":48,"10":53,"11":58}},{"trust":73,"delivered":36,"lost":0,"last":54,"grade":100,"seals":0,"stock":[0,0,0,0,0,0,0,0,0,0,0,0],"bought":{"0":54,"4":41}},{"trust":84,"delivered":58,"lost":0,"last":55,"grade":100,"seals":0,"stock":[0,0,0,0,0,0,0,0,0,0,0,0],"bought":{"0":14,"1":54,"3":51,"10":53,"11":55}}],"service":[{"day":58,"store":1,"p":2,"q":1,"quality":100},{"day":58,"store":1,"p":0,"q":2,"quality":100},{"day":58,"store":1,"p":9,"q":2,"quality":100},{"day":58,"store":0,"p":0,"q":1,"quality":100},{"day":58,"store":2,"p":0,"q":5,"quality":100},{"day":58,"store":3,"p":11,"q":1,"quality":100},{"day":58,"store":3,"p":0,"q":5,"quality":100},{"day":57,"store":0,"p":0,"q":1,"quality":100},{"day":57,"store":2,"p":9,"q":5,"quality":100},{"day":57,"store":2,"p":7,"q":3,"quality":100},{"day":57,"store":3,"p":1,"q":7,"quality":100},{"day":57,"store":2,"p":11,"q":1,"quality":100},{"day":56,"store":3,"p":4,"q":4,"quality":100},{"day":56,"store":3,"p":8,"q":3,"quality":100},{"day":56,"store":1,"p":11,"q":1,"quality":100},{"day":56,"store":3,"p":0,"q":5,"quality":100},{"day":55,"store":1,"p":5,"q":1,"quality":100},{"day":55,"store":1,"p":2,"q":3,"quality":100},{"day":55,"store":0,"p":0,"q":1,"quality":100},{"day":55,"store":3,"p":1,"q":4,"quality":100},{"day":55,"store":5,"p":11,"q":1,"quality":100},{"day":55,"store":3,"p":0,"q":5,"quality":100},{"day":54,"store":0,"p":0,"q":1,"quality":100},{"day":54,"store":5,"p":1,"q":6,"quality":100},{"day":54,"store":4,"p":0,"q":4,"quality":100},{"day":54,"store":0,"p":11,"q":1,"quality":100},{"day":54,"store":3,"p":0,"q":5,"quality":100},{"day":53,"store":0,"p":0,"q":1,"quality":100},{"day":53,"store":2,"p":5,"q":5,"quality":100},{"day":53,"store":5,"p":10,"q":3,"quality":100},{"day":53,"store":3,"p":10,"q":4,"quality":100},{"day":53,"store":3,"p":5,"q":5,"quality":100},{"day":53,"store":2,"p":11,"q":1,"quality":100},{"day":52,"store":1,"p":2,"q":2,"quality":100},{"day":52,"store":0,"p":0,"q":1,"quality":100},{"day":52,"store":5,"p":1,"q":6,"quality":100},{"day":52,"store":3,"p":11,"q":1,"quality":100},{"day":52,"store":3,"p":0,"q":5,"quality":100},{"day":51,"store":5,"p":3,"q":8,"quality":100},{"day":51,"store":1,"p":11,"q":1,"quality":100}],"honors":{"0":1,"1":19,"2":22,"4":8,"6":6,"8":20,"9":44,"10":44,"12":30,"14":36,"15":43,"19":29},"lastGuest":1,"lastVisit":"cow","nextVisit":60,"feedGrade":94,"trading":[{"day":58,"sales":[[13,4,2,3,3],[0,5,4,4,7],[1,6,3,5,3],[0,5,3,4,6],[0,5,3,6,3],[0,4,2,6,4],[0,4,3,3,5],[0,4,3,4,5],[0,5,3,5,3],[2,3,2,4,4],[0,5,5,4,5],[1,5,3,4,6]]},{"day":57,"sales":[[1,9,6,4,4],[7,3,2,3,3],[0,4,3,8,4],[0,5,3,4,5],[0,7,3,4,4],[0,4,3,6,3],[0,4,3,5,3],[3,3,2,2,3],[0,5,2,5,3],[5,5,1,3,2],[0,5,3,3,8],[2,5,3,4,6]]},{"day":56,"sales":[[5,9,3,4,4],[0,4,4,4,4],[1,5,3,4,3],[0,5,2,5,5],[4,5,3,3,3],[0,5,3,5,3],[0,6,3,4,4],[0,5,3,5,3],[3,3,2,4,2],[0,3,2,5,3],[0,5,4,3,4],[1,4,3,4,4]]},{"day":55,"sales":[[6,8,4,5,4],[4,4,2,3,3],[3,4,2,6,3],[0,4,5,5,5],[0,5,4,4,5],[1,4,3,6,2],[0,4,4,5,4],[0,4,4,4,3],[0,5,2,3,3],[0,3,3,5,3],[0,4,2,4,5],[3,4,2,3,4]]},{"day":54,"sales":[[10,6,3,4,2],[6,3,2,3,3],[1,5,4,4,3],[0,6,3,4,4],[0,5,5,6,3],[0,4,3,5,4],[0,4,4,4,4],[0,5,4,5,4],[0,4,3,6,3],[0,5,2,6,3],[0,4,3,3,4],[1,5,3,4,4]]},{"day":53,"sales":[[1,8,4,6,7],[1,5,3,4,4],[0,5,3,7,3],[0,5,2,4,5],[0,7,4,5,5],[10,3,1,1,1],[0,6,6,4,4],[0,6,3,4,4],[0,3,2,5,3],[0,5,3,6,3],[7,3,1,2,3],[1,3,3,3,4]]},{"day":52,"sales":[[6,11,3,4,4],[6,2,2,3,3],[2,4,2,4,5],[0,4,3,5,5],[0,6,4,5,4],[0,3,3,7,3],[0,5,4,5,4],[0,4,4,5,3],[0,4,3,5,2],[0,4,3,6,3],[0,4,3,3,5],[2,4,2,3,3]]}],"previewBrand":{"p":7,"foe":1,"day":12,"delta":166,"qty":6},"lastBuyer":3,"league":{"start":57,"until":63,"p":4,"cups":[0,1,0],"recent":[{"until":56,"p":9,"rank":0,"sold":[0,28,17,36,21]},{"until":49,"p":3,"rank":5,"sold":[10,29,18,21,30]},{"until":42,"p":0,"rank":2,"sold":[33,47,17,29,24]},{"until":35,"p":2,"rank":5,"sold":[5,31,16,43,24]},{"until":28,"p":5,"rank":5,"sold":[3,48,17,80,30]},{"until":21,"p":0,"rank":4,"sold":[16,42,10,33,28]}]},"seasonResult":{"start":43,"goal":66,"sent":229,"fineCases":218,"choice":"","growth":78,"grade":73,"base":5780,"extra":0,"next":180},"launched":{"1":22,"2":28,"3":36,"4":32,"5":19,"6":23,"7":25,"8":37,"9":39,"10":41,"11":44},"recentRequests":[[0,13,48,23,35,42],[0,21,24,12,14,52]],"masterDay":23,"reviews":{"3":{"day":36,"quality":100,"boost":9},"7":{"day":25,"quality":99,"boost":9},"9":{"day":39,"quality":100,"boost":9},"10":{"day":41,"quality":100,"boost":9},"11":{"day":44,"quality":100,"boost":9}},"invitation":{"day":57,"until":63,"store":3,"p":4,"q":3,"unit":4878}})
 ;
 /* cherry.js */
 // Day 22 of the hand-played demo. Pure farm state without account or device data.
@@ -21080,7 +21664,7 @@ function about(){
  return sheet('Молочная долина','cow',
   strip('pasture')+'<h2>От первой коровы до своего завода</h2><p>Ухаживайте за стадом, создавайте новые вкусы и везите свежие продукты в магазины. У каждого покупателя свои привычки, а у каждой коровы свой характер.</p>'+
   tip('Я Аня, ваша соседка. Помогу обустроить ферму и выполнить первый заказ.')+
-  btn('replayIntro',icon('play')+' Путь молока · вступление')+small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.8.0.'),
+  btn('replayIntro',icon('play')+' Путь молока · вступление')+small('Неофициальная игра по мотивам брендов «Логики молока». Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.9.0.'),
   btn('river','Испытание «Ливень»')+mainBtn('close','Понятно'))
 }
 function slots({replaceMode}){
@@ -21284,26 +21868,65 @@ const atSite={barn:'farm',field:'field',mill:'mill',works:'factory',cold:'wareho
 const milkReady=()=>s.jobs.some(j=>j.kind==='raw')
 const boxReady=p=>s.jobs.some(j=>j.lot&&(p===undefined||p===j.lot.p))
 const cowName=c=>safe(c.name)
+function sharedCareDoor(morning=false){
+ if(!D.adult(s)||s.day<2)return ''
+ const c=D.careStatus(s)
+ if(morning&&!c.missed&&!s.pasture)return ''
+ const label=s.pasture?s.pasture.back?'С завтрашнего утра ухаживаем сами':'За стадом ухаживают соседи':
+  c.missed?'Коровы пропустили несколько кормлений':'Как живет стадо'
+ const detail=s.pasture?'Молоко остается соседям. Здоровье стада '+c.grade+' из 100.':
+  (c.days?'Дней без пропуска кормлений '+c.fed+' из '+c.days+'. ':'')+'Можно договориться о помощи.'
+ return line('cow',label,detail,'sharedCare',flag('Уход',c.missed?'yellow':''))
+}
+function sharedCare({confirm=false}){
+ const c=D.careStatus(s),active=s.pasture
+ const meals=D.sum(s.cows,v=>D.breeds[v.breed].feed)
+ const agreement=note('Соседи кормят коров на вашем пастбище и забирают удой в обмен на уход. Коровы остаются вашими. Здоровье восстанавливается на 3 балла за ночь, максимум до 100.')
+ const status=metrics(['Здоровье',c.grade+' / 100'],['Коровы',s.cows.length],['Корм в день',meals+' кг'])
+ const price=small('Доплаты нет. Обычные расходы на содержание остаются. Поставки в пути дойдут, заказы останутся в силе. Для цеха используйте запасы или купите молоко.')
+ if(confirm&&!active)return sheet('Поручить стадо соседям?','cow',status+agreement+price+
+  whyNote('Сразу после подтверждения доить коров самим уже нельзя. Вернуть уход себе можно со следующего утра.')+
+  (s.orders.some(o=>o.accepted)?btn('orders','Проверить обязательства'):'')+whyNote(c.why),
+  btn('careDecision:cancel','Отмена')+mainBtn('careDecision:start','Поручить уход',!!c.why))
+ const history=c.days?small('Дней без пропуска кормлений за неделю '+c.fed+' из '+c.days+'.'):''
+ return sheet('Забота о стаде','cow',status+history+
+  (active?card('<b>Соседи взяли стадо под опеку в день '+active.since+'</b>',small(active.back?'Завтра в 08:00 вы снова ухаживаете за стадом.':'Вернуть уход себе можно со следующего утра.'),
+    small('Понадобится '+meals+' кг корма. У вас '+s.feed+' кг.'),
+    group(btn('buy:raw','Купить молоко'),btn('field','Проверить корм'))):
+   card('<b>Уход дома</b>',small(c.hungry?'Осталось покормить '+plural(c.hungry,'корову','коров','коров')+'. На сегодня нужно '+D.feedNeed(s)+' кг, в запасе '+s.feed+' кг.':'Сегодня все сыты.'),
+    small('После кормления здоровье каждой коровы за ночь вырастет на 3 балла. Если денег мало, соседи помогут без доплаты.'),btn('farm','К коровам')))+
+  agreement+price+whyNote(c.why)+(D.hasClub(s)?clubDoor():''),
+  btn('back','Назад')+(active?mainBtn(active.back?'careDecision:stay':'careDecision:return',active.back?'Оставить у соседей':'Ухаживать с утра'):
+    mainBtn('careDecision:ask','Обсудить помощь',!!c.why)))
+}
+function careDecision(a){
+ if(view.id!=='sharedCare')return
+ if(['ask','cancel'].includes(a))return update({confirm:a==='ask'},false)
+ if(a==='start'&&!view.confirm)return
+ if(!D.arrangeCare(s,a))return
+ view.confirm=false
+ refresh(a==='return'?'Завтра ухаживаем сами.':'Соседи присмотрят за стадом.','cow')
+}
 function farm(){
  if(!s.buildings.barn)return buildPage({key:'barn'})
  const a=D.herdHelp(s)
  const list=s.cows.map(c=>{
   const fed=c.lastFeed===s.day,done=c.lastMilk===s.day,r=D.breeds[c.breed]
   return btn('cow:'+c.id,pictureCow(c,fed&&!done?'eat':'idle')+'<span class="flex"><b>'+cowName(c)+'</b>'+small(r.name+' · Ур. '+D.cowLevel(c))+heartBar(c.trust)+'</span>'+
-    flag(done?c.lastYield+' л':fed?'Подоить':'Покормить',done?'':'yellow')+(D.points(c)>0?'<i class="point">+</i>':''),'cow-line line action')
+    flag(s.pasture?'У соседей':done?c.lastYield+' л':fed?'Подоить':'Покормить',done?'':'yellow')+(D.points(c)>0?'<i class="point">+</i>':''),'cow-line line action')
  }).join('')
  const next=D.careNext(s)||s.cows[0],care=D.carePlan(s),quick=D.calibration(s)
  return sheet('Коровник','cow',
   metrics(['Стадо',s.cows.length+' из '+D.beds(s)],['Корм',num(s.feed)+' кг'],['Надоили',s.today.litres+' л'])+
   (isFirst()&&s.guide?tip('Загляните к буренке. Погладьте ее и угостите любимым лакомством.'):s.calf?note('Телочка подрастает. С '+s.calf.due+' дня ей понадобится свободное место.'):'')+
-  careSummary(care,a,quick)+lastCowLine()+
+  (s.pasture?'':careSummary(care,a,quick)+lastCowLine())+sharedCareDoor()+
   (s.cows.length>2?yardDoor():'')+outingDoor()+list+(s.cows.length<D.beds(s)&&!isFirst()?line('cow','Купить корову','Шесть пород, у каждой свой характер','shop',icon('plus')):'')+
   (a.feed>s.feed?line('hay','Нужен корм','Не хватает '+(a.feed-s.feed)+' кг',care.action,flag(careLabel(care))):'')+
   (a.free<a.qty?line('milk','Освободите танк','Вмещается еще '+a.free+' л','factory',flag('На розлив')):'')+
   (!a.helper&&s.cows.length>1&&!a.why?small('Общее доение включает кормление. За личный уход коровы дадут больше молока. Израсходуем '+a.feed+' кг корма.'):'')+
   (!isFirst()?(s.cows.length>2?'':yardDoor())+visitDoor():'')+
   group(link('field','Поле'),link('buy:feed','Поставщики'),link('build:barn','Расширить')),
-  care.kind!=='done'&&(a.why||D.junior(s)&&!a.helper)?careButton(care):s.cows.length===1&&!a.why?mainBtn('cow:'+next.id,kidAction('stroke','К корове · '+cowName(next))):
+  s.pasture?mainBtn(D.raw(s)?'factory':'buy:raw',D.raw(s)?'На завод':'Купить молоко'):care.kind!=='done'&&(a.why||D.junior(s)&&!a.helper)?careButton(care):s.cows.length===1&&!a.why?mainBtn('cow:'+next.id,kidAction('stroke','К корове · '+cowName(next))):
    !a.why?mainBtn('herdMilk',kidAction('bucket',(a.helper&&D.junior(s)?'Вместе с Аней':'Подоить стадо')+' · '+a.qty+' л')):milkReady()?mainBtn('watch',kidAction('ride','К молоковозу')):a.qty?mainBtn(a.feed>s.feed?'field':'factory',a.feed>s.feed?kidAction('tractor','Заготовить корм'):kidAction('plant','На завод')):mainBtn(D.raw(s)?'factory':'guide',D.raw(s)?kidAction('plant','На завод'):kidAction('guide','Дальше')),
    'Ферма «'+safe(s.name)+'»')
 }
@@ -21312,6 +21935,7 @@ function cowPage({cowId}){
  if(!s.buildings.barn)return buildPage({key:'barn'})
  const c=D.cow(s,cowId)
  if(!c)return farm()
+ if(s.pasture)return sheet(cowName(c),'cow',pictureCow(c,'happy')+small('Здоровье '+c.health+' из 100. О корове заботятся соседи. Она любит '+treatCase(c.favorite)+'.')+sharedCareDoor(),btn('farm','К стаду')+mainBtn('sharedCare','Об уходе'))
  const b=D.breeds[c.breed],a=D.milkInfo(s,c.id),r=a.rows[0]||D.milkFactors(s,c)
  const fed=c.lastFeed===s.day,done=c.lastMilk===s.day,loved=c.lastCare===s.day
  const level=D.cowLevel(c),points=D.points(c),levelEnd=[0,12,35,72,125][level]
@@ -21331,7 +21955,7 @@ function cowPage({cowId}){
   (blocked&&!done?whyNote(fed?a.why:'Нужно еще '+(b.feed-s.feed)+' кг корма'):'')+
   (done?outingDoor(c):'')+
   walkRecap(c)+
-  (!fed&&!done?small('Любимое угощение. '+D.snacks[c.favorite]+'. Сегодня просит '+treatCase(D.treatToday(s,c))+'.'):'')+
+  (!fed&&!done?small('Всегда любит '+treatCase(c.favorite)+'. Сегодня просит '+treatCase(D.treatToday(s,c))+'.'):'')+
   (fed&&!done?milkRoom(c,a):'')+
   (D.careMastery(s)&&s.cows.length>1?btn('careChoice:'+c.id,D.shift(s).care===c.id?'Убрать из избранных':'Ухаживать лично каждый день'):'')+
   (points?line('star','Новый навык','Распределите очки · '+points,'skills:'+c.id,flag('Развить')):row('<b>Навыки</b>',link('skills:'+c.id,'Открыть')))+
@@ -21355,6 +21979,7 @@ function shop({breed,coat,name,full}){
  const a=D.purchaseInfo(s,breed)
  return sheet('Ярмарка буренок','cow',compareCows(breed,coat)+
   nicknameInput(name)+cashLine()+
+  (!a.why&&s.staff[3]?feedAllowance(D.breeds[breed].feed,a.price):'')+
   (s.cows.length>=D.beds(s)?line('shed','Нужны места','Расширьте коровник','build:barn',flag('Строить')):whyNote(a.why)),
   mainBtn('purchase','Купить · '+rub(a.price),!!a.why),'В коровнике '+s.cows.length+' из '+D.beds(s))
 }
@@ -21551,13 +22176,31 @@ function labPage({p,track:tech}){
   r?mainBtn('close',kidAction('shed','К карте')):btn('easy:lab','Запустить за '+rub(a.fee),'quiet',!!a.why)+mainBtn('workshop:'+p,kidAction('lab','Опыт с Аней')),
   'Открыто '+s.recipes.length+' из '+D.products.length+' рецептов')
 }
+function feedAllowance(extra=0,price=0){
+ if(s.pasture)return small('Соседи кормят все стадо, включая новых коров. Вы оставляете им удой.')
+ const q=D.feedBudget(price?{...s,cash:s.cash-price}:s,extra)
+ const rest=s.feed+q.incoming
+ if(!q.missing&&!q.afterShift)return small((extra?'После покупки ':'Сегодня ')+'корма хватит. Нужно '+q.need+' кг, с доставкой есть '+rest+' кг.')
+ const permit=!extra&&s.staff[3]&&q.budget>s.budget&&q.cost<=q.available&&q.taken&&!q.afterShift
+ return card(row('<b>'+(extra?'После покупки коровы':'Корм на сегодня')+'</b>',flag('Нужно '+q.need+' кг')),
+  small('В запасе '+s.feed+' кг, в пути '+q.incoming+' кг. Не хватает '+q.missing+' кг.'),
+  q.taken?count(plural(q.taken,'упаковка','упаковки','упаковок')+' по 40 кг',rub(q.cost)):'',
+  q.taken?small('Остаток лимита '+rub(q.remaining)+'. С учетом резерва можно потратить '+rub(q.available)+'.'):'',
+  q.shortage?whyNote('У соседей не хватит еще '+q.shortage+' кг. Проверьте поле и склад.'):'',
+  q.cost>q.available?whyNote('После резерва не хватает '+rub(q.cost-q.available)+'. Проверьте собственный урожай.'):
+   q.cost>q.remaining?small('Для этой закупки дневной лимит нужен от '+rub(q.cost+s.today.autoSpent)+'.'):'',
+  q.afterClose?whyNote('Заказанный сейчас корм привезут только завтра. Попросите соседей позаботиться о стаде.'):
+   q.afterShift?whyNote('Доставка может прийти после смены. Покормите коров вручную до конца дня.'):'',
+  permit?btn('feedLimit','Установить лимит '+rub(q.budget)):'',extra?'':link('field','Свое поле'))
+}
 function staffPage(){
- return sheet('Команда','journal',shiftDoor()+note('Помощники выходят утром и после каждого рейса. Выберите тех, кому хотите поручить ежедневные дела. Зарплата за начатую смену списывается вечером, даже если отпустить сотрудника пораньше.')+
+ return sheet('Команда','journal',shiftDoor()+note('Помощники работают с 08:00 до 21:15. При позднем найме начнут завтра. Зарплата за начатую смену списывается вечером, даже если отпустить сотрудника пораньше.')+
  D.staff.map(a=>{
   const ready=s.buildings[a.building]>=a.level&&s.total.ship>=5,on=s.staff[a.id]
-  return card(person(a.id,a.name,rub(a.wage)+' в день',ready?btn('staffing:'+a.id,on?'Отдых':'Нанять',on?'quiet':'primary'):icon('lock')),small(a.about),
-  !ready?link('build:'+a.building,D.buildings[a.building].name+' · Ур. '+a.level+' и 5 поставок'):on&&a.id===3?row(btn('budget:-500','−500'),'<b>'+rub(s.budget)+'</b>'+btn('budget:500','+500'))+small('Лимит закупок корма на день. Сегодня потрачено '+rub(s.today.autoSpent)+'.'):'')
- }).join('')+small('Технолог расходует сырье и оплачивает розлив. Водитель оплачивает рейсы. Эти расходы идут отдельно от лимита закупок.'),mainBtn('close','Готово'),'Зарплаты · '+rub(D.wages(s))+' в день')
+  return card(person(a.id,a.name,rub(a.wage)+' в день',ready?btn('staffing:'+a.id,on?s.today.startsTomorrow?.includes(a.id)?'Отменить':'Отдых':s.today.minutes>=795?'На завтра':'Нанять',on?'quiet':'primary'):icon('lock')),small(a.about),
+  on&&s.today.startsTomorrow?.includes(a.id)?small('Выйдет завтра. Первая оплата вечером, день '+(s.day+1)+'.'):s.today.worked?.includes(a.id)?small('Заработок за сегодня уже учтен.'):'',
+  !ready?link('build:'+a.building,D.buildings[a.building].name+' · Ур. '+a.level+' и 5 поставок'):on&&a.id===3?row(btn('budget:-500','−500'),'<b>'+rub(s.budget)+'</b>'+btn('budget:500','+500'))+small('Лимит закупок корма на день. Сегодня потрачено '+rub(s.today.autoSpent)+'.')+feedAllowance():ready&&a.id===3?feedAllowance():'')
+ }).join('')+small('Технолог расходует сырье и оплачивает розлив. Водитель оплачивает рейсы. Эти расходы идут отдельно от лимита закупок.'),mainBtn('close','Готово'),'Сегодня '+rub(D.wages(s))+', завтра '+rub(D.sum(D.staff,a=>s.staff[a.id]?a.wage:0)))
 }
 ;
 /* commerce.js */
@@ -21694,7 +22337,7 @@ function orderPage({orderId,mode,route,expanded}){
  const need=a.short>0,missing=c.missing,soon=need&&!missing,canMake=D.plan(s,o.p,missing||1).max
  const watch=soon&&c.job?.start<=D.now(s)?(c.job.type==='make'?'seeLine:':'seeRide:')+c.job.id:'logistics'
  if(simpleVisit()&&!need&&!a.why&&!expanded&&!s.today.drive[o.id]&&!o.trial&&!a.lag)return firstTripPage(o,a,b)
- const window=D.orderWindow(s,o)
+ const window=D.promiseWindow(s,o)
  if(window.late){
   const consequence=o.accepted?'Заказ уже принят. В конце дня удержат '+rub(D.penalty(o))+' и 6 пунктов репутации.':'Магазин закроется до приезда машины. Штрафа нет.'
   return sheet(b.name,'truck',line('p'+o.p,article(o.p),plural(o.q)+' по '+rub(o.unit),'',flag(rub(a.value)))+
@@ -21711,9 +22354,9 @@ function orderPage({orderId,mode,route,expanded}){
   pinOrder(o)+
   (need&&!isFirst()?routeDoor(o):'')+
   (s.total.deals>=3?customerSlip(o):'')+
-  (window.why?note(window.why,'warn'):'')+
+  (window.blocked?note(window.reason,'warn'):window.upgrade?note('Для этого обещания нужно успеть расширить цех.','warn'):window.why?note(window.why,'warn'):'')+
   (o.accepted?small('За срыв поставки удержат '+rub(D.penalty(o))+' и 6 пунктов репутации.'):
-   !isFirst()&&!o.trial&&!o.festival?details('Принять со штрафом за срыв',small('Можете везти заказ и без обещания. Принятые заказы остаются в списке до срока. За отказ после принятия удержат '+rub(D.penalty(o))+' и 6 пунктов репутации.'),btn('accept:'+o.id,'Принять. Штраф за срыв '+rub(D.penalty(o)))):''),
+   !window.blocked&&!isFirst()&&!o.trial&&!o.festival?details('Принять со штрафом за срыв',small('Можете везти заказ и без обещания. Принятые заказы остаются в списке до срока. За отказ после принятия удержат '+rub(D.penalty(o))+' и 6 пунктов репутации.'),btn('accept:'+o.id,'Принять. Штраф за срыв '+rub(D.penalty(o)))):''),
   need?mainBtn(soon?watch:'cookFor:'+o.id,soon?'К партии':canMake>=missing?'Произвести · '+plural(missing):canMake?'Доступно · '+plural(canMake):'Как выполнить заказ'):
    mainBtn('ship:'+o.id,kidAction('ride',o.trial?'Передать на пробу':'Отправить · '+rub(a.freight)),!!a.why),b.standard?'Качество от '+b.standard:b.about)
 }
@@ -21771,7 +22414,7 @@ function planner({allowBuy=false}){
  return sheet('План поставок','map',outlets('planner')+
   weeklyChoice(true)+tabs([['allow:0','Свои запасы'],['allow:1','С закупками']],'allow:'+Number(allowBuy))+
   (allowBuy&&!plan.buy&&list.length?small('По этой цели лучше обойтись своими запасами. Для закупки нужен более выгодный заказ.'):'')+
-  (list.length?card(row('<b>Прогноз дня</b>',priceText(plan.profit)),small('Изменение прибыли '+signed(plan.delta)+' · денег в кассе '+signed(plan.cash)),plan.due.length?small('Оплата позже · '+paymentDates(plan.due)+'.'):'',small('К '+eta(plan.until)+' останется '+plan.raw+' л и '+plural(plan.stock)+'. Штрафы '+rub(plan.fines)+'.'+(s.league?' Кубок, место '+(plan.place||'пока нет')+'.':'')),small('По плану доставим заказов '+(s.orders.length-other.length)+' из '+s.orders.length)+track(100*(s.orders.length-other.length)/Math.max(1,s.orders.length))):
+  (list.length?card(row('<b>Прогноз дня</b>',priceText(plan.profit)),planShowText(plan.show),small('Изменение прибыли '+signed(plan.delta)+' · денег в кассе '+signed(plan.cash)),plan.due.length?small('Оплата позже · '+paymentDates(plan.due)+'.'):'',small('К '+eta(plan.until)+' останется '+plan.raw+' л и '+plural(plan.stock)+'. Штрафы '+rub(plan.fines)+'.'+(s.league?' Кубок, место '+(plan.place||'пока нет')+'.':'')),small('По плану доставим заказов '+(s.orders.length-other.length)+' из '+s.orders.length)+track(100*(s.orders.length-other.length)/Math.max(1,s.orders.length))):
    tip(pending?'Сейчас у команды есть работа. '+empty:empty))+
   list.map(({o,info,moves,other},i)=>card(line('p'+o.p,(i+1)+'. '+stores(o.store).name,plural(o.q)+' · '+pr(o.p).name,'order:'+o.id,priceText(info.net)),small(moves.filter(m=>m.action!=='fast').map(moveTitle).join(' → ')||'Поручено команде'),otherRoutes(other))).join('')+
   (plan.open.length?whyNote('Невыполненные обещания · '+plan.open.map(o=>stores(o.store).name).join(', ')):'')+
@@ -21833,6 +22476,7 @@ function spotEstimate(p,markup){
  const a=D.spotInfo(s,p,markup,view.release)
  return metrics(['За ящик',rub(a.unit)],['Возьмут',plural(a.n)],['Прибыль',signed(a.net)])+
   (a.left?small('Если больше не продавать, вечером спишем '+plural(a.left)+' на '+rub(a.waste)+'.'):'')+
+  (a.n?small('Качество отгрузки '+a.quality+' из 100. Сначала отдаем ящики с ближайшим сроком.'):'')+
   small('Спрос при этой цене · '+plural(a.demandQty)+'. Оплата в '+eta(a.end)+'.'+(a.n?' Давление на завтрашнюю цену −'+num(Math.min(19,a.n*1.8))+'%.':''))+whyNote(a.why)
 }
 function spot({p=0,markup=0}){
@@ -21895,9 +22539,9 @@ function negotiate({p=0,select=false}){
  const ok=s.total.ship>=2,q=D.bidQuote(s,p,a.q,select,a),f=q.forecast
  const text='До завтрашнего вечера. За срыв удержат '+rub(q.fine)+' и 6 очков репутации.'
  const story='С учетом надоя и оплаченных поставок. Уже обещанные партии и сырье оставим другим магазинам.'
- const cost='На складе '+plural(q.ready)+' за '+rub(q.stock)+'. '+(q.queued?'Еще в работе '+plural(q.queued)+' за '+rub(q.waitingCost)+'. ':'')+
+ const cost=(q.ready?'На складе '+plural(q.ready)+' за '+rub(q.stock)+'. ':'')+(q.queued?'Еще в работе '+plural(q.queued)+' за '+rub(q.waitingCost)+'. ':'')+
   (q.missing?'Нужно выпустить '+plural(q.missing)+' за '+rub(q.make)+'. ':'')+
-  (q.raw?'На недостающие '+q.raw+' л в расчете заложено около '+rub(q.estimate)+'. Поставщик продает по '+D.materials.raw.step+' л. '+q.litres+' л обойдутся в '+rub(q.purchase)+'. ':'')+(q.why||'')
+  (q.raw?'Для розлива сейчас не хватает '+q.raw+' л. Их доля в затратах около '+rub(q.estimate)+'. Поставщик продает по '+D.materials.raw.step+' л. '+q.litres+' л обойдутся в '+rub(q.purchase)+'. ':'')+(q.why||'')
  return sheet('Переговоры','market',outlets('negotiate')+
   line('p'+p,b.name,article(p)+'. Важнее всего '+D.criteria[b.priority]+'.','',flag(rub(a.price)+' / ящ.'))+
   card(count('Успеем без докупки',f.possible+' из '+a.q+' ящ.'),f.extra?count('С закупкой на '+rub(f.extra),plural(f.withBuy)):'',
@@ -21905,7 +22549,7 @@ function negotiate({p=0,select=false}){
    q.risk?whyNote('Сначала выполните прежние заказы. Если начать розлив сейчас, придется забрать '+q.risk+' л из резерва. В очереди '+q.affected+'.'):'',
    note(text))+
   (ok?bidPlanCard(D.bidPlan(s,p,a.q,select,a)):'')+
-  (!ok?whyNote('Торг откроется после двух поставок.'):small('Одна заявка в день. Если магазин выберет вашу ферму, заказ сразу станет обязательным.'))+
+  (!ok?whyNote('Торг откроется после двух поставок.'):small('Одна заявка в день. Магазин сравнит итоговые условия. За участие в торге преимущества нет. При победе заказ станет обязательным.'))+
   card(count('До расходов на рейс',signed(a.price*a.q-q.total)),small(cost),
    q.missing?tabs([['ordinary','Обычный выпуск'],['premium','Отборный']],select?'premium':'ordinary'):'',
    small('Здесь только расчет. Закупку и розлив вы запускаете сами.'))+
@@ -22135,14 +22779,16 @@ function eventPage(){
   s.story.chosen===null?btn('decide:0',kidAction('shed','Оставить'))+mainBtn('decide:1',kidAction('coin',e.choice+' · '+rub(e.cost)),s.cash<e.cost):mainBtn('close','К игре'),e.group+' · '+cashCaption())
 }
 function breakdown(a,end=D.dayEnd(s)){
- const wages=D.wages(end),costs=a.overhead-wages
+ const wages=D.wages(end),costs=a.overhead-wages,rate=D.upkeepInfo(end)
  return details('Куда уходят деньги',
  count('Выручка',rub(a.rev)),a.bonus?count('Награды и прочие доходы',rub(a.bonus)):'',
  a.cogs?count('Проданный товар',rub(-a.cogs)):'',
  a.freight?count('Перевозка и ярмарка',rub(-a.freight))+small('Сравнивайте дороги. На погрузке и за рулем можно сэкономить. Ярмарка берет плату за место.')+link('orders','Проверить заказы'):'',
  a.waste?count('Списания',rub(-a.waste))+link('warehouse','Проверить сроки'):'',a.extra?count('Прочие расходы и опыты',rub(-a.extra)):'',
- count('Содержание фермы',rub(-costs)),small('Каждый день 78 ₽ за двор и 42 ₽ за корову.'+(costs>78+42*end.cows.length?' Еще '+rub(costs-78-42*end.cows.length)+' за постройки.':'')),
- wages?count('Зарплаты',rub(-wages))+small('Работавшие сегодня помощники получают оплату за день. Состав смены можно менять.')+link('staff','Посмотреть смену'):'',
+ count('Содержание фермы',rub(-costs)),small('За двор 78 ₽, за каждую корову 42 ₽.'+(rate.buildings?' За постройки еще '+rub(rate.buildings)+'.':'')+
+ (rate.discount?' Вместе '+rub(rate.upkeep)+'. До конца седьмого дня скидка 50%. Платите '+rub(costs)+' в день. Зарплаты идут отдельно.':'')),
+ wages?count('Зарплаты',rub(-wages))+small('Работавшие сегодня помощники получают оплату за день. Состав смены можно менять.')+link('staff','Посмотреть смену'):
+ end.today.startsTomorrow?.some(i=>end.staff[i])?small('Сегодня платить за смену не нужно. Первая оплата завтра вечером.')+link('staff','Посмотреть смену'):'',
  a.interest?count('Проценты',rub(-a.interest))+link('loan','Посмотреть долг'):'',a.fines?count('Штрафы',rub(-a.fines)):'',
  count('Прибыль за день',priceText(a.profit)))
 }
@@ -22159,18 +22805,22 @@ function endPage(){
  const {end,summary}=closingPreview(),a=summary.f,first=isFirst()&&!s.jobs.some(j=>j.type==='order'&&j.end<s.day*840)
  if(earlyExit()||D.junior(s)&&s.guide&&s.day===1&&s.total.ship&&!view.full&&!s.jobs.length&&!a.expire.length&&!a.fines)return firstEvening(a)
  const unsettled=s.jobs.some(j=>j.end>=s.day*840)
- const unfed=end.cows.filter(c=>c.lastFeed!==end.day)
+ const unfed=end.pasture?[]:end.cows.filter(c=>c.lastFeed!==end.day)
  const yesterday=s.history[0]?.cash??2400
  return sheet('Вечер на ферме','sun',morningArt(D.climate(s))+
   (s.day===1&&a.rev?hero('trophy',s.today.rev?'Магазин получил молоко':'Машина привезет молоко до закрытия','Первая поставка!',small('Теперь можно расширять хозяйство и выбирать заказы на каждый день.')):'')+
   metrics(['Поступления',rub(a.receipts)],['После закрытия',rub(a.cash)],['Прибыль',signed(a.profit)])+
+  (end.today.calibration?small('После проверки аппарата получили '+end.today.calibration.litres+' л.'+
+   (end.today.calibration.bonus?' Из них за точность '+end.today.calibration.bonus+' л.':'')+
+   (end.today.calibration.xp?' За настройку +'+plural(end.today.calibration.xp,'очко','очка','очков')+' опыта.':' Базовый удой сохранился.')):'')+
+  (end.club?.active?clubDoor(end):'')+
   gridReceipt()+medalNews()+(s.day%14===0&&D.adult(s)?seasonDoor(true):'')+
   (s.league?.until===s.day?cupLink():'')+
   (first?whyNote('Магазин ждет первый заказ. Можно вернуться и привезти молоко сегодня.'):'')+
   (a.fines?protectOrders(end,a.fines):'')+
   (s.story?.chosen===null?line('journal',D.events[s.story.id].name,'До утра нужно выбрать действие или оставить все как есть.','event',flag('Решить','yellow')):'')+
-  (unfed.length?hungryHerd(end):'')+
-  (a.cash<0||summary.payments.length?moneyStrip(summary):'')+
+  (unfed.length?hungryHerd(end)+(D.adult(s)&&s.day>1?link('sharedCare','Попросить соседей об уходе'):''):end.pasture?sharedCareDoor():'')+
+  (a.cash<0||summary.payments.length||summary.expected!==a.cash||summary.debt?moneyStrip(summary):'')+
   (a.expire.length?line('case','Истекает срок · '+a.expire.length,'Откройте склад, чтобы выбрать партию','warehouse'):'')+
   (s.jobs.length||s.building?note('Учли работу до 21:59. '+(unsettled?'Поздние рейсы прибудут завтра.':'Машины в пути доедут сами.')):'')+
   upcoming(end)+shiftDoor()+breakdown(a,end)+small('Изменение денег с утра '+signed(a.cash-yesterday)+'. Стройки и запасы оплачиваем сразу. Себестоимость партии вычитаем из прибыли при продаже.')+
@@ -22180,7 +22830,7 @@ function endPage(){
 function morning(){
  const y=s.history[0],hint=lessons.find(a=>a[0]===s.day),c=D.climate(s),suggest=s.guide&&districtSuggestion()
  return sheet('День '+s.day+' · '+D.seasons[c.season],'sun',
-  dueFirst()+incomeAfterAdvance()+(s.league&&s.league.start===s.day?weeklyChoice():'')+expertLetter()+seasonNews()+rivalNews()+
+  dueFirst()+sharedCareDoor(true)+incomeAfterAdvance()+(s.league&&s.league.start===s.day?weeklyChoice():'')+expertLetter()+seasonNews()+rivalNews()+
   pathLetter(s)+morningArt(c)+walkRecap()+(s.debuts?.length?line('lab','Лавка ждет первый ящик',pr(s.debuts[0]).name+'. Проверьте линию, склад и сырье.','tasting:'+s.debuts[0]):'')+discoveryDoor()+visitDoor()+row('<b>'+c.name+' · '+c.temp+'°C</b>',link('weather','Погода по часам'))+small(weatherAdvice())+
   (s.story?.chosen===null?line('journal',D.events[s.story.id].name,'Нужно ваше решение','event',flag('Новость','yellow')):'')+
   (s.research?.ready<=s.day?line('lab','Образец готов','Запустим новую технологию','lab'):'')+
@@ -22214,15 +22864,14 @@ function incomeAfterAdvance(){
 }
 function loan(){
  const next=D.creditQuote(s),pay=D.creditQuote(s,true),debt=D.debtProfile(s)
- const copy=JSON.parse(JSON.stringify(s))
- D.closeDay(copy)
+ const {summary}=closingPreview()
  const part=D.creditQuote(s,true,1000)
  return sheet('Заем кооператива','coin',metrics(['На счету',rub(s.cash)],['Долг',rub(s.loan)],['Проценты',rub(D.forecast(s).interest)])+
   count('Заем',rub(debt.principal))+count('Авансы к возврату',rub(debt.advance))+
   (debt.prior?count('Прежний долг',rub(debt.prior))+small('В старом сохранении заем и авансы записаны общей суммой.'):'')+
   count('Сумма для расчета процентов',rub(debt.basis))+
   small('Можно занять до 5 000 ₽ за раз. Общий долг ограничивает новый заем. Аванс может увеличить долг сверх 30 000 ₽. Вечером начисляем 0,6% на первые 30 000 ₽ долга, до 180 ₽ за ночь.')+
-  incomeAfterAdvance()+note('Если завершить день сейчас, утром в кассе будет '+rub(copy.cash)+', долг '+rub(copy.loan)+'.'+(copy.today.helpReceived?' Учтен аванс '+rub(copy.today.helpReceived)+'.':''))+
+  incomeAfterAdvance()+morningBalance(summary)+
   (pay.amount?card(count('Долг после платежа',rub(pay.debt)),count('Проценты после платежа',rub(pay.interest)),
    small('Сначала гасим авансы, затем прежний долг и заем. В кассе останется '+rub(pay.cash)+'.'),
    pay.amount>part.amount?btn('payPart','Внести '+rub(part.amount)+'. Останется '+rub(part.cash),'quiet'):''):'')+
@@ -22286,6 +22935,7 @@ function settings(){
   (urgent?status:'')+styleSettings()+
   line('shed',safe(s.name),'День '+s.day+'. Хозяйство '+(currentSlot+1),'profile')+
   (urgent?'':status)+
+  (D.expert(s)?expertExample(s,true):clubDoor())+
   line('journal','Мои хозяйства','Перенос, резервная копия и другие фермы','slots')+
   card(toggleRow('sound','Звук',s.sound),toggleRow('ambient','Звуки природы',s.ambient),toggleRow('motion','Анимация',!reduced()),toggleRow('guide','Советы Ани',s.guide))+
   speakerOptions()+group(link('manual','Как играть'),link('about','Об игре')),
@@ -22429,7 +23079,7 @@ function beginRound(kind,id,easy=false){
  const costTable=kind==='trade'?Array.from({length:bid.q+1},(_,n)=>n?D.bidQuote(s,p,n,!!v.select,bid):null):null
  const machine=s.buildings.barn>=2
  const tour=kind==='load'&&v.id==='tour'?D.loadingTask(s,v.ids,v.route):null
- const context={machine,check,tour,select:!!v.select,priority:buyer.priority,fine:(unit,q)=>D.penalty({unit,q}),tastes:s.practice?.tastes,questionLevel:D.difficulty(s,'questions'),milkLevel:D.difficulty(s,'milk'),requested:cow?D.treatToday(s,cow):null,adult:D.adult(s),
+ const context={machine,check,tour,select:!!v.select,priority:buyer.priority,fine:(unit,q)=>D.penalty({unit,q}),tastes:s.practice?.tastes,blend:s.practice?.blend,questionLevel:D.difficulty(s,'questions'),milkLevel:D.difficulty(s,'milk'),requested:cow?D.treatToday(s,cow):null,adult:D.adult(s),
    recentRhythm:kind==='milk'?(check?s.checkRhythm:s.recentRhythm):undefined,
    fullTank:kind==='milk'&&!check&&D.milkInfo(s,id,100,6).excess>0,
    untimed:D.difficulty(s,'milk')==='easy',helper:D.junior(s)&&s.guide,picture:showPicture,washing:cleanHands,point:D.pointsOut(s),guideVoice:roundVoice,teachMilk:s.guide&&!s.lessons.includes(machine?'milkMachine':'milkHand'),seed:s.seed,day:s.day,weather:D.sky(s),sky:t=>D.sky(s,t),yard:asset('yard-seasons'),journey:asset(TripArt.routeFile(D.sky(s),!!window.navigator?.connection?.saveData)),cow,reduced:reduced(),sound,
@@ -22437,7 +23087,7 @@ function beginRound(kind,id,easy=false){
    price:bid.price,minUnit:bid.minUnit,quantity:o?.q??bid.q,costTable,product,buyer:buyer.name,
    roadIcon:r=>roadPic(r,D.roadImpact(s)>1.005),motor:motion=>GameAudio.motor(motion),route,routeLocked:false,rates,mode,bridge:D.district(s,0),intro:s.day===1,quickFeed:!!cow?.breakfast}
  activity={kind,id,p,mode,route,tech,context,sample:v.id==='workshop'?v.sample:undefined,workshop:v.id==='workshop'?v:null}
- if(easy)return finishRound(activity,{score:0,unit:bid.price,qty:bid.q,route},true)
+ if(easy)return finishRound(activity,kind==='trade'?D.openingBid(s,p,context.select,bid):{score:0,unit:bid.price,qty:bid.q,route},true)
  show('mini')
 }
 function miniPage(){
@@ -22514,7 +23164,16 @@ function finishRound(a,r,easy=false,ending=null){
   if(a.context?.check){
    const z=D.calibration(s,score)
    ok=!!z&&D.calibrate(s,score,r.rhythm)
-   if(ok){title='Аппарат проверен';detail='Собрали '+z.qty+' л. Качество '+z.quality+' из 100. '+(z.excess?'Танк заполнен. Для всей прибавки нужно еще '+z.excess+' л. ':'')+'Доставка через 14 минут.';label='К молоковозу'}
+   if(ok){
+    title='Аппарат проверен'
+    const gain=z.qty-z.guaranteed
+    const milk=gain>0?'За точность еще '+gain+' л сверх базовых '+z.guaranteed+' л. ':
+     !z.mastery?'Аппарат сохранил базовый удой. ':z.excess?'':'После округления удой остался прежним. '
+    const mastery=z.mastery?'За настройку +'+plural(z.mastery,'очко','очка','очков')+' опыта. ':'Чтобы получить опыт, ловите каплю в зеленой полоске. '
+    detail='Собрали '+z.qty+' л. Качество '+z.quality+' из 100. '+milk+mastery+
+     (z.excess?'Танк заполнен. Для всей прибавки нужно еще '+z.excess+' л. ':'')+'Доставка через 14 минут.'
+    label='К молоковозу'
+   }
    break
   }
   const xp=s.xp,skill=c.xp
@@ -22571,15 +23230,16 @@ function finishRound(a,r,easy=false,ending=null){
   const best=Math.max(score,old?.best||0)
   if(old){
    const prior=historyStack.pop()
-   view={...prior,...old,best,taste:r.taste,lastRating:score,lastMix:r.summary,tasteSaved:D.finishTasting(s,r.taste)}
+   view={...prior,...old,best,taste:r.taste,lastRating:score,lastMix:r.summary,tasteSaved:D.finishTasting(s,r.taste,r.blend)}
    if(view.lesson)D.reviewLesson(s,view,view.lesson.question,studyScore(view,view.lesson.question))
    vault.save(currentSlot,s);return render()
   }
-  return show('labReceipt',{p,track:tech,score:best,taste:r.taste},true)
+  return show('labReceipt',{p,track:tech,score:best,taste:r.taste,blend:r.blend,lastMix:r.summary},true)
  }
  case 'trade':{
   ok=D.negotiate(s,p,r.unit,r.qty,score,a.context.select)
   const b=s.today.bid
+  if(ok)score=b.score
   title=b?.won?'Заказ принят':!r.qty?'Без сделки':b?.open?'Магазин отложил заказ':'Выбрали другого поставщика'
   detail=b?.won?stores(b.store).name+' ждет '+plural(b.qty)+' по '+rub(b.unit)+' до завтрашнего вечера. За срыв удержат '+rub(D.penalty({q:b.qty,unit:b.unit}))+'.':!r.qty?'Сегодня без заявки. Завтра можно снова провести переговоры.':bidReason(b)
   next='orders';label='К заказам';break
@@ -22593,7 +23253,8 @@ function finishRound(a,r,easy=false,ending=null){
  if(companion)D.rememberCow(s,companion)
  if(easy&&kind!=='trade')return success(true,kind==='lab'?'Исследование запущено':title,pic,where,float)
  currentResult={kind,score,title,companion,drill:a.drillContext,goldLitres:a.goldLitres,ending,turns:r.turns,detail,next,label,pic,where,float,go,easy,summary:safe(r.summary||'')}
- if(!easy)s.minis={...s.minis,[kind]:Math.max(score,s.minis?.[kind]||0)}
+ const played=kind!=='trade'||r.qty>0&&(r.unit!==a.context.price||r.qty!==a.context.quantity)
+ if(!easy&&played)s.minis={...s.minis,[kind]:Math.max(score,s.minis?.[kind]||0)}
  persist();hud();sound(kind==='milk'?'milk':kind==='feed'?'chew':'success')
  // Replace the round and its caller. Returning to a completed round cannot replay it.
  if(view.id==='mini')historyStack.pop()
@@ -22614,7 +23275,9 @@ function resultPage(){
  return sheet(a.title,a.pic,
   (a.ending&&canDrawScenes()?'<div class="result-cow"><div id="playEnding"></div>'+img(a.score===100?'trophy':a.pic,'round-medal')+'</div>':'<div class="resultBurst">'+img(a.score===100?'trophy':a.pic,'')+'</div>')+
   (a.companion?friendLine(a.companion,a.kind==='feed'?'Завтрак готов':'Молоко в пути'):'')+
-  (a.easy?'':row('<b>Результат</b>',flag(a.score+' из 100'))+track(a.score))+
+  (a.kind==='trade'?s.today.bid?.qty?row('<b>Выгода для фермы</b>',flag(a.score+' из 100'))+
+    track(a.score)+small('Баллы показывают, насколько выгодны вам условия. Магазин сравнивает сами заявки.'):''
+   :a.easy?'':row('<b>Результат</b>',flag(a.score+' из 100'))+track(a.score))+
   (a.summary?small(a.summary):'')+note(a.detail.replaceAll(' ₽',' ₽'))+
   (a.drill?btn('practiceBreakfast','Повторить без расхода корма')+small('Потренируйтесь на той же порции. Доверие и опыт не изменятся.'):'')+
   (team&&!team.why?card(btn('herdMilk','Поручить остальных. Еще '+team.qty+' л'),small('Корма понадобится '+team.feed+' кг. Результат личной дойки и навыки коров сохранятся.')):'')+
@@ -22810,6 +23473,13 @@ function outing({cowId,place=0}){
 
 // The forecast uses the very same copy as the nightly settlement, including
 // caught-up staff, expenses and payments. A receivable is not cash on hand.
+function morningBalance(summary){
+ const {f,expected,debt,advance,later}=summary
+ return note('После закрытия '+rub(f.cash)+'. Завтра утром в кассе к 08:00 будет '+rub(expected)+', долг '+rub(debt)+'.'+
+  (advance?' Учтен возвратный аванс '+rub(advance)+'. Он не входит в выручку.':'')+
+  (later.length?' Позже поступит '+later.map(a=>rub(a.value)+' в '+formatTime(a.minute)).join(', ')+'.':'')+
+  (s.staff.some(Boolean)&&!D.shift(s).pause?' Учтены утренние поручения.':''))
+}
 function moneyStrip(summary=D.calendar(s),full=false){
  const {f,dates,payments,expected}=summary
  return card(row('<b>Деньги по дням</b>',flag(f.cash<0?'Касса в минусе':'Вечером '+rub(f.cash),f.cash<0?'yellow':'')),
@@ -22817,15 +23487,16 @@ function moneyStrip(summary=D.calendar(s),full=false){
     const day=dates[i-1],value=i?day.receipts:f.cash
     return '<div class="'+(!i?'today ':'')+(value<0?'low':'')+'">'+small(i?(i===1?'Завтра':'День '+day.day):'Вечер')+'<b>'+(!i?rub(value):value?signed(value):'—')+'</b></div>'
   }).join('')+'</div>',
-  small('Завтрашняя касса до новых трат · '+rub(expected)+'. В правых столбцах только платежи за отправленные партии.'),
+  morningBalance(summary),small('Справа указаны все платежи за отправленные партии за день.'),
   full?details('Кто заплатит · '+rub(D.sum(payments,a=>a.value)),...payments.map(d=>count(safe(d.name)+' · день '+d.day,rub(d.value))),!payments.length?small('Отсрочек нет.'):''):'',
-  f.cash<0?line('coin',expected>=0?'До утреннего платежа не хватает '+rub(-f.cash):'На вечер не хватает '+rub(-f.cash),'Можно продать остаток с оплатой при получении или взять заем.',D.boxes(s)?'spot':'loan',flag(D.boxes(s)?'Продать':'Заем','yellow')):'')
+  f.cash<0?line('coin',expected>=0?'К закрытию не хватает '+rub(-f.cash):'На вечер не хватает '+rub(-f.cash),'Можно продать остаток с оплатой при получении или взять заем.',D.boxes(s)?'spot':'loan',flag(D.boxes(s)?'Продать':'Заем','yellow')):'')
 }
 function projectCash(key){
  const q=D.workingCapital(s,key)
- if(!q.first&&!q.fodder)return ''
+ if(!q.first&&!q.fodder&&!q.unfunded)return ''
  return card(row('<b>После стройки</b>',priceText(q.remaining)),
   q.fodder?count('Заготовка корма',rub(q.fodder)):'',
+  q.unfunded?whyNote('До вечера не успеем получить еще '+q.unfunded+' кг корма. Проверьте, кто может помочь со стадом.'):'',
   q.first?count(stores(q.first.o.store).name+' · розлив и рейс',rub(q.first.cost)):'',
   q.buffer?count('До оплаты магазина',rub(q.buffer)):'',
   q.gap?whyNote('Может не хватить '+rub(q.gap)+'. Сначала продайте партию или отложите стройку.')+link('planner','Выбрать заказ'):
@@ -22846,6 +23517,8 @@ function team(){
   person(3,hired?'Как работаем сегодня?':'Кого позовем на помощь?',safe(D.shiftReason(s)))+
   (!hired?line('cow','Собрать команду','Можно заранее выбрать план. До найма никто не возьмет заказы и зарплаты не будет.','staff',flag('К найму')):'')+
   card(choose('goal',goals,a.goal),small(hints[a.goal]+(!s.staff[3]&&a.goal!=='signed'?' Чтобы заказы принимались сами, нужна управляющая Майя.':'')),small('Сначала выполняем обещания. Настройки останутся и на завтра.'))+
+  (s.orders.some(o=>o.festival||o.trial)?line('journal','Решение за вами','Команда не принимает пробы и фестивальные заказы. Выберите их сами.','orders'):'')+
+  (s.staff[3]?feedAllowance():'')+
   card(row('<b>Оставить в кассе</b>',flag(rub(cap))),
    choose('buffer',[[-1,'На вечер'],[0,'0 ₽'],[1000,'1 000 ₽'],[5000,'5 000 ₽']],a.buffer),
    small('На вечер закладываем содержание, оплату смены и проценты. Сейчас на все расходы помощникам доступно '+rub(D.spendable(s))+'. Свои покупки вы контролируете сами.'))+
@@ -22893,8 +23566,13 @@ function paymentDates(list){
  for(const {day,value} of list)amounts.set(day,(amounts.get(day)||0)+value)
  return [...amounts].sort(([a],[b])=>a-b).map(([day,value])=>num(value)+'\u00a0₽ в день\u00a0'+day).join(', ')
 }
-function planTicket(items){
- return JSON.stringify([s.cash,items.map(t=>[t.moves,t.later,t.cash,t.risks])])
+function planShowText(a){
+ if(!a)return ''
+ const when=a.closing?(a.prize?'В 08:00 за показ начислят '+rub(a.prize)+'.':'Утром премии за показ не будет.'):'Премия зависит от итогов сезона.'
+ return note('<b>Зачтено показов '+a.count+' из '+a.goal+'</b>. '+when+' Прибыль за сегодня '+signed(a.profit)+'.',a.closing&&!a.prize?'warn':'')
+}
+function planTicket(items,show=Routes.showResult(s,items)){
+ return JSON.stringify([s.cash,show,items.map(t=>[t.moves,t.later,t.cash,t.risks])])
 }
 function reviewPlan({buy,only=0,instant=false,fromCup=false}){
  const items=prepareRoute(buy,only)
@@ -22902,7 +23580,8 @@ function reviewPlan({buy,only=0,instant=false,fromCup=false}){
  const moves=items.flatMap(t=>t.moves),to=items.at(-1).until
  const later=paymentDates(items.flatMap(t=>t.later))
  view.hasDelay=!!later
- view.planTicket=planTicket(items)
+ const result=Routes.showResult(s,items)
+ view.planTicket=planTicket(items,result)
  const floor=Math.min(...items.map(t=>t.floor))
  const duration=Math.ceil(.4*D.sum(moves,m=>m.action==='fast'?(reduced()?1:s.speed===3?3:6):1))
  const countOrders=items.length+D.sum(items,x=>x.other.length)
@@ -22911,7 +23590,7 @@ function reviewPlan({buy,only=0,instant=false,fromCup=false}){
    ...moves.map(stepRows),otherRoutes(other))).join('')
  return sheet(countOrders>1?'План поставок':'Путь партии','truck',roadView(items[0])+
   metrics(['Потратим',rub(D.sum(moves,m=>m.cost))],[later?'Сегодня':'Поступит',rub(D.sum(moves,m=>m.paid))],['Останется',rub(items.at(-1).cash)])+
-  riskText(risks)+(later?note('Оплата позже · '+later+'. В кассе этих денег пока нет.'):'')+
+  planShowText(result)+riskText(risks)+(later?note('Позже поступит '+later+'. В кассе этих денег пока нет.'):'')+
   row('<b>'+formatTime(s.today.minutes)+' → '+eta(to)+'</b>',flag(extra?'С закупками':'Свои запасы',extra?'yellow':''))+
   (fromCup?small('После рейса вернемся к продажам на кубок. Для них понадобится отдельное подтверждение.'):'')+
   card(row('<b>Как выполнить?</b>',flag(plural(countOrders,'заказ','заказа','заказов'))),
@@ -23122,7 +23801,7 @@ function capacityDiary(offer=null){
    '<b>'+a.make+' / '+a.line+'</b><i><em style="width:'+share+'%"></em></i>'+small(a.raw+' л')+'</div>'
  }).join('')
  const d=biggest.day,when=d===s.day?'Сегодня':'В день '+d
- const pressure=biggest.extra?whyNote(when+' сверх мощности линии еще '+plural(biggest.extra)+'. Выпустите часть заранее или возьмите заказ поменьше.'):
+ const pressure=offer?.why?whyNote(offer.why):biggest.extra?whyNote(when+' сверх мощности линии еще '+plural(biggest.extra)+'. Выпустите часть заранее или возьмите заказ поменьше.'):
   biggest.raw>biggest.herd?small(when+' на розлив нужно '+biggest.raw+' л. Обычный удой стада около '+biggest.herd+' л. Сверьте остатки и закупки.'):
   small('Обязательные заказы помещаются в смену. Оставьте время на дорогу.')
  return card('<b>Загрузка линии по дням</b>',small('К выпуску / свободно, в ящиках. Подходящие запасы уже учли.'),
@@ -23172,6 +23851,7 @@ function customerDoor(){
 }
 function customerSlip(o){
  const a=D.relation(s,o.store),terms=[]
+ if(o.regular)terms.push('Постоянный покупатель платит на '+D.regularBonus+'% больше базовой цены магазина.')
  if(o.full)terms.push('Остаток на полке −'+o.full+'%')
  if(o.pressure)terms.push('Цены соседей −'+o.pressure+'%')
  if(o.move!==undefined&&o.move+o.full+o.pressure)terms.push('За доверие +'+(o.move+o.full+o.pressure)+'%')
@@ -23254,14 +23934,14 @@ function showcase({storeId,tier=0,pitch=1,confirmShelf=false}){
    small('При победе магазин сразу выставит первый обязательный заказ. За срыв каждого привоза удержат '+rub(D.penalty(r))+' и снизят доверие и репутацию. При проигрыше деньги останутся у вас.')+
    whyNote(why),btn('shelfBack','Изменить')+mainBtn('confirmShelf','Подать заявку',!!why),cashCaption())
  return sheet('Витрина недели','market',
-  windowArt(p,q)+row('<h2>'+pr(p).name+'</h2>',flag('Кубок · до дня '+s.league.until))+
+  (s.league.until-s.day>=2?whyNote(why):'')+windowArt(p,q)+row('<h2>'+pr(p).name+'</h2>',flag('Кубок · до дня '+s.league.until))+
   (s.league.until-s.day<2?note('Торги на этой неделе завершились. Следующая витрина откроется в день '+(s.league.until+1)+'.'):
   tabs(options.map(i=>['shelfSelect:'+i,stores(i).name]),'shelfSelect:'+id)+
   small(b.about+' За витрину соревнуются раз в неделю. Победитель получает три заказа.')+
   '<div class="tier-groups">'+D.shelfLevels.map((a,i)=>btn('shelfTier:'+i,'<b>'+plural(a.q)+'</b>'+small('от '+Math.max(b.standard,a.grade)),'tier '+(tier===i?'chosen':''))).join('')+'</div>'+
   small('Объем и минимальное качество каждого привоза')+
   tabs(D.pitches.map((k,i)=>['shelfPitch:'+i,k===0?'Базовая цена':plusPct(k/100)]),'shelfPitch:'+pitch)+
-  contest+terms+small('Три привоза в дни '+dates.join(', ')+'. За все три получите знак магазина. Заявку можно подать один раз за неделю.')+whyNote(why))+
+  contest+terms+small('Три привоза в дни '+dates.join(', ')+'. За все три получите знак магазина. Заявку можно подать один раз за неделю.'))+
   link('buyers:'+id,'Условия магазина и альбом'),
   btn('cup','Кубок')+(s.league.until-s.day<2?mainBtn('orders','Заказы'):mainBtn('askShelf','Проверить условия',!!why)),cashCaption())
 }
@@ -23434,21 +24114,32 @@ function tour({ids,route,confirm=false}){
  const a=D.tourInfo(s,ids,route)
  if(!a.stops)return sheet('Развозка','van',note(a.why),mainBtn('orders','Проверить заявки'))
  const shops=D.runOrders(s),best=ids.length>1?D.bestTour(s,ids,route):null
- const reordered=best&&(!a.why&&best.freight<a.freight||a.why)
- const flow=a.stops.map(({o,start,end,quality,loss,problem,value,freight,lag,arrival,km},i)=>{
+ const saveShow=best&&best.misses<a.misses
+ const reordered=best&&(saveShow||best.freight<a.freight||a.why)
+ const festivalStop=a.stops.find(x=>x.o.festival)
+ function showNotice({o,show,end,missed}){
+  const r=D.festivals[o.festival],f=s.festival
+  const atRisk=f&&f.marks.length+f.until-s.day+1===r.goal
+  const outcome=missed?'Магазин заплатит, отметки не будет.'+(atRisk?' Потеряем премию '+rub(r.prize)+'.':''):
+   'Успеваем на показ.'+(atRisk?' Сохраняем шанс на премию '+rub(r.prize)+'.':'')
+  return note('<b>Показ до '+eta(show)+'. Прибудем в '+eta(end)+'.</b> '+outcome,missed?'warn':'')
+ }
+ const flow=a.stops.map(({o,show,missed,start,end,quality,loss,problem,value,freight,lag,arrival,km},i)=>{
   const name=stores(o.store).name,goods=pr(o.p).name+' · '+plural(o.q)
   const qualityText='Качество '+quality+(loss?' (−'+loss+')':'')
   const timing=(lag?'Оплата в день '+(arrival+lag):'Платят сразу')+' · '+qualityText
   const actions=confirm?flag(eta(end)):group(i?btn('tourUp:'+i,'↑','tour-up',false,'Раньше · '+name):'',btn('tourPick:'+o.id,'×','tour-up',false,'Убрать · '+name))
+  const deadline=!confirm&&o.festival?showNotice({o,show,end,missed}):''
   return card(row('<b>'+Number(i+1)+'. '+name+'</b>',actions),row(small(goods),small(km+' км · '+eta(end))),
-    problem?whyNote(problem)+link('order:'+o.id,'Открыть заказ'):small(timing),confirm?count('За товар',rub(value))+count('За дорогу','−'+rub(freight)):'')
+    problem?whyNote(problem)+link('order:'+o.id,'Открыть заказ'):small(timing),deadline,confirm?count('За товар',rub(value))+count('За дорогу','−'+rub(freight)):'')
  }).join('')
  const map=Roads.chart(a.stops.map(d=>d.o.store),confirm?[]:shops)
  const dashboard=metrics(['Расстояние',a.km+' км'],['Дорога',rub(a.freight)],['В кузове',a.qty+' / '+a.seats])
  const compare=a.saved>0?note('Один рейс дешевле на '+rub(a.saved)+'. По отдельности по той же дороге вышло бы '+rub(a.separate)+'.'):
   a.saved<0?whyNote('По отдельности на '+rub(-a.saved)+' дешевле. Измените порядок остановок.'):''
  const footer=(a.mode==='pool'?'Машина кооператива':'Свой фургон')+' · '+a.minutes+' мин'
- if(confirm)return sheet('Отправляем фургон?','truck',map+dashboard+compare+flow+
+ if(confirm)return sheet(festivalStop?.missed?'Опоздаем на показ':'Отправить рейс?','truck',
+    (festivalStop?showNotice(festivalStop)+(saveShow?btn('tourHint','Переставить остановки и успеть'):''):'')+map+dashboard+compare+flow+
     card(count('Поступит от магазинов',rub(a.revenue)),row('<b>Заработаем</b>',priceText(a.net)),small('За вычетом дороги и себестоимости. Расходы на весь путь спишем при отправке.'))+
     whyNote(a.why),btn('tourEdit','Изменить')+mainBtn('tourGo',kidAction('ride','В путь · '+rub(a.freight)),!!a.why),footer)
  const choices=shops.filter(o=>!ids.includes(o.id)).map(o=>{
@@ -23456,8 +24147,8 @@ function tour({ids,route,confirm=false}){
   return line('p'+o.p,stores(o.store).name,pr(o.p).name+' · '+plural(o.q)+(o.accepted?' · Обещали':''),ok?'tourPick:'+o.id:'order:'+o.id,flag(!ok?'Подготовить':chosen?'Заменить':'+ В рейс',ok?'':'yellow'))
  }).join('')
  const reorder=ids.length===2?row(small('Сначала · '+stores(a.stops[0].o.store).name),link('tourFlip','Поменять местами')):''
- const hint=reordered?line('map',a.why?'Есть подходящий порядок':'Можно сэкономить еще '+rub(a.freight-best.freight),'Проверьте, в какой магазин удобнее заехать первым.','tourHint',flag('Подсказать','yellow')):
-  best&&!a.why?row('<b>Удачный порядок!</b>',flag('Финиш · '+eta(a.end))):''
+ const hint=reordered?line('map',saveShow?'Успеем на показ':a.why?'Есть подходящий порядок':'Можно сэкономить еще '+rub(a.freight-best.freight),saveShow?'Первая остановка '+stores(best.stops[0].o.store).name+'. Дорога обойдется в '+rub(best.freight)+'.':'Проверьте, в какой магазин удобнее заехать первым.','tourHint',flag(saveShow?'Выбрать':'Подсказать','yellow')):
+  best&&!a.why&&!a.misses?row('<b>Удачный порядок!</b>',flag('Финиш в '+eta(a.end))):''
  return sheet('Развозка за один рейс','van',
   map+dashboard+tabs(Object.entries(D.paths).map(([k,b])=>['tourRoad:'+k,b[0]]),'tourRoad:'+route)+
   (ids.length>1?reorder+hint+whyNote(a.why)+(!a.why?compare:''):note('Выберите на карте два магазина или добавьте их из списка. Первым едем к точке 1.'))+
@@ -23524,7 +24215,7 @@ function compareCows(b,coat){
   fields.map(([,key,max,u])=>'<span>'+num(r[key])+u+'<i style="--v:'+Math.round(r[key]/max*100)+'%"></i></span>').join('')+
   '<strong>'+rub(r.cost)+'</strong>','breed-grid'+(b===i?' picked':''),false,r.name+', '+r.yieldL+' л, жирность '+num(r.fat)+'%, корм '+r.feed+' кг, '+rub(r.cost))).join('')+'</div>'+
   small('Показатели за один день в игре. Выберите строку, чтобы познакомиться с породой.')+
-  '<div class="choice-portrait">'+pictureCow(makePortrait(b,coat),'happy')+'<div><b>'+D.breeds[b].name+'</b>'+small(D.breeds[b].about+' '+breedAdvice(b))+btn('coat','Сменить окрас','link')+'</div></div>'+
+  '<div class="choice-portrait">'+pictureCow(makePortrait(b,coat),'happy')+'<div><b>'+D.breeds[b].name+'</b>'+small(D.breeds[b].about+' '+breedAdvice(b))+small('Больше всего любит '+treatCase(D.purchaseInfo(s,b).favorite)+'.')+btn('coat','Сменить окрас','link')+'</div></div>'+
   details('Откуда эта порода?',breedStories[b],small('Удой зависит от ухода, здоровья, питания и погоды. Цифры в таблице относятся к игре.'))
 }
 function yardDoor(){
@@ -23701,6 +24392,7 @@ function productionCoach({p=0,n=1,select=false,forOrder}){
 // Show a small explanation once per topic. Closing it only changes this farm's tutorial state.
 function coachCard(id){
  if(!s?.guide||s.day<2||s.tips.includes('help:'+id)||id==='market'||id==='factory'&&view.forOrder)return ''
+ if(id==='tour'&&view.confirm&&view.ids?.some(i=>orderFor(i)?.festival))return ''
  const hints={
   orders:s.day<4?'Свободный заказ можно пропустить. Если пообещали поставку, проверьте срок. За опоздание есть штраф.':'Сначала выполните обещания. Несколько близких заказов можно объединить в один рейс.',
   warehouse:'Сначала отгружаем партии с коротким сроком. Сегодня последний день? Ищите покупателя до закрытия дня.',
@@ -23796,7 +24488,14 @@ function lessonState(v){
  return v.lesson?{...s,practice:v.lesson.original}:s
 }
 const repeatLesson=v=>!v.curd&&D.adult(s)&&D.attempts(lessonState(v),v.p)>0
-const sampleProblem=v=>v.drill?.task||v.lesson?.question||D.prototypes(s,v.p,v.track)
+function sampleProblem(v){
+ if(v.drill)return v.drill.task
+ if(v.lesson)return v.lesson.question
+ if(v.issued)return v.issued
+ const q=D.prototypes(s,v.p,v.track)
+ if(v.part===3&&!v.curd)v.issued=q
+ return q
+}
 function stageChoices(v,sequence,gap){
  if(gap<0)return sequence
  const other=alternatives[labActions[v.p][gap]].slice(0,2)
@@ -23805,7 +24504,10 @@ function stageChoices(v,sequence,gap){
 }
 const lessonMethods={first:'С первого раза',guided:'С подсказкой',retry:'После ошибки',review:'После разбора',skipped:'Сразу к образцам'}
 function lessonRecord(r){
- return lessonMethods[r.method]+'. '+(r.right?'Верная проба с первого раза.':r.corrected?'Проба исправлена после разбора.':'Первая проба не подошла.')+' Лучшая оценка '+r.score+' из 100.'
+ const outcome=r.method==='first'?'С первого раза вы выбрали подходящий образец.':
+  r.method==='review'?(r.corrected?'После разбора вы выбрали подходящий образец.':'После разбора можно изменить выбор.'):
+  lessonMethods[r.method]+'. '+(r.right?'Сразу выбрали подходящий образец.':r.corrected?'Проба исправлена после разбора.':'Первая проба не подошла.')
+ return outcome+' Лучшая оценка '+r.score+' из 100.'+(r.mastered?' ★ Новый пример решен самостоятельно.':'')
 }
 function lessonHistory(p){
  const rows=(s.practice?.log||[]).filter(r=>r.p===p).reverse()
@@ -23939,7 +24641,9 @@ function workshop(v){
   }).join('')
   if(v.drill){
    const checked=v.drill.checked
-   const display=checked?note((sample===proto.expected?'Верно. ':'Проверьте расчет. ')+proto.reason+' Подходит '+sampleLetter(proto,proto.expected)+'.',sample===proto.expected?'':'warn'):small(proto.terms)
+   const record=s.practice?.log?.find(r=>r.p===p&&r.visit===v.lesson?.visit)
+   const badge=record?.mastered?' ★ Новый пример решен самостоятельно.':record?.drills===v.drill.n?' Для отметки мастерства решите новый пример без разбора.':''
+   const display=checked?note((sample===proto.expected?'Верно. ':'Проверьте расчет. ')+proto.reason+' Подходит ' +sampleLetter(proto,proto.expected)+'.'+badge,sample===proto.expected?'':'warn'):small(proto.terms)
    return sheet('Еще один расчет','lab',tip(proto.brief)+'<div class="food-options samples">'+samples+'</div>'+display,
     btn('back','К результату')+(checked?mainBtn('labDrill','Новая задача'):mainBtn('drillCheck','Проверить',sample<0)),'Та же задача с другими условиями')
   }
@@ -23960,6 +24664,7 @@ function workshop(v){
    (v.lastRating!==undefined?small(safe(v.lastMix||'')+' За смешивание '+v.lastRating+' из 100. Учитываем лучшую оценку '+score+'.'):'')+
    studyTerms(result,score)+
    (a.why?note(a.why+'. Можно закончить задание бесплатно.','warn'):'')+
+   (log&&log.method!=='first'&&!log.mastered&&D.adult(s)?small('Для отметки мастерства решите еще один пример с первой попытки. Это бесплатно и на исследование не влияет.'):'')+
    (a.why?'':btn('labFree','Завершить без оплаты'))+(D.adult(s)?btn('labDrill','Еще раз с другими числами')+btn('labAgain','Новая задача по продукту'):'')+
    small('Плата за исследование и выпуск ящиков считаются отдельно.')
   if(!D.edition(s,p)?.current&&!s.research)body+=line('lab','Составить свой рецепт','Можно выбрать отдельную серию для покупателя.','kitchen:'+p,flag('На кухню'))
@@ -23980,7 +24685,7 @@ function studyTerms(q,score){
 }
 function labReceipt(v){
  const q=D.studyResult(s,v.p,v.track,v.score)
- return sheet('Запустить исследование?','lab',hero('p'+v.p,'Оценка '+v.score+' из 100',article(v.p),'Смешивание завершено. Деньги и молоко пока на ферме.')+
+ return sheet('Запустить исследование?','lab',hero('p'+v.p,'Оценка '+v.score+' из 100',article(v.p),(v.lastMix?safe(v.lastMix)+' ':'')+'Деньги и молоко пока на ферме.')+
   studyTerms(q,v.score)+whyNote(q.why),
   btn('back','Отмена')+mainBtn('approveStudy','Запустить за '+rub(q.fee),!!q.why))
 }
@@ -23988,7 +24693,7 @@ function confirmStudy(v,approved=false){
  const {p,track,score,sample,taste}=v
  if(!approved&&checkReserve('research',[p,track,score,sample],()=>confirmStudy(v,true)))return
  if(D.research(s,p,track,score,sample,!!v.lesson)){
-  if(taste!==undefined&&!v.tasteSaved)D.finishTasting(s,taste)
+  if(taste!==undefined&&!v.tasteSaved)D.finishTasting(s,taste,v.blend)
   s.minis={...s.minis,lab:Math.max(score,s.minis?.lab||0)}
   persist();hud();sound('success')
   if(historyStack.at(-1)?.id==='lab')historyStack.pop()
@@ -24001,14 +24706,18 @@ function workshopAction(id,i,b){
  const scenario=useCase(v)?D.situation(lessonState(v),v.p):null,known=repeatLesson(v)
  const q=sampleProblem(v)
  if(id==='labDrill'&&D.adult(s)&&v.lesson&&(v.part===4||v.drill?.checked)){
-  const n=(v.drill?.n||0)+1
+  const r=s.practice?.log?.find(r=>r.p===v.p&&r.visit===v.lesson.visit)
+  const n=Math.min(9999999,Math.max(v.drill?.n||0,r?.drills||0)+1)
   const task=D.sameRule(s,v.p,v.track,v.lesson.question,n)
   if(!v.drill)historyStack.push({...v})
   return show('workshop',{...v,part:3,sample:-1,drill:{n,task,checked:false}},true)
  }
  if(v.drill){
   if(id==='tasteTest'&&[0,1].includes(i))return update({sample:i,drill:{...v.drill,checked:false}})
-  if(id==='drillCheck'&&v.sample>=0)return update({drill:{...v.drill,checked:true}})
+  if(id==='drillCheck'&&v.sample>=0){
+   if(D.markPractice(s,v))vault.save(currentSlot,s)
+   return update({drill:{...v.drill,checked:true}})
+  }
   return
  }
  if(id==='labSkip'&&known&&v.part<2)return update({part:3,found:true,done:3,hint:'',skipped:true},false)
@@ -24144,7 +24853,7 @@ function tasting(){
   row('<b>Отзывы · '+tried+' из '+D.products.length+'</b>',flag('★ '+gold+' из '+D.products.length,'yellow'))+
   reminder+'<div class="taste-pages">'+group+'</div>'+
   card(line('p'+p,t.name,t.brand,'',flag(review?review.quality+' / 100':label,excellent?'yellow':''),'taste-selected'),
-   review?'<h2>'+label+'</h2>'+small('«'+shopNotes[p]+'»'):'',active,why?small(why):'',
+   review?'<h2>'+label+'</h2>'+small('«'+shopNotes[p]+'»'):'',active,why?small(why):q.tip?small(q.tip):'',
    grade?small(goal)+(stock?small(stock+improve):''):'',!q.why?note('«Добрая лавка» готова купить ящик за '+rub(q.unit)+'. Заберут сами. За пропуск штрафа нет. Можно позвать один раз за день.'):'')+
   details('Как собрать коллекцию',small('Нажмите на любую упаковку. Сперва откройте рецепт в лаборатории. Первый отзыв запишем после доставки. Если оценка ниже 92, через три дня можно показать улучшенную партию.'),
    small('За золото на всех двенадцати карточках в профиле появится награда «Золотая ложка».'))+
@@ -25301,9 +26010,13 @@ function powerAction(id,value){
 }
 function deadlineNote(w){
  if(!w)return ''
+ const f=w.show
+ const extra=!f?'':note('<b>Показ до '+eta(f.deadline)+'.</b> '+(f.onTime?'По подходящему маршруту приедем в '+eta(f.actual)+'.':
+  f.earliest>=f.deadline?'Даже с быстрой погрузкой приедем не раньше '+eta(f.earliest)+'. Отметки за показ не будет.':
+  f.actual?'Сейчас приедем в '+eta(f.actual)+'. Попробуйте ускорить погрузку или начать розлив раньше.':'Пока нет подходящего рейса. Проверьте партию и время выезда.'),f.onTime?'':'warn')
  const line=w.needed?'Начать розлив не позже '+eta(w.latest)+'. ':'Повторный выпуск не нужен. '
  const arrival=w.slack<0?'Опоздание на '+(-w.slack)+' мин.':'После рейса в запасе '+w.slack+' мин.'
- return note('<b>'+stores(w.store).name+', '+dayText(w.until).toLowerCase()+' до 22:00.</b> '+line+
+ return extra+note('<b>'+stores(w.store).name+', '+dayText(w.until).toLowerCase()+' до 22:00.</b> '+line+
   (w.trial?'Самовывоз. ':'Наемная машина по шоссе. ')+arrival+
   (w.why?' Расчет по времени. '+w.why:'')+(w.until>s.day?' На завтра это прогноз.':''),w.slack<0?'warn':'')
 }
@@ -25325,9 +26038,9 @@ function powerPage({later=false,key,p,n,select,wait,forOrder,example}){
  }).join('')
  const times=later?[0,180,300,480,600,765]:D.gridTimes(s)
  const waiting=wait&&!later&&D.gridAhead(s,key,p,n,select,wait,forOrder)
- const cheap=!later&&!waiting&&D.cheaperSlot(s,key,p,n,select)
+ const cheap=!later&&!waiting&&D.cheaperSlot(s,key,p,n,select,forOrder)
  const offer=cheap?line('sun',formatTime(cheap.minute)+' · на '+rub(cheap.save)+' дешевле',
-  'Розлив за '+num(cheap.fee)+' вместо '+num(a.fee)+' ₽. На складе к '+eta(cheap.finish)+'.',
+  'Розлив за '+num(cheap.fee)+' вместо '+num(a.fee)+' ₽. На складе к '+eta(cheap.finish)+'.'+(cheap.show?' К показу приедем в '+eta(cheap.show.actual)+'.':''),
   'gridSelect:'+cheap.minute,flag('Сравнить'),'power-offer'):''
  const current=!!locked&&!later
  const extra=waiting?waiting.grid.fee-a.fee:0
@@ -26178,6 +26891,7 @@ function juniorShop(breed,coat,name){
   '<div class="fair-list">'+cards+'</div>'+
   small(breedAdvice(breed))+(selected.why?whyNote(selected.why):row('<b>'+r.name+'</b>','<b>Останется '+rub(left)+'</b>'))+
   metrics(['Молоко',r.yieldL+' л'],['Жирность',num(r.fat)+'%'],['Корм',r.feed+' кг'])+
+  small('Любимое угощение '+treatCase(selected.favorite)+'.')+
   (!selected.why?small('На все стадо нужно '+food+' кг корма. В запасе '+num(s.feed)+' кг.'):'')+
   nicknameInput(name)+row(btn('coat','Другой окрас'),link('fullDetails','Сравнить породы')),
   btn('close','К карте')+(space?mainBtn('purchase',icon('heart')+' Купить · '+rub(selected.price),!!selected.why):
@@ -27536,6 +28250,33 @@ function difficultyPage(){
   card(toggleRow('guide','Советы Ани',s.guide),toggleRow('spotlight','Подсвечивать шаги',D.pointsOut(s)),toggleRow('narrate','Читать подсказки автоматически',D.narrates(s)))+
   btn('changeMode','Сравнить режимы фермы'),mainBtn('back','Готово'))
 }
+// Live, read-only tariff comparison on the next batch, including the
+// production queue. A locked tariff is never quoted as switchable.
+function nearestBatch(state){
+ const o=state.orders.filter(x=>state.recipes.includes(x.p)&&D.cover(state,x).missing)
+  .sort((a,b)=>Number(b.accepted)-Number(a.accepted)||a.until-b.until)[0]
+ const p=o?.p??0,n=o?D.cover(state,o).missing:1
+ const select=!!o&&D.plan(state,p,n).quality<D.standard(o)
+ return {o,p,n,select}
+}
+function expertExample(state,action=false){
+ if(!D.expert(state))return ''
+ const {o,p,n,select}=nearestBatch(state)
+ const base=D.tariffInfo(state,'flat',p,n,select),locked=state.today.made>0
+ const key=state.today.grid||'flat'
+ const offer=locked?D.tariffInfo(state,key,p,n,select):D.tariffs.filter(k=>k!=='flat').map(k=>D.tariffInfo(state,k,p,n,select)).filter(a=>!a.why).sort((a,b)=>a.fee-b.fee)[0]
+ const diff=base.fee-offer.fee
+ const desc=locked?'До вечера действует тариф "'+gridNames[key]+'". Розлив обойдется в '+rub(offer.fee)+'.':
+  'Фиксированная цена '+rub(base.fee)+', по тарифу "'+gridNames[offer.key]+'" '+rub(offer.fee)+'. '+
+  (diff?'Экономия по тарифу "'+gridNames[diff>0?offer.key:'flat']+'" составит '+rub(Math.abs(diff))+'.':'Цены совпадают. Проверьте другое время.')
+ return card('<b>Ближайшая партия</b>',small(safe(pr(p).name)+', '+plural(n)+(o?' для магазина "'+stores(o.store).name+'"':'')+'. Расчет на '+formatTime(base.minute)+'. '+desc),
+  action?btn('expertBatch','Сравнить на моей ферме'):'',action?clubDoor(state):small('В целях сезона можно открыть постоянного покупателя. Участие добровольное.'))
+}
+function openExpertBatch(){
+ if(!D.expert(s))return
+ const {o,p,n,select}=nearestBatch(s)
+ return show('power',{key:s.today.grid||'flat',p,n,forOrder:o?.id,select})
+}
 function changeMode(){
  const mode=D.expert(s)?'classic':'expert',next=D.changeStyle(s,mode),free=vault.records.findIndex(v=>!v)
  const locked=vault.blocked(currentSlot),name=playName(next)
@@ -27547,6 +28288,7 @@ function changeMode(){
    small(activitySummary(next)+' Оба уровня можно менять отдельно.'),
    s.today.made?small('Сегодняшний тариф закреплен до вечера. Оплаченные партии сохранят свою цену.'):'',
    mode==='classic'&&s.nextGrid?small('Завтра действует обычная цена. Если вернетесь в режим Эксперт сегодня, вернем выбранный тариф на завтра.'):'')+
+  expertExample(next)+
   (free>=0?btn('moveMode:copy:'+mode,'Начать на копии в месте № '+(free+1)):note('Все места заняты. Скачайте текущую ферму или смените режим здесь. Другие хозяйства останутся на месте.','warn'))+
   (locked?recoveryTools(currentSlot):small(vault.records[currentSlot]?.returnPoint?'В точке возврата останется день '+vault.records[currentSlot].returnPoint.day+', до первой смены режима. Ежедневный резерв сохранится.':'Перед первой сменой режима сохраним точку возврата в разделе "Мои хозяйства". Ежедневный резерв останется.'))+
   (locked?'':btn('download:'+currentSlot,'Скачать ферму до перехода')),
@@ -27682,7 +28424,7 @@ function careSummary(a,team,quick){
  const title=D.junior(s)?'Кому поможем сами?':'За какой коровой поухаживать лично?'
  return hint+extra+(D.careMastery(s)&&several&&!team.why?
   card('<b>'+title+'</b>',comparison?small(comparison):'',
-   quick?btn('mini:milk:0','Проверить аппарат. До '+quick.qty+' л')+small('Три импульса для всего стада. Молоковоз в пути 14 мин. На время дойки часы остановятся.'):''):'')
+   quick?btn('mini:milk:0','Проверить аппарат. До '+quick.qty+' л')+small('Аппарат даст минимум '+quick.guaranteed+' л. За три точных импульса получите 5 очков опыта'+(quick.qty>quick.guaranteed?' и еще '+(quick.qty-quick.guaranteed)+' л.':quick.excess?'. Для прибавки мало места в танке.':'. Литров будет столько же.')+' Молоковоз в пути 14 мин.'):''):'')
 }
 function milkRoom(c,base){
  const best=D.milkInfo(s,c.id,100,6)
@@ -28000,9 +28742,57 @@ function inviteDoor(){
 function nextVictory(){
  return inviteDoor()||(D.courseUnlocked(s)?line('truck',s.direction?'Цель сезона':'Выбрать специализацию',s.direction?courseTask(s.direction.key):'Попробуйте дальние рейсы или маленькие партии для разных магазинов.','seasonGoals'):seasonDoor())
 }
+function clubDoor(state=s){
+ if(!D.hasClub(state))return ''
+ const a=D.clubPlan(state)
+ const available=Object.keys(state.regulars||{}).filter(k=>!D.regularOffer(state,k,state.recipes[0])?.why)
+ const desc=available.length?'Можно выбрать продукт для заказа. '+available.map(k=>stores(D.clubRules[k].store).name).join(', ')+'.':
+  a?a.name+'. Зачтено '+a.marks.length+' из '+a.goal+'. '+(a.today?'Зачтем вечером, если условия сохранятся.':a.reason):
+  state.club?'Пауза до вашего решения. Отметки сохранены.':state.regulars?'Узнайте дату следующего заказа или выберите новую цель.':'Выберите цель на сезон и откройте постоянного покупателя.'
+ return line('trophy','Постоянные покупатели',desc,'clubPage',flag('К целям'))
+}
+function clubPage({offer,product}){
+ if(!D.hasClub(s))return seasonGoals()
+ const a=D.clubPlan(s),p=s.recipes.includes(product)?product:defaultProduct()
+ const regular=offer&&D.regularOffer(s,offer,p)
+ if(regular){
+  const {store,grade,unit,q,why}=regular
+  return sheet(stores(store).name,'market',
+   note('Выберите продукт на эту неделю. Магазин купит '+plural(q)+' с качеством от '+grade+' и прибавит '+D.regularBonus+'% к своей базовой цене.')+
+   '<div class="club-products">'+s.recipes.map(i=>btn('callProduct:'+i,img('p'+i,'')+'<span>'+safe(pr(i).name)+'</span>',i===p?'primary':'quiet',false,pr(i).name+(i===p?', выбрано':''))).join('')+'</div>'+
+   card(count('За ящик',rub(unit)),count('Вся партия',rub(q*unit)),
+    small('Заказ доступен до 21:59 завтра. Пока вы не обещали доставку, штрафа нет. Новый заказ у этого магазина можно открыть со следующей недели.'),
+    whyNote(why)),btn('clubBack','К целям')+mainBtn('callRegular:'+offer,'Открыть заказ на '+rub(q*unit),!!why))
+ }
+ const list=Object.entries(D.clubRules).map(([key,r])=>{
+  const plan=D.clubPlan(s,key),earned=s.regulars?.[key],shop=stores(r.store).name
+  const call=earned&&D.regularOffer(s,key,p)
+  return card(row('<h3>'+r.name+'</h3>',flag(plan.marks.length+' из '+r.goal,plan.active?'yellow':'')),
+   track(100*plan.marks.length/r.goal),small(r.rule),
+   small((earned?'Магазин "':'Откроется магазин "')+shop+'". Раз в неделю выбирайте продукт для заказа. Магазин купит '+plural(r.q)+' с качеством от '+r.grade+' и доплатит '+D.regularBonus+'% к своей базовой цене.'),
+   count('Дни сезона',plan.start+'–'+plan.until),
+   plan.active?note(plan.today?'Пока день идет в зачет. Проверим условия при закрытии.':plan.reason):'',
+   plan.marks.length?small((plan.marks.length===1?'Зачтен день ':'Зачтены дни ')+plan.marks.join(', ')+'.'):'',
+   earned?line('market',shop,call.why||'Выбрать продукт для заказа',call.why?'':'clubCall:'+key,flag('Побед '+earned)):'',
+   plan.active&&!plan.won?group(btn('selectClub:off','Пауза'),btn(key==='care'?'farm':key==='pair'?'tour':'orders',key==='care'?'К стаду':key==='pair'?'Развозка':'Заказы')):
+    plan.won?'':plan.lock?small(plan.lock):btn('selectClub:'+key,a?'Сменить цель':'Выбрать цель'))
+ })
+ return sheet('Постоянные покупатели','trophy',note('Участие добровольное. Вечером проверяем одну выбранную цель. Смена цели и пауза сохраняют отметки до конца сезона. За пропуск нет штрафа. Открытые магазины останутся с вами.')+
+  list.join(''),btn('back','Назад')+mainBtn('close','К игре'))
+}
+function clubAction(id,a){
+ if(view.id!=='clubPage')return
+ if(id==='selectClub'&&D.chooseClub(s,a))return refresh(a==='off'?'Отметки сохранены.':D.clubRules[a].name+'. Цель выбрана.','trophy')
+ if(id==='clubBack')return update({offer:null},false)
+ if(id==='clubCall'&&s.regulars?.[a])return update({offer:a,product:defaultProduct()},false)
+ if(id==='callProduct'&&s.recipes.includes(Number(a)))return update({product:Number(a)})
+ if(id==='callRegular'&&view.offer===a&&D.callRegular(s,a,view.product)){
+  persist();hud();return show('order',{orderId:s.focusOrder},true)
+ }
+}
 function seasonGoals(){
  const a=s.souvenir
- return sheet('Цели фермы','trophy',festivalPanel()+inviteDoor()+courseCard()+
+ return sheet('Цели фермы','trophy',festivalPanel()+inviteDoor()+clubDoor()+courseCard()+
   (s.day%14===0?seasonCard(true):'')+seasonCard()+seasonRecap()+
   (s.distinctions?metrics(...Object.entries(s.distinctions).map(([key,n])=>[D.courses[key].name,n])):'')+
   (a?line('trophy','Благодарности магазинов. Всего '+a.count,stores(a.store).name+', день '+a.day+'. '+pr(a.p).name+', качество '+a.grade+'.','buyers'):'')+
@@ -28014,6 +28804,7 @@ function seasonNews(){
  const open=D.courseUnlocked(s)&&!s.direction
  return (s.festival||D.hasFestival(s)&&first?line('trophy','Фестиваль долины',s.festival?D.festivals[s.festival.key].name+'. Зачтено поставок '+s.festival.marks.length+'.':'Выберите одну из четырех программ для опытной фермы.','seasonGoals',flag('Показать')):'')+
   (first?seasonRecap()+seasonDoor():'')+
+  (s.club||first||s.regulars&&s.day%7===1?clubDoor():'')+
   (s.invitation?.day===s.day?inviteDoor():'')+
   (open&&(first||s.day%7===1||s.masterDay===s.day-1)?line('trophy','Специализация на сезон','Дальние рейсы или свежие партии для разных магазинов.','seasonGoals',flag('Выбрать')):'')+
   (s.rematch?.day+7===s.day?weekComparison():'')+
@@ -28181,7 +28972,7 @@ function waitSummary(q,compact=false){
 /* game.js */
 // Browser controller. Only this layer connects player input and the simulation clock.
 'use strict'
-const pages={receipt,seasonGoals,repeatWeek,reassign,splitPage,labReceipt,difficulty:difficultyPage,changeMode,reloadNotice,excursion,fieldBook:pathBookPage,riddle:riddlePage,sampleOffer:pickupPage,discoveries:discoveryPage,kitchen:kitchenPage,power:powerPage,book,parents,stickers,styles,intro,tinyPick,cupPlan,tasting,roadmap,workshop,eveChoice,yard,surplus,neighborsPage,weekResult,tour,ride,cherry,buyers,showcase,reviewPlan,team,outing,showWinner,textFarm,lineView,about,river:riverPage,village,slots,confirmSlot,restore,setup,firstCow,legacy,shop,farm,cow:cowPage,skills,renameCow:renamePage,
+const pages={receipt,sharedCare,clubPage,seasonGoals,repeatWeek,reassign,splitPage,labReceipt,difficulty:difficultyPage,changeMode,reloadNotice,excursion,fieldBook:pathBookPage,riddle:riddlePage,sampleOffer:pickupPage,discoveries:discoveryPage,kitchen:kitchenPage,power:powerPage,book,parents,stickers,styles,intro,tinyPick,cupPlan,tasting,roadmap,workshop,eveChoice,yard,surplus,neighborsPage,weekResult,tour,ride,cherry,buyers,showcase,reviewPlan,team,outing,showWinner,textFarm,lineView,about,river:riverPage,village,slots,confirmSlot,restore,setup,firstCow,legacy,shop,farm,cow:cowPage,skills,renameCow:renamePage,
  field,mill:millPage,upgrades,build:buildPage,factory,warehouse,lot:lotPage,lab:labPage,staff:staffPage,buy:supplies,
  orders,order:orderPage,logistics,garage,planner,market,competition,cup,spot,fair,contract:contractPage,negotiate,
  mini:miniPage,result:resultPage,weather:weatherPage,event:eventPage,end:endPage,morning,finance,loan,profile,journal,manual,settings,map:directory}
@@ -28396,6 +29187,7 @@ function act(action){
    return render(true)
   }
   return
+ case 'expertBatch':return openExpertBatch()
  case 'tryGrid':return gridExample(k)
  case 'skipGrid':return gridExample(0)
  case 'firstBarn':
@@ -28653,8 +29445,10 @@ function act(action){
  case 'orderRoute':return show('order',{orderId:k,route:b})
  case 'batch':return show('factory',{p:k,n:Number(b)})
  case 'buyPlan':return show('planner',{allowBuy:true})
+ case 'careDecision':return careDecision(a)
  case 'dinner':return quickFeed()
  case 'prepTomorrow':case 'buyTomorrow':return tomorrowAction(id==='buyTomorrow')
+ case 'selectClub':case 'clubCall':case 'callProduct':case 'callRegular':case 'clubBack':return clubAction(id,a)
  case 'festivalEnter':case 'festivalOrder':case 'festivalChoose':case 'pickBonus':case 'claimInvite':case 'chooseCourse':case 'startRematch':case 'saveRematch':return goalsAction(id,a,b)
  case 'weekGoal':
   if(Routes.chooseGoal(s,a)){persist();hud();if(view.id==='planner')return update({});return show('planner')}
@@ -28667,7 +29461,11 @@ function act(action){
  }
  case 'runShift':D.auto(s);persist();hud();closePanel();toast(D.shiftReason(s),'journal');return
  case 'staffing':
-  if(D.employ(s,k)){D.auto(s);refresh(s.staff[k]?'Смена началась.':'Смена закончена.','journal')}return
+  if(D.employ(s,k)){D.auto(s);refresh(s.staff[k]?s.today.minutes>=795?'Выйдет завтра в 08:00.':'Смена началась.':'Смена закончена.','journal')}return
+ case 'feedLimit':{
+  if(s.staff[3])s.budget=Math.max(s.budget,D.feedBudget(s).budget)
+  refresh('Лимит на корм '+rub(s.budget),'hay');return
+ }
  case 'budget':s.budget=D.clamp(s.budget+k,0,20000);refresh();return
  case 'vendor':return update({vendor:k,n:Math.max(1,Math.min(n,D.supply(s,k,view.kind).max))})
  case 'purchaseSupply':{

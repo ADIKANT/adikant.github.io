@@ -81,6 +81,10 @@ function validate(s){
  ensure(num(s.today.minutes,0,839)&&[0,1,3].includes(s.speed)&&range(s.feedIdx,.3,2)&&range(s.rawIdx,.3,2))
  ensure(num(s.budget,0,20000)&&num(s.seasonGoal,1)&&num(s.base,-1e12)&&num(s.streak)&&num(s.bestStreak))
  if(s.recentRhythm!==undefined)ensure(D.validRhythm(s.recentRhythm,6))
+ if(s.today.calibration!==undefined){
+  const a=s.today.calibration
+  ensure(a&&num(a.litres,0,s.today.litres)&&num(a.bonus,0,a.litres)&&num(a.xp,0,5*s.nextCow))
+ }
  if(s.checkRhythm!==undefined)ensure(D.validRhythm(s.checkRhythm,3))
  if(s.helpDebt!==undefined||s.priorDebt!==undefined){
   ensure(num(s.helpDebt,0,s.loan)&&num(s.priorDebt,0,s.loan-s.helpDebt)&&D.debtProfile(s).principal<=30000)
@@ -104,6 +108,23 @@ function validate(s){
  }
  const score=v=>v&&num(v.rank,0,5)&&num(v.profit,-1e12)&&num(v.qty)
  for(const key of ['bonusGoal','nextBonus'])if(s[key]!==undefined)ensure(Object.hasOwn(D.stretch,s[key]))
+ if(s.pasture!==undefined)ensure(D.adult(s)&&s.pasture&&num(s.pasture.since,2,s.day)&&!s.movingCow&&
+  (s.pasture.back===undefined||s.pasture.back===s.day+1))
+ if(s.club!==undefined){
+  const c=s.club,keys=Object.keys(D.clubRules)
+  ensure(D.adult(s)&&c&&num(c.start,1,s.day+14)&&D.seasonStart(c.start)===c.start&&c.until===c.start+13&&c.until>=s.day&&
+   (c.active===''||keys.includes(c.active))&&c.marks&&Object.keys(c.marks).length===keys.length)
+  const all=[]
+  for(const k of keys){
+   const rows=c.marks[k]
+   ensure(arr(rows,D.clubRules[k].goal)&&rows.every((d,i)=>num(d,c.start,s.day-1)&&(!i||d>rows[i-1])))
+   if(rows.length===D.clubRules[k].goal)ensure(!!s.regulars?.[k])
+   all.push(...rows)
+  }
+  ensure(unique(all))
+ }
+ if(s.regulars!==undefined)ensure(D.adult(s)&&s.regulars&&!Array.isArray(s.regulars)&&Object.entries(s.regulars).every(([k,n])=>Object.hasOwn(D.clubRules,k)&&num(n,1)))
+ if(s.calls!==undefined)ensure(s.calls&&!Array.isArray(s.calls)&&Object.entries(s.calls).every(([k,d])=>Object.hasOwn(D.clubRules,k)&&s.regulars?.[k]&&num(d,1,s.day)&&d%7===1))
  if(s.seasonResult!==undefined){
   const a=s.seasonResult
   ensure(a&&num(a.start,1,s.day)&&num(a.sent)&&num(a.goal,1)&&num(a.next,1)&&num(a.base)&&num(a.extra)&&num(a.grade)&&num(a.fineCases)&&num(a.growth))
@@ -148,8 +169,10 @@ function validate(s){
  if(s.practice!==undefined){
   const a=s.practice
   if(a?.recent!==undefined)ensure(arr(a.recent,3)&&unique(a.recent)&&a.recent.every(v=>D.exercises.includes(v)))
+  if(a?.blend!==undefined)ensure(['precise','range'].includes(a.blend))
   if(a?.log!==undefined)ensure(arr(a.log,24)&&a.log.every(r=>r&&pid(r.p)&&num(r.day,1,s.day)&&num(r.visit,1,9999999)&&
    D.problemIds.includes(r.aim)&&['first','retry','guided','review','skipped'].includes(r.method)&&
+   (r.drills===undefined||num(r.drills,1,9999999))&&(r.mastered===undefined||r.mastered===true&&!!r.drills)&&
    typeof r.right==='boolean'&&typeof r.corrected==='boolean'&&num(r.score,0,100)))
   if(a?.step!==undefined)ensure(num(a.step,0,4))
   if(a?.places!==undefined)ensure(arr(a.places,2)&&a.places.every(v=>num(v,0,2)))
@@ -173,6 +196,8 @@ function validate(s){
   ensure(num(a.n,0,['milk','fill'].includes(a.page)?2:0)&&s.today.minutes===D.tinyTimes[D.tinyPages.indexOf(a.page)])
   if(a.lastPuzzle!==undefined)ensure(D.riddleKeys.includes(a.lastPuzzle))
   if(a.puzzles!==undefined)ensure(a.page==='star'&&num(a.puzzles,0,99999999))
+  if(a.ears!==undefined)ensure(a.puzzles>0&&num(a.ears,1,Math.ceil(a.puzzles/2)))
+  if(a.prior!==undefined)ensure(a.puzzles>0&&D.riddleKeys.includes(a.prior))
   if(a.road!==undefined)ensure(num(a.road,0,2))
   ensure(a.n===0?a.touched===undefined:num(a.touched,1,6)&&[1,2,4].filter(v=>v&a.touched).length===a.n)
   ensure(a.page!=='berry'||a.p!==0)
@@ -275,6 +300,8 @@ function validate(s){
    ensure(D.sellers[+i]?.kinds.includes(kind)&&key===Number(i)+'_'+kind&&num(n,1,48))
   }
  }
+ if(s.today.startsTomorrow!==undefined)ensure(s.today.minutes>=795&&arr(s.today.startsTomorrow,4)&&unique(s.today.startsTomorrow)&&
+  s.today.startsTomorrow.every(i=>num(i,0,3)&&s.staff[i]&&!s.today.worked?.includes(i)))
  if(s.today.worked!==undefined)ensure(arr(s.today.worked,4)&&s.today.worked.every(i=>num(i,0,3))&&unique(s.today.worked))
  if(s.walk!==undefined)ensure(s.walk&&num(s.walk.day,1,s.day)&&D.cow(s,s.walk.id)&&num(s.walk.place,0,2)&&(s.walk.xp===undefined||[4,6,8].includes(s.walk.xp)))
  if(s.showAward!==undefined)ensure(s.showAward&&num(s.showAward.day,1,s.day)&&D.cow(s,s.showAward.id)?.ribbon&&[320,1100].includes(s.showAward.prize))
@@ -355,6 +382,11 @@ function validate(s){
   ensure(o.lag===undefined||num(o.lag,0,2))
   ensure(o.standard===undefined||num(o.standard,0,100))
   ensure(o.grade===undefined||num(o.grade,0,100))
+  if(o.regular!==undefined){
+   const r=D.clubRules[o.regular]
+   ensure(Object.hasOwn(D.clubRules,o.regular)&&o.personal&&s.regulars?.[o.regular]&&o.q===r.q&&o.store===r.store&&o.standard===r.grade)
+  }
+  if(o.clubDay!==undefined)ensure((o.clubDay===''||Object.hasOwn(D.clubRules,o.clubDay))&&num(o.arrived,0,s.today.minutes)&&num(o.departure,1,s.seq-1))
   for(const field of ['full','pressure','move'])ensure(o[field]===undefined||num(o[field],-100,100))
   if(o.festival!==undefined)ensure(Object.hasOwn(D.festivals,o.festival)&&!o.accepted&&o.q===D.festivals[o.festival].q&&o.standard===D.festivals[o.festival].grade)
   if(o.shelf!==undefined)ensure(num(o.shelf,15,s.day)&&o.accepted&&num(o.stop,o.shelf,o.shelf+6)&&o.standard!==undefined)
@@ -462,7 +494,7 @@ function validate(s){
  ensure(arr(s.log,240)&&arr(s.history,30)&&arr(s.journal,70))
  for(const a of s.log)ensure(num(a.amount,-1e12)&&str(a.name)&&num(a.day,1))
  for(const r of s.history)if(r.power!==undefined)ensure(r.power&&D.tariffs.includes(r.power.grid)&&num(r.power.delta,-1000000,1000000))
- for(const r of s.history)ensure((r.fineCases===undefined||num(r.fineCases))&&(r.rainEnd===undefined||range(r.rainEnd,0,1))&&num(r.day,1)&&num(r.profit,-1e12)&&arr(r.quotes,size)&&r.quotes.every(x=>num(x)))
+ for(const r of s.history)ensure((r.care===undefined||['home','missed','shared'].includes(r.care))&&(r.fineCases===undefined||num(r.fineCases))&&(r.rainEnd===undefined||range(r.rainEnd,0,1))&&num(r.day,1)&&num(r.profit,-1e12)&&arr(r.quotes,size)&&r.quotes.every(x=>num(x)))
  for(const a of s.journal){
   ensure(str(a.text,300)&&str(a.pic)&&/^[\w-]+$/.test(a.pic)&&num(a.day,1))
   if(a.target!==undefined){

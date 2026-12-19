@@ -91,9 +91,13 @@ function powerAction(id,value){
 }
 function deadlineNote(w){
  if(!w)return ''
+ const f=w.show
+ const extra=!f?'':note('<b>Показ до '+eta(f.deadline)+'.</b> '+(f.onTime?'По подходящему маршруту приедем в '+eta(f.actual)+'.':
+  f.earliest>=f.deadline?'Даже с быстрой погрузкой приедем не раньше '+eta(f.earliest)+'. Отметки за показ не будет.':
+  f.actual?'Сейчас приедем в '+eta(f.actual)+'. Попробуйте ускорить погрузку или начать розлив раньше.':'Пока нет подходящего рейса. Проверьте партию и время выезда.'),f.onTime?'':'warn')
  const line=w.needed?'Начать розлив не позже '+eta(w.latest)+'. ':'Повторный выпуск не нужен. '
  const arrival=w.slack<0?'Опоздание на '+(-w.slack)+' мин.':'После рейса в запасе '+w.slack+' мин.'
- return note('<b>'+stores(w.store).name+', '+dayText(w.until).toLowerCase()+' до 22:00.</b> '+line+
+ return extra+note('<b>'+stores(w.store).name+', '+dayText(w.until).toLowerCase()+' до 22:00.</b> '+line+
   (w.trial?'Самовывоз. ':'Наемная машина по шоссе. ')+arrival+
   (w.why?' Расчет по времени. '+w.why:'')+(w.until>s.day?' На завтра это прогноз.':''),w.slack<0?'warn':'')
 }
@@ -115,9 +119,9 @@ function powerPage({later=false,key,p,n,select,wait,forOrder,example}){
  }).join('')
  const times=later?[0,180,300,480,600,765]:D.gridTimes(s)
  const waiting=wait&&!later&&D.gridAhead(s,key,p,n,select,wait,forOrder)
- const cheap=!later&&!waiting&&D.cheaperSlot(s,key,p,n,select)
+ const cheap=!later&&!waiting&&D.cheaperSlot(s,key,p,n,select,forOrder)
  const offer=cheap?line('sun',formatTime(cheap.minute)+' · на '+rub(cheap.save)+' дешевле',
-  'Розлив за '+num(cheap.fee)+' вместо '+num(a.fee)+' ₽. На складе к '+eta(cheap.finish)+'.',
+  'Розлив за '+num(cheap.fee)+' вместо '+num(a.fee)+' ₽. На складе к '+eta(cheap.finish)+'.'+(cheap.show?' К показу приедем в '+eta(cheap.show.actual)+'.':''),
   'gridSelect:'+cheap.minute,flag('Сравнить'),'power-offer'):''
  const current=!!locked&&!later
  const extra=waiting?waiting.grid.fee-a.fee:0

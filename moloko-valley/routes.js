@@ -50,8 +50,8 @@ const Routes=(D=>{
   for(let i=0;ordered()&&i<36;i++){
    const missing=want()
    if(!missing){
-    info=D.choices(s,o,quick)[0]
-    if(!info)return fail(D.shipInfo(s,o).why)
+    info=o.festival?D.delivery(s,o).best:D.choices(s,o,quick)[0]
+    if(!info||info.why)return fail(info?.why||D.shipInfo(s,o).why)
     if(!run('ship',id,info.mode,info.route))return fail('Машина недоступна')
     wait()
     break
@@ -111,11 +111,13 @@ const Routes=(D=>{
  function planRank(a,b,goal){
   return a.f.fines-b.f.fines||a.risks-b.risks||
    (goal==='cash'?b.state.cash-a.state.cash:goal==='cup'?b.points-a.points:goal==='signed'?a.signed-b.signed:0)||
-   b.f.profit-a.f.profit||b.state.cash-a.state.cash||a.state.today.minutes-b.state.today.minutes
+   (b.f.profit+b.prize)-(a.f.profit+a.prize)||b.marks-a.marks||b.state.cash-a.state.cash||a.state.today.minutes-b.state.today.minutes
  }
  function search(s,allowBuy,goal,start){
   function candidate(state,orders,f){
-   return {state,orders,f,risks:D.sum(orders,x=>x.risks.length),signed:state.orders.filter(o=>o.accepted).length,
+   const active=state.festival,marks=active?.marks.length||0,rule=active&&D.festivals[active.key]
+   const prize=active?.until===state.day&&marks===rule.goal?rule.prize:0
+   return {state,orders,f,marks,prize,risks:D.sum(orders,x=>x.risks.length),signed:state.orders.filter(o=>o.accepted).length,
     points:state.league?state.market[state.league.p].filled:0}
   }
   const initial=candidate(copy(s),[],start)
@@ -132,7 +134,7 @@ const Routes=(D=>{
      const item=attempt(a.state,o.id,allowBuy,o.accepted&&a.state.today.minutes>730,o.pair,source)
      if(!item.item)continue
      const node=candidate(item.s,a.orders.concat(item.item),D.forecast(item.s))
-     const key=node.state.orders.map(o=>o.id).join('.')+'/'+item.s.today.used
+     const key=node.state.orders.map(o=>o.id).join('.')+'/'+item.s.today.used+'/'+node.marks
      if(!group.has(key)||rank(node,group.get(key))<0)group.set(key,node)
      if(rank(node,best)<0)best=node
     }
@@ -141,13 +143,25 @@ const Routes=(D=>{
   }
   return best
  }
+ // Replay against the complete farm, including history used by the seasonal closing.
+ // Only a prize actually credited at the next opening belongs in this projection.
+ function showResult(s,items){
+  const f=s.festival
+  if(!f||s.day<f.start)return null
+  const future=items.length?complete(s,items.flatMap(t=>t.moves)):JSON.parse(JSON.stringify(s))
+  if(!future)return null
+  const day=D.closeDay(future),r=D.festivals[f.key]
+  const finish=s.day===f.until?future.seasonResult?.festival:null
+  return {profit:day.profit,count:finish?.count??future.festival?.marks.length??f.marks.length,goal:r.goal,
+   closing:s.day===f.until,prize:finish?.prize||0,morning:future.cash}
+ }
  function suggest(s,allowBuy=false){
   const start=D.forecast(s),goal=objective(s)
   const own=search(s,false,goal,start)
   const shopping=allowBuy&&s.orders.length?search(s,true,goal,start):null
   const best=shopping&&planRank(shopping,own,goal)<0?shopping:own
   const t=best.state
-  return {goal,buy:best.orders.some(i=>i.moves.some(m=>m.action==='buy')),until:D.now(t),fines:best.f.fines,
+  return {goal,show:showResult(s,best.orders),buy:best.orders.some(i=>i.moves.some(m=>m.action==='buy')),until:D.now(t),fines:best.f.fines,
    raw:D.raw(t),stock:D.boxes(t),place:D.standings(t,true)?.rank||0,points:best.points,
    orders:best.orders,open:D.missingOrders(t),profit:best.f.profit,delta:best.f.profit-start.profit,
    revenue:t.today.rev-s.today.rev,cash:t.cash-s.cash,freight:t.today.freight-s.today.freight,cogs:t.today.cogs-s.today.cogs,
@@ -297,6 +311,6 @@ const Routes=(D=>{
   }
   return farm
  }
- return {suggest,attempt,cupIdeas,complete,objective,chooseGoal}
+ return {suggest,showResult,attempt,cupIdeas,complete,objective,chooseGoal}
 })(typeof module==='undefined'?Dairy:require('./sim.js'))
 if(typeof module!=='undefined')module.exports=Routes

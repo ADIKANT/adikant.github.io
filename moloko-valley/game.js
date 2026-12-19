@@ -1,6 +1,6 @@
 // Browser controller. Only this layer connects player input and the simulation clock.
 'use strict'
-const pages={receipt,seasonGoals,repeatWeek,reassign,splitPage,labReceipt,difficulty:difficultyPage,changeMode,reloadNotice,excursion,fieldBook:pathBookPage,riddle:riddlePage,sampleOffer:pickupPage,discoveries:discoveryPage,kitchen:kitchenPage,power:powerPage,book,parents,stickers,styles,intro,tinyPick,cupPlan,tasting,roadmap,workshop,eveChoice,yard,surplus,neighborsPage,weekResult,tour,ride,cherry,buyers,showcase,reviewPlan,team,outing,showWinner,textFarm,lineView,about,river:riverPage,village,slots,confirmSlot,restore,setup,firstCow,legacy,shop,farm,cow:cowPage,skills,renameCow:renamePage,
+const pages={receipt,sharedCare,clubPage,seasonGoals,repeatWeek,reassign,splitPage,labReceipt,difficulty:difficultyPage,changeMode,reloadNotice,excursion,fieldBook:pathBookPage,riddle:riddlePage,sampleOffer:pickupPage,discoveries:discoveryPage,kitchen:kitchenPage,power:powerPage,book,parents,stickers,styles,intro,tinyPick,cupPlan,tasting,roadmap,workshop,eveChoice,yard,surplus,neighborsPage,weekResult,tour,ride,cherry,buyers,showcase,reviewPlan,team,outing,showWinner,textFarm,lineView,about,river:riverPage,village,slots,confirmSlot,restore,setup,firstCow,legacy,shop,farm,cow:cowPage,skills,renameCow:renamePage,
  field,mill:millPage,upgrades,build:buildPage,factory,warehouse,lot:lotPage,lab:labPage,staff:staffPage,buy:supplies,
  orders,order:orderPage,logistics,garage,planner,market,competition,cup,spot,fair,contract:contractPage,negotiate,
  mini:miniPage,result:resultPage,weather:weatherPage,event:eventPage,end:endPage,morning,finance,loan,profile,journal,manual,settings,map:directory}
@@ -215,6 +215,7 @@ function act(action){
    return render(true)
   }
   return
+ case 'expertBatch':return openExpertBatch()
  case 'tryGrid':return gridExample(k)
  case 'skipGrid':return gridExample(0)
  case 'firstBarn':
@@ -472,8 +473,10 @@ function act(action){
  case 'orderRoute':return show('order',{orderId:k,route:b})
  case 'batch':return show('factory',{p:k,n:Number(b)})
  case 'buyPlan':return show('planner',{allowBuy:true})
+ case 'careDecision':return careDecision(a)
  case 'dinner':return quickFeed()
  case 'prepTomorrow':case 'buyTomorrow':return tomorrowAction(id==='buyTomorrow')
+ case 'selectClub':case 'clubCall':case 'callProduct':case 'callRegular':case 'clubBack':return clubAction(id,a)
  case 'festivalEnter':case 'festivalOrder':case 'festivalChoose':case 'pickBonus':case 'claimInvite':case 'chooseCourse':case 'startRematch':case 'saveRematch':return goalsAction(id,a,b)
  case 'weekGoal':
   if(Routes.chooseGoal(s,a)){persist();hud();if(view.id==='planner')return update({});return show('planner')}
@@ -486,7 +489,11 @@ function act(action){
  }
  case 'runShift':D.auto(s);persist();hud();closePanel();toast(D.shiftReason(s),'journal');return
  case 'staffing':
-  if(D.employ(s,k)){D.auto(s);refresh(s.staff[k]?'Смена началась.':'Смена закончена.','journal')}return
+  if(D.employ(s,k)){D.auto(s);refresh(s.staff[k]?s.today.minutes>=795?'Выйдет завтра в 08:00.':'Смена началась.':'Смена закончена.','journal')}return
+ case 'feedLimit':{
+  if(s.staff[3])s.budget=Math.max(s.budget,D.feedBudget(s).budget)
+  refresh('Лимит на корм '+rub(s.budget),'hay');return
+ }
  case 'budget':s.budget=D.clamp(s.budget+k,0,20000);refresh();return
  case 'vendor':return update({vendor:k,n:Math.max(1,Math.min(n,D.supply(s,k,view.kind).max))})
  case 'purchaseSupply':{

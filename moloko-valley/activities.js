@@ -16,7 +16,7 @@ function beginRound(kind,id,easy=false){
  const costTable=kind==='trade'?Array.from({length:bid.q+1},(_,n)=>n?D.bidQuote(s,p,n,!!v.select,bid):null):null
  const machine=s.buildings.barn>=2
  const tour=kind==='load'&&v.id==='tour'?D.loadingTask(s,v.ids,v.route):null
- const context={machine,check,tour,select:!!v.select,priority:buyer.priority,fine:(unit,q)=>D.penalty({unit,q}),tastes:s.practice?.tastes,questionLevel:D.difficulty(s,'questions'),milkLevel:D.difficulty(s,'milk'),requested:cow?D.treatToday(s,cow):null,adult:D.adult(s),
+ const context={machine,check,tour,select:!!v.select,priority:buyer.priority,fine:(unit,q)=>D.penalty({unit,q}),tastes:s.practice?.tastes,blend:s.practice?.blend,questionLevel:D.difficulty(s,'questions'),milkLevel:D.difficulty(s,'milk'),requested:cow?D.treatToday(s,cow):null,adult:D.adult(s),
    recentRhythm:kind==='milk'?(check?s.checkRhythm:s.recentRhythm):undefined,
    fullTank:kind==='milk'&&!check&&D.milkInfo(s,id,100,6).excess>0,
    untimed:D.difficulty(s,'milk')==='easy',helper:D.junior(s)&&s.guide,picture:showPicture,washing:cleanHands,point:D.pointsOut(s),guideVoice:roundVoice,teachMilk:s.guide&&!s.lessons.includes(machine?'milkMachine':'milkHand'),seed:s.seed,day:s.day,weather:D.sky(s),sky:t=>D.sky(s,t),yard:asset('yard-seasons'),journey:asset(TripArt.routeFile(D.sky(s),!!window.navigator?.connection?.saveData)),cow,reduced:reduced(),sound,
@@ -24,7 +24,7 @@ function beginRound(kind,id,easy=false){
    price:bid.price,minUnit:bid.minUnit,quantity:o?.q??bid.q,costTable,product,buyer:buyer.name,
    roadIcon:r=>roadPic(r,D.roadImpact(s)>1.005),motor:motion=>GameAudio.motor(motion),route,routeLocked:false,rates,mode,bridge:D.district(s,0),intro:s.day===1,quickFeed:!!cow?.breakfast}
  activity={kind,id,p,mode,route,tech,context,sample:v.id==='workshop'?v.sample:undefined,workshop:v.id==='workshop'?v:null}
- if(easy)return finishRound(activity,{score:0,unit:bid.price,qty:bid.q,route},true)
+ if(easy)return finishRound(activity,kind==='trade'?D.openingBid(s,p,context.select,bid):{score:0,unit:bid.price,qty:bid.q,route},true)
  show('mini')
 }
 function miniPage(){
@@ -101,7 +101,16 @@ function finishRound(a,r,easy=false,ending=null){
   if(a.context?.check){
    const z=D.calibration(s,score)
    ok=!!z&&D.calibrate(s,score,r.rhythm)
-   if(ok){title='Аппарат проверен';detail='Собрали '+z.qty+' л. Качество '+z.quality+' из 100. '+(z.excess?'Танк заполнен. Для всей прибавки нужно еще '+z.excess+' л. ':'')+'Доставка через 14 минут.';label='К молоковозу'}
+   if(ok){
+    title='Аппарат проверен'
+    const gain=z.qty-z.guaranteed
+    const milk=gain>0?'За точность еще '+gain+' л сверх базовых '+z.guaranteed+' л. ':
+     !z.mastery?'Аппарат сохранил базовый удой. ':z.excess?'':'После округления удой остался прежним. '
+    const mastery=z.mastery?'За настройку +'+plural(z.mastery,'очко','очка','очков')+' опыта. ':'Чтобы получить опыт, ловите каплю в зеленой полоске. '
+    detail='Собрали '+z.qty+' л. Качество '+z.quality+' из 100. '+milk+mastery+
+     (z.excess?'Танк заполнен. Для всей прибавки нужно еще '+z.excess+' л. ':'')+'Доставка через 14 минут.'
+    label='К молоковозу'
+   }
    break
   }
   const xp=s.xp,skill=c.xp
@@ -158,15 +167,16 @@ function finishRound(a,r,easy=false,ending=null){
   const best=Math.max(score,old?.best||0)
   if(old){
    const prior=historyStack.pop()
-   view={...prior,...old,best,taste:r.taste,lastRating:score,lastMix:r.summary,tasteSaved:D.finishTasting(s,r.taste)}
+   view={...prior,...old,best,taste:r.taste,lastRating:score,lastMix:r.summary,tasteSaved:D.finishTasting(s,r.taste,r.blend)}
    if(view.lesson)D.reviewLesson(s,view,view.lesson.question,studyScore(view,view.lesson.question))
    vault.save(currentSlot,s);return render()
   }
-  return show('labReceipt',{p,track:tech,score:best,taste:r.taste},true)
+  return show('labReceipt',{p,track:tech,score:best,taste:r.taste,blend:r.blend,lastMix:r.summary},true)
  }
  case 'trade':{
   ok=D.negotiate(s,p,r.unit,r.qty,score,a.context.select)
   const b=s.today.bid
+  if(ok)score=b.score
   title=b?.won?'Заказ принят':!r.qty?'Без сделки':b?.open?'Магазин отложил заказ':'Выбрали другого поставщика'
   detail=b?.won?stores(b.store).name+' ждет '+plural(b.qty)+' по '+rub(b.unit)+' до завтрашнего вечера. За срыв удержат '+rub(D.penalty({q:b.qty,unit:b.unit}))+'.':!r.qty?'Сегодня без заявки. Завтра можно снова провести переговоры.':bidReason(b)
   next='orders';label='К заказам';break
@@ -180,7 +190,8 @@ function finishRound(a,r,easy=false,ending=null){
  if(companion)D.rememberCow(s,companion)
  if(easy&&kind!=='trade')return success(true,kind==='lab'?'Исследование запущено':title,pic,where,float)
  currentResult={kind,score,title,companion,drill:a.drillContext,goldLitres:a.goldLitres,ending,turns:r.turns,detail,next,label,pic,where,float,go,easy,summary:safe(r.summary||'')}
- if(!easy)s.minis={...s.minis,[kind]:Math.max(score,s.minis?.[kind]||0)}
+ const played=kind!=='trade'||r.qty>0&&(r.unit!==a.context.price||r.qty!==a.context.quantity)
+ if(!easy&&played)s.minis={...s.minis,[kind]:Math.max(score,s.minis?.[kind]||0)}
  persist();hud();sound(kind==='milk'?'milk':kind==='feed'?'chew':'success')
  // Replace the round and its caller. Returning to a completed round cannot replay it.
  if(view.id==='mini')historyStack.pop()
@@ -201,7 +212,9 @@ function resultPage(){
  return sheet(a.title,a.pic,
   (a.ending&&canDrawScenes()?'<div class="result-cow"><div id="playEnding"></div>'+img(a.score===100?'trophy':a.pic,'round-medal')+'</div>':'<div class="resultBurst">'+img(a.score===100?'trophy':a.pic,'')+'</div>')+
   (a.companion?friendLine(a.companion,a.kind==='feed'?'Завтрак готов':'Молоко в пути'):'')+
-  (a.easy?'':row('<b>Результат</b>',flag(a.score+' из 100'))+track(a.score))+
+  (a.kind==='trade'?s.today.bid?.qty?row('<b>Выгода для фермы</b>',flag(a.score+' из 100'))+
+    track(a.score)+small('Баллы показывают, насколько выгодны вам условия. Магазин сравнивает сами заявки.'):''
+   :a.easy?'':row('<b>Результат</b>',flag(a.score+' из 100'))+track(a.score))+
   (a.summary?small(a.summary):'')+note(a.detail.replaceAll(' ₽',' ₽'))+
   (a.drill?btn('practiceBreakfast','Повторить без расхода корма')+small('Потренируйтесь на той же порции. Доверие и опыт не изменятся.'):'')+
   (team&&!team.why?card(btn('herdMilk','Поручить остальных. Еще '+team.qty+' л'),small('Корма понадобится '+team.feed+' кг. Результат личной дойки и навыки коров сохранятся.')):'')+

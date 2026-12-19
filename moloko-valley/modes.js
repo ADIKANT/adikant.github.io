@@ -94,9 +94,32 @@ function DairyModes(D){
   // the next play session uses a different sound preference.
   const index=(s.day-1)*29+round,listen=!!canHear&&index%2===0
   const pool=listen?heard:seen
-  const offset=Math.floor(D.roll(s.seed,579,listen?1:0)*pool.length)
-  const pos=(Math.floor(index/2)+offset+(canHear?0:Math.ceil(index/2)))%pool.length
-  const correct=pool[pos]===s.booklet?.lastPuzzle?pool[(pos+2)%pool.length]:pool[pos]
+  // Shuffle complete picture and listening decks independently. Pin
+  // distinct last cards so the next deck cannot repeat the preceding one.
+  // A card can be reconstructed without replaying all previous rounds.
+  const nCards=pool.length,a=s.booklet
+  // A sound toggle changes the type of the next card. It must never
+  // advance the other deck or silently consume a picture.
+  const live=round===(a?.puzzles||0),ears=a?.ears||0
+  const serial=live?(listen?ears:round-ears):canHear?Math.floor(round/2):round
+  const cycle=Math.floor(serial/nCards),pos=serial%nCards,salt=listen?591:592
+  const first=D.friendCycle(s,pool,salt,1)
+  const tomorrow=D.friendCycle({seed:s.seed,day:s.day+1},pool,salt,1)
+  const edge=i=>i?D.friendCycle({seed:s.seed,day:i},pool,salt+53*s.day,1,tomorrow):tomorrow
+  const last=edge(cycle),deck=pool.filter(k=>k!==last)
+  for(let i=deck.length-1;i>0;i--){
+   const j=Math.floor(D.roll(s.seed,s.day,salt,cycle,i)*(i+1))
+   ;[deck[i],deck[j]]=[deck[j],deck[i]]
+  }
+  const start=cycle?Number(deck[0]===edge(cycle-1)):deck.indexOf(first)
+  ;[deck[0],deck[start]]=[deck[start],deck[0]]
+  deck.push(last)
+  // If yesterday ended on today's first card, move it to the SECOND
+  // position of the same deck. A one-card substitution would repeat a
+  // later answer before the cycle was complete.
+  const previous=round?a?.prior:a?.lastPuzzle
+  if(!cycle&&deck[0]===previous)[deck[0],deck[1]]=[deck[1],deck[0]]
+  const correct=deck[pos]
   const others=pool.filter(k=>k!==correct)
   const choices=[]
   const n=s.day===1&&round===0?2:3
@@ -107,8 +130,12 @@ function DairyModes(D){
  }
  function solveRiddle(s,round,canHear,key){
   if(!s.booklet||s.booklet.page!=='star'||round!==(s.booklet.puzzles||0)||littlePuzzle(s,round,canHear).correct!==key)return false
-  s.booklet.lastPuzzle=key
-  s.booklet.puzzles=(round+1)%100000000
+  const a=s.booklet
+  if(!round&&a.lastPuzzle)a.prior=a.lastPuzzle
+  if(canHear&&((s.day-1)*29+round)%2===0)a.ears=(a.ears||0)+1
+  a.lastPuzzle=key
+  a.puzzles=(round+1)%100000000
+  if(!a.puzzles){delete a.ears;delete a.prior}
   return true
  }
  function littleAction(s,key){
@@ -145,7 +172,7 @@ function DairyModes(D){
     return to('star')
    case 'star':
     if(s.day>=9999999)return false
-    delete a.road;delete a.puzzles
+    delete a.road;delete a.puzzles;delete a.ears;delete a.prior
     if(s.pathsBook)delete s.pathsBook.run
     s.day++;s.nextStory.day=s.day+4
     return to('recipe')

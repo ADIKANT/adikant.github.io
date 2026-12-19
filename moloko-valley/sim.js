@@ -84,10 +84,14 @@ function assetValue(s){
  return s.cash+s.invested+s.feedValue+sum(s.cows,c=>c.meals)+sum(Object.values(s.supplies),a=>a.cost)+moving+
   sum(s.lots,l=>l.cost)+sum(s.inbound,l=>l.cost)+sum(s.due,d=>d.value)-s.loan
 }
-function overhead(s){
+function upkeepInfo(s){
  const b=s.buildings
  const upkeep=78+42*s.cows.length+48*b.works+32*b.cold+34*b.garage+24*b.lab+10*b.mill
- return (D.junior(s)&&s.day<=7?upkeep/2:upkeep)+D.wages(s)
+ const discount=D.junior(s)&&s.day<=7?upkeep/2:0
+ return {upkeep,discount,net:upkeep-discount,buildings:upkeep-78-42*s.cows.length}
+}
+function overhead(s){
+ return upkeepInfo(s).net+D.wages(s)
 }
 // The original total remains authoritative. An old undivided balance
 // is shown separately, never invented as an advance or a bank loan.
@@ -116,7 +120,15 @@ function credit(s,pay=false,limit){
 function employ(s,i){
  const a=staff[i]
  if(!Number.isInteger(i)||!a||s.buildings[a.building]<a.level||s.total.ship<5)return false
- s.staff[i]=!s.staff[i];return true
+ s.staff[i]=!s.staff[i]
+ if(s.staff[i]&&s.today.minutes>=795&&!s.today.worked?.includes(i)){
+  const list=s.today.startsTomorrow??=[]
+  if(!list.includes(i))list.push(i)
+ }else if(s.today.startsTomorrow){
+  s.today.startsTomorrow=s.today.startsTomorrow.filter(k=>k!==i)
+  if(!s.today.startsTomorrow.length)delete s.today.startsTomorrow
+ }
+ return true
 }
 const auto=D.auto
 function nextAt(s){
@@ -186,16 +198,19 @@ function closeDay(s){
  D.collectHonors(s)
  if(s.direction?.key==='north'&&s.direction.start<=s.day&&D.missingOrders(s).some(o=>o.store===3))s.direction.failed=true
  const season=s.day%14===0?D.finishSeason(s):null
- D.herdNight(s);D.closeCompetition(s);D.clientsNight(s)
+ const care=s.pasture?'shared':s.cows.every(c=>c.lastFeed===s.day)?'home':'missed'
+ D.clubNight(s);D.herdNight(s);D.closeCompetition(s);D.clientsNight(s)
  s.lots=s.lots.filter(l=>l.end>s.day);s.total.profit+=a.profit;s.total.waste+=a.waste
  s.streak=t.done.length&&!a.fines?s.streak+1:0;s.bestStreak=Math.max(s.streak,s.bestStreak)
  const record={...a,rainEnd:D.climate(s,839).rain,expire:a.expire.length,day:s.day,quotes:products.map((_,i)=>D.quote(s,i)),event:s.story?.id??-1,
   sent:t.sent,litres:t.litres,made:t.made,cash:s.cash,fineCases:D.premiumCases(t)}
+ if(D.adult(s))record.care=care
  if(t.agreement)record.power={grid:t.agreement.grid,delta:t.agreement.delta}
  else if(D.expert(s))record.power={grid:t.grid||'flat',delta:t.energyDelta||0}
  s.history.unshift(record);s.history.length=Math.min(30,s.history.length)
  if(s.pathsBook)delete s.pathsBook.run
  s.day++;s.today=today()
+ if(s.pasture?.back===s.day)delete s.pasture
  if(s.nextGrid){s.today.grid=s.nextGrid;delete s.nextGrid}
  D.moveMorning(s);D.morningStory(s);D.nextMarket(s,t);D.nextVisit(s)
  for(const d of s.due.filter(d=>d.day<=s.day)){
@@ -205,10 +220,11 @@ function closeDay(s){
  D.suppliesMorning(s);D.villageMorning(s);D.leagueMorning(s)
  if(s.invitation&&s.invitation.until<s.day)delete s.invitation
  D.finishRematch(s)
- const carried=s.orders.filter(o=>o.accepted&&o.until>=s.day)
+ // Regular buyers keep the quoted date even if the player hasn't signed.
+ const carried=s.orders.filter(o=>(o.accepted||o.regular)&&o.until>=s.day)
  s.orders=carried.concat(D.orders(s))
  D.addCourseOrder(s)
- s.today.newRequests=s.orders.filter(o=>!o.accepted).length
+ s.today.newRequests=s.orders.filter(o=>!o.accepted&&!o.regular).length
  D.addShelfOrder(s)
  if(s.focusOrder&&!s.orders.some(o=>o.id===s.focusOrder))delete s.focusOrder
  while(s.jobs.length&&s.jobs[0].end<=now(s))process(s,s.jobs.shift())
@@ -220,7 +236,7 @@ function closeDay(s){
  debtRescue(s);auto(s);D.queuedTasting(s);D.collectHonors(s)
  return record
 }
-Object.assign(D,{create,assetValue,overhead,debtProfile,creditQuote,credit,employ,auto,advance,fast,nextAt,forecast,closeDay})
+Object.assign(D,{create,assetValue,upkeepInfo,overhead,debtProfile,creditQuote,credit,employ,auto,advance,fast,nextAt,forecast,closeDay})
 return D
 })()
 if(typeof module!=='undefined')module.exports=Dairy

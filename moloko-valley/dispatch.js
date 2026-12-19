@@ -122,7 +122,8 @@ const DairyDispatch=E=>{
    E.traceDelivery(s,j)
    E.served(s,o,batch)
    if(j.tour)E.tourArrived(s,j)
-   t.done.push({...o,mode:j.mode,grade:batch.quality,freight,net:value-freight-batch.cost})
+   const progress=s.club?{departure:j.tour?.id??j.id,arrived:t.minutes,clubDay:s.club.active}:{}
+   t.done.push({...o,...progress,mode:j.mode,grade:batch.quality,freight,net:value-freight-batch.cost})
    s.rep=min(100,s.rep+(o.store>1?4:2));s.total.deals++
    if(o.series)s.total.series++
   }
@@ -130,11 +131,11 @@ const DairyDispatch=E=>{
   s.market[p].filled+=qty
   E.note(s,name+' · '+(lag?'получим '+value+' ₽ в день '+(s.day+lag):'получено '+value+' ₽'),'coin',o?{receipt:o.id}:null)
  }
- // Purchasers see the oldest available lot. Their ceiling is stable for
- // this product and day. Visiting a shop never draws another random number.
- function appetite(s,p,keep,arrival=s.day){
+ // The first expiry and average quality of this shipment set the ceiling.
+ // Visiting a shop never draws another random number.
+ function appetite(s,p,keep,arrival=s.day,batch=null){
   const lot=s.lots.filter(a=>a.p===p&&a.end>=arrival&&E.unlocked(a,keep)>0).sort((x,y)=>x.end-y.end||x.id-y.id)[0]
-  const quality=lot?.quality||90,days=lot?lot.end-s.day:3
+  const quality=batch?.quality??lot?.quality??90,days=lot?lot.end-s.day:3
   const expiring=days===0?12:days===1?4:0
   const deal=E.active(s)?s.rivals.reduce((low,a)=>a.stock[p]>0?min(low,a.rates[p]):low,1):1
   const crowd=clamp((E.demand(s,p)-1)*18,-6,6),competition=(1-deal)*29
@@ -146,12 +147,22 @@ const DairyDispatch=E=>{
  function spotInfo(s,p,markup=0,release=false){
   const end=E.now(s)+15,arrival=floor(end/840)+1
   const keep=release?undefined:E.keepFor(s,p),available=stock(s,p,0,keep,arrival),held=stock(s,p)-stock(s,p,0,keep)
-  const appetiteQuote=appetite(s,p,keep,arrival)
-  const {quality,ceiling,drop}=appetiteQuote
   const unit=round(E.quote(s,p)*(1+markup/100))
-  const a=E.compete(s,p,markup,quality)
-  const demandQty=min(a.demandQty,max(0,1+floor((ceiling-markup)/drop)))
-  const n=min(available,demandQty),cost=take(s,p,n,false,0,keep,arrival).cost,net=n*unit-cost
+  // Demand can rise or fall at a lot boundary. Search largest first, and
+  // evaluate each actual FEFO load rather than iterating to a fixed point.
+  let n=max(0,min(available,1+floor((25-markup)/1.4))),a,appetiteQuote,demandQty,cost
+  do{
+   const batch=n?take(s,p,n,false,0,keep,arrival):null
+   appetiteQuote=appetite(s,p,keep,arrival,batch)
+   a=E.compete(s,p,markup,appetiteQuote.quality)
+   demandQty=min(a.demandQty,max(0,1+floor((appetiteQuote.ceiling-markup)/appetiteQuote.drop)))
+   if(n<=demandQty||n<=1){
+    if(!demandQty)n=0
+    cost=n?batch.cost:0
+    break
+   }
+  }while(--n>0)
+  const {ceiling}=appetiteQuote,net=n*unit-cost
   const expiring=s.lots.filter(l=>l.p===p&&l.end===s.day)
   const count=sum(expiring,l=>E.unlocked(l,keep)),late=arrival>s.day,left=late?count:max(0,count-n)
   const waste=left?take(s,p,count,false,0,keep).cost-(late?0:cost):0

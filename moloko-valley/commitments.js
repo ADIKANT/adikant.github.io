@@ -68,10 +68,11 @@ function DairyCommitments(D){
  }
  // 22:00 is already the next day. Count the last legal minute, and
  // include the best attainable loading result until it has been used.
- function orderWindow(s,o){
-  const now=D.now(s),last=o.until*840-1,left=last-now
+ function firstRoad(s,o,at=D.now(s),allowLoad=true){
+  const day=Math.floor(at/840)+1,minute=at%840
+  s={...s,day,today:{...s.today,minutes:minute,...(day===s.day?{}:{load:{},drive:{}})}}
   const trained=s.today.load[o.id]!==undefined
-  const load=trained?s.today.load:{...s.today.load,[o.id]:100}
+  const load=trained||!allowLoad?s.today.load:{...s.today.load,[o.id]:100}
   const departures=[s.today.minutes,240,540,720].filter(m=>m>=s.today.minutes)
   let first=Infinity,normal=Infinity,wait=0
   for(const m of departures){
@@ -83,6 +84,11 @@ function DairyCommitments(D){
     if(!wait&&m===s.today.minutes)normal=Math.min(normal,D.freight(s,o,'hire',route).minutes)
    }
   }
+  return {first,normal,wait,trained,arrival:at+first}
+ }
+ function orderWindow(s,o){
+  const now=D.now(s),last=o.until*840-1,left=last-now
+  const {first,normal,wait,trained}=firstRoad(s,o)
   const late=left<first,loadFirst=!late&&normal>left&&!trained&&!wait
   const cover=D.cover(s,o)
   const ready=cover.missing?D.plan(s,o.p,cover.missing).finish:cover.at
@@ -91,6 +97,36 @@ function DairyCommitments(D){
    loadFirst?'Есть шанс успеть только с быстрой погрузкой. Попробуйте до принятия заказа.':
    risk?'Дорога еще позволяет успеть, но партия или погода могут задержать рейс. Проверьте время выезда.':''
   return {late,loadFirst,wait,risk,first,normal,left,last,why}
+ }
+ // Only block a binding promise if the physical upper bound rules it out.
+ // Cash, a milk shortage and an occupied but expandable warehouse are recoverable.
+ function promiseWindow(s,o){
+  const route=orderWindow(s,o)
+  if(route.late||o.until>s.day)return {...route,blocked:route.late,reason:route.late?route.why:''}
+  const c=D.cover(s,o),now=D.now(s),last=route.last
+  let ready=Math.max(now,c.at),reason='',upgrade=0
+  if(c.missing){
+   let v=s,from=now,plan=D.plan(s,o.p,c.missing)
+   if(plan.line<c.missing){
+    // An extension in progress or a build that can still finish today counts.
+    const b=s.building
+    from=b?b.end:now
+    let level=b?.id==='works'?b.to:s.buildings.works
+    for(;;){
+     v={...s,buildings:{...s.buildings,works:level},building:null}
+     plan=D.plan(v,o.p,c.missing)
+     if(plan.line>=c.missing||level>=3||from>=last)break
+     from+=D.buildInfo(v,'works').mins
+     level++
+    }
+    upgrade=level-s.buildings.works
+    if(plan.line<c.missing||from>=last)reason='Линия занята до завтра. Не хватит мест для выпуска еще '+c.missing+' ящ. Покупка молока не поможет.'
+   }
+   ready=Math.max(ready,Math.max(from,plan.busyUntil)+plan.minutes+10)
+  }
+  const fastest=firstRoad(s,o,ready)
+  if(!reason&&fastest.arrival>last)reason='После розлива, упаковки и дороги груз прибудет уже после закрытия. Срок приема заявок на сегодня прошел.'
+  return {...route,ready,upgrade,arrival:fastest.arrival,blocked:!!reason,reason}
  }
  function urgentOrder(s){
   const orders=s.orders.filter(o=>o.accepted&&o.until<=s.day)
@@ -171,6 +207,6 @@ function DairyCommitments(D){
   return {...best,risk}
  }
 
- return {orderWindow,urgentOrder,sharedPlan,coverage,regressions,previewUse,protects,compareBatch,saleCost,twoProducts,mixedBatch}
+ return {orderWindow,firstRoad,promiseWindow,urgentOrder,sharedPlan,coverage,regressions,previewUse,protects,compareBatch,saleCost,twoProducts,mixedBatch}
 }
 if(typeof module!=='undefined')module.exports=DairyCommitments

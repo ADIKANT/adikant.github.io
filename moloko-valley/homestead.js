@@ -50,7 +50,7 @@ const DairyHome=D=>{
    case 'trade':return D.raw(s)-rawHold(s)<8?'Нужно 8 л сверх запаса для заказов':s.feed+D.reserved(s,'feed')+32>2400?'В сеновале нет места для 32 кг':''
    case 'hay':return s.cash<220?'Нужно 220 ₽':s.feed+D.reserved(s,'feed')+40>2400?'Нужно место для 40 кг':''
    case 'ride':case 'raw':return ''
-   case 'cow':return moveOffer(s)?'':'В стаде должна остаться хотя бы одна корова'
+   case 'cow':return s.pasture?'Соседи уже присматривают за стадом':moveOffer(s)?'':'В стаде должна остаться хотя бы одна корова'
    default:return 'Нет предложения'
   }
  }
@@ -91,7 +91,7 @@ const DairyHome=D=>{
  }
  function returnWhy(s,id){
   const a=s.away?.find(x=>x.cow.id===id)
-  return !a?'Корова уже дома':s.cows.length>=D.beds(s)?'Сначала расширьте коровник':s.cash<a.back?'Нужно еще '+(a.back-s.cash)+' ₽':''
+  return !a?'Корова уже дома':s.pasture?'Сначала верните стадо под свой уход':s.cows.length>=D.beds(s)?'Сначала расширьте коровник':s.cash<a.back?'Нужно еще '+(a.back-s.cash)+' ₽':''
  }
  function buyBack(s,id){
   if(returnWhy(s,id))return false

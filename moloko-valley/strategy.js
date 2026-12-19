@@ -15,7 +15,7 @@ const DairyStrategy=D=>{
   s.shift=b
   return true
  }
- const wages=s=>sum(D.staff,a=>s.staff[a.id]||s.today.worked?.includes(a.id)?a.wage:0)
+ const wages=s=>sum(D.staff,a=>s.today.worked?.includes(a.id)||s.staff[a.id]&&!s.today.startsTomorrow?.includes(a.id)?a.wage:0)
  const fixed=s=>D.overhead(s)+round(min(s.loan,30000)*.006)
  const reserve=s=>shift(s).buffer===-1?fixed(s):shift(s).buffer
  const spendable=s=>max(0,s.cash-reserve(s))
@@ -34,6 +34,14 @@ const DairyStrategy=D=>{
  // Estimate only from stock, orders in transit and fresh farm milk. The final
  // decision to ship always checks the real lot, cash, vehicle and deadline.
  function candidate(s,o){
+  if(o.trial||o.festival||o.accepted)return null
+  // A special delivery still needs the player's decision. Do not use its
+  // prepared cartons for a fresh automatic promise in the meantime.
+  const held=s.orders.filter(t=>t.p===o.p&&(t.trial||t.festival)&&!t.accepted)
+  if(held.length){
+   const reserved=sum(held,t=>min(t.q,D.cover(s,t).ready+D.cover(s,t).waiting))
+   if(reserved&&D.stock(s,o.p)+waiting(s,o.p)<o.q+reserved)return null
+  }
   const n=need(s,o),b=shops[o.store],t=products[o.p],a=shift(s)
   if(!s.recipes.includes(o.p)||n>D.capacity(s)-s.today.made||n>D.space(s)-D.boxes(s)-D.reserved(s,'boxes'))return null
   const milk=D.milkInfo(s),fromBarn=s.staff[0]&&!milk.why?sum(milk.rows,r=>r.id!==a.care?r.liters:0):0
@@ -43,6 +51,7 @@ const DairyStrategy=D=>{
   const plan=n?D.recipe(s,o.p,n,!!low):{fee:0,cost:0}
   if(low&&D.plan(s,o.p,n,true).quality<D.standard(o))return null
   const mode=D.bestMode(s,o),duration=n?D.plan(s,o.p,n).minutes+10:0
+  if(o.until===s.day&&max(D.cover(s,o).at,D.now(s)+duration)>=(s.day-1)*840+795)return null
   const modes=mode==='pool'&&!o.trial?['pool','hire']:[mode]
   const rates=modes.flatMap(m=>Object.keys(D.paths).map(r=>D.freight(s,o,m,r))).filter(a=>D.now(s)+duration+a.minutes<o.until*840)
   if(!rates.length)return null
@@ -59,6 +68,66 @@ const DairyStrategy=D=>{
   if(goal==='signed')return []
   return s.orders.filter(o=>!o.accepted).map(o=>candidate(s,o)).filter(a=>a&&a.margin>0)
    .sort((a,b)=>(goal==='cash'?a.lag-b.lag:goal==='cup'?b.cup-a.cup:0)||b.margin-a.margin||a.o.id-b.o.id)
+ }
+ // Dry-run the actual staff queue. The copy may only fulfil signed work,
+ // so an arrival cannot recursively propose another automatic contract.
+ function canDelegate(s,o){
+  if(o.trial||o.festival||o.accepted||s.today.minutes>=795)return false
+  if(!s.staff[2])return false
+  const pending=s.orders.filter(a=>a.p===o.p&&(a.festival||a.trial)&&!a.accepted)
+  const needs=pending.map(a=>need(s,a))
+  const t=JSON.parse(JSON.stringify(s))
+  t.shift={...shift(t),goal:'signed',pause:false}
+  if(!D.accept(t,o.id))return false
+  auto(t)
+  // A future deadline alone does not supply a driver, stock or labour.
+  // Simulate the next shift for two-day orders, with real receipts,
+  // spoilage, capacity and wages when crossing midnight.
+  for(let n=0;n<2;n++){
+   const cutoff=(t.day-1)*840+795
+   while(t.orders.some(q=>q.id===o.id)&&D.nextAt(t)<cutoff){
+    if(!D.fast(t))break
+   }
+   if(t.jobs.some(j=>j.order?.id===o.id&&j.end<o.until*840)||t.today.done.some(d=>d.id===o.id)){
+    // A lower-grade replacement does not protect a prepared sample.
+    return t.day!==s.day||pending.every((a,i)=>need(t,a)<=needs[i])
+   }
+   if(n||t.day>=o.until||!D.closeDay(t))break
+  }
+  return false
+ }
+ function feedBudget(s,extra=0){
+  const need=s.pasture?0:D.feedNeed(s)+extra
+  const cutoff=(s.day-1)*840+795
+  const trucks=s.jobs.filter(j=>j.kind==='feed'&&j.end<s.day*840)
+  const incoming=sum(trucks,j=>j.qty),late=sum(trucks,j=>j.end>=cutoff?j.qty:0)
+  const missing=max(0,need-s.feed-incoming),packs=ceil(missing/D.materials.feed.step)
+  const available=spendable(s),remaining=max(0,s.budget-s.today.autoSpent)
+  const supply=D.supply(s,0,'feed')
+  // Quote actual batches, including supplier limits and discounts. A dry
+  // run uses a large balance only to distinguish the price from affordability.
+  const t={...s,cash:1e8,today:{...s.today,ordered:{...s.today.ordered}},jobs:s.jobs.slice(),
+   log:[],loyalty:s.loyalty.slice(),total:{...s.total}}
+  let taken=0,cost=0,first=null,batches=0
+  while(taken<packs){
+   let n=min(packs-taken,supply.max,supply.left-taken)
+   for(;n>0;n--){
+    const q=D.buyInfo(t,0,'feed',n)
+    if(q.why)continue
+    if(!first)for(let k=n;k>0;k--){
+     const part=D.buyInfo(s,0,'feed',k)
+     if(!part.why&&part.cost<=min(remaining,available)){first={n:k,cost:part.cost};break}
+    }
+    if(!D.buy(t,0,'feed',n))continue
+    taken+=n;cost+=q.cost;batches++;break
+   }
+   if(!n)break
+  }
+  const budget=min(20000,ceil((cost+s.today.autoSpent)/500)*500)
+  const shortage=max(0,missing-taken*D.materials.feed.step)
+  return {need,incoming,late,missing,packs,taken,shortage,cost,available,remaining,first,budget,batches,
+   afterClose:packs>0&&s.today.minutes+15>=840,
+   afterShift:late>0||packs>0&&D.now(s)+15*batches>=cutoff}
  }
  function nurse(s){
   if(!s.staff[0]||!s.buildings.barn)return false
@@ -79,14 +148,8 @@ const DairyStrategy=D=>{
   const worked=s.today.worked??=[]
   for(const x of D.staff)if(s.staff[x.id]&&!worked.includes(x.id))worked.push(x.id)
   if(s.staff[3]){
-   const missing=D.feedNeed(s)-s.feed-sum(s.jobs,j=>j.kind==='feed'?j.qty:0)
-   if(missing>0){
-    let n=min(4,ceil(missing/40))
-    for(;n>0;n--){
-     const q=D.buyInfo(s,0,'feed',n)
-     if(!q.why&&q.cost<=min(s.budget-s.today.autoSpent,spendable(s))&&D.buy(s,0,'feed',n)){s.today.autoSpent+=q.cost;break}
-    }
-   }
+   const q=feedBudget(s).first
+   if(q&&D.buy(s,0,'feed',q.n))s.today.autoSpent+=q.cost
   }
   nurse(s)
   const targets=()=>s.orders.filter(o=>o.accepted).sort((x,y)=>x.until-y.until||Number(!!y.shelf)-Number(!!x.shelf))
@@ -97,7 +160,10 @@ const DairyStrategy=D=>{
   let proposals=[]
   if((s.staff[3]||s.staff[1])&&!targets().length){
    proposals=picks(s)
-   if(s.staff[3]&&proposals.length)D.accept(s,proposals[0].o.id)
+   if(s.staff[3]){
+    const chosen=proposals.find(({o})=>canDelegate(s,o)&&D.accept(s,o.id))
+    if(!chosen)proposals=[]
+   }
   }
   const todo=targets()
   if(s.staff[2])for(const o of todo){
@@ -125,7 +191,7 @@ const DairyStrategy=D=>{
   if(s.staff[0]&&hungry>0)return s.jobs.some(j=>j.kind==='feed')?'Нина ждет корм':'Для стада не хватает '+hungry+' кг корма'
   if(s.jobs.length)return 'В работе · '+s.jobs[0].title
   if(s.cash<=reserve(s))return 'Оставляем деньги в резерве'
-  if(a.care&&D.cow(s,a.care)?.lastMilk!==s.day)return 'Ваша очередь · '+D.cow(s,a.care).name
+  if(!s.pasture&&a.care&&D.cow(s,a.care)?.lastMilk!==s.day)return 'Вы ухаживаете за коровой по имени '+D.cow(s,a.care).name
   const target=s.orders.find(o=>o.accepted)
   if(target){
    const n=need(s,target)
@@ -136,15 +202,17 @@ const DairyStrategy=D=>{
    if(D.plan(s,target.p,n,true).quality<D.standard(target))return 'Магазину нужно сырье лучше'
    return 'Проверьте резерв кассы и место на складе'
   }
+  if(s.staff[3]&&!s.staff[2]&&a.goal!=='signed')return 'Для новых обещаний нужен водитель. Вы можете отправить заказ сами.'
+  if(s.orders.some(o=>o.festival||o.trial))return 'Фестиваль и пробы остаются за вами. Обычные заказы проверим отдельно.'
   return a.goal==='signed'?'Ждем принятых заказов':'Нет выгодных заявок по текущим запасам и лимитам'
  }
  function workingCapital(s,project=''){
   const a=project?D.buildInfo(s,project):null
-  const today=s.jobs.filter(j=>j.end<s.day*840)
-  const feed=D.feedNeed(s)-s.feed-sum(today,j=>j.kind==='feed'?j.qty:0)
-  const hay=D.harvestInfo(s),cut=feed>0&&!s.today.cut&&hay.qty>0
-  const extra=max(0,feed-(cut?hay.qty:0))
-  const fodder=(cut?hay.cost:0)+(extra?D.buyInfo(s,0,'feed',min(4,ceil(extra/40))).cost:0)
+  const initial=feedBudget(s),hay=D.harvestInfo(s)
+  const cut=initial.missing>0&&!s.today.cut&&hay.qty>0&&s.today.minutes+22<840
+  const q=cut?feedBudget({...s,feed:s.feed+hay.qty}):initial
+  const fodder=(cut?hay.cost:0)+(q.afterClose?0:q.cost)
+  const unfunded=q.afterClose?q.missing:q.shortage
   const after=project==='works'?{...s,buildings:{...s.buildings,works:min(3,s.buildings.works+1)}}:s
   const queue=s.orders.filter(o=>!s.orders.some(t=>t.accepted)||o.accepted).map(o=>{
    const n=need(s,o),line=n?D.recipe(after,o.p,n).fee:0
@@ -153,7 +221,7 @@ const DairyStrategy=D=>{
   }).sort((x,y)=>x.cost-y.cost)
   const first=queue[0],remaining=s.cash-(a?.cost||0)
   const cost=fodder+(first?.cost||0),buffer=first?.o&&D.payment(first.o)?fixed(after):0
-  return {first,fodder,cost:cost+buffer,buffer,remaining,gap:max(0,cost+buffer-remaining)}
+  return {first,fodder,unfunded,cost:cost+buffer,buffer,remaining,gap:max(0,cost+buffer-remaining)}
  }
  function dayEnd(s){
   if(!Number.isFinite(D.nextAt(s))||s.today.minutes>=839)return s
@@ -163,9 +231,15 @@ const DairyStrategy=D=>{
  }
  function calendar(s,end=dayEnd(s)){
   const f=D.forecast(end,false),payments=end.due.map(d=>({...d}))
-  for(const j of end.jobs)if(j.order||j.type==='sale')payments.push({name:j.name,value:j.value,day:Math.floor(j.end/840)+1+j.lag})
+  for(const j of end.jobs)if(j.order||j.type==='sale')payments.push({name:j.name,value:j.value,day:Math.floor(j.end/840)+1+(j.lag||0),minute:j.lag?0:j.end%840})
   const dates=[1,2,3].map(d=>({day:s.day+d,receipts:sum(payments,x=>x.day===s.day+d?x.value:0)}))
-  return {f,dates,payments,expected:f.cash+dates[0].receipts,atClose:end.cash,prepaid:s.cash-end.cash}
+  // Settle on the same full copy, including the cooperative advance, staff,
+  // standing orders, awards, and deliveries exactly at opening.
+  const next=JSON.parse(JSON.stringify(s))
+  const closed=D.closeDay(next)
+  const later=payments.filter(d=>d.day===s.day+1&&d.minute>0).sort((a,b)=>a.minute-b.minute)
+  return {f:closed?{...closed,expire:f.expire}:f,dates,payments,later,expected:next.cash,debt:next.loan,
+   advance:closed?next.today.helpReceived||0:0,atClose:end.cash,prepaid:s.cash-end.cash}
  }
  // Only signed work belongs in this diary. A carried order counts once,
  // on its last day. We never draw tomorrow's random event or supplier delay.
@@ -202,7 +276,7 @@ const DairyStrategy=D=>{
    }
    const line=day===s.day?D.capacity(s)-s.today.made:forward
    const raw=sum(list,a=>a.left*products[a.p].raw),make=sum(list,a=>a.left)
-   const herd=sum(s.cows,c=>D.breeds[c.breed].yieldL+(c.nextMeal?.day===day?c.nextMeal.liters:0))
+   const herd=s.pasture&&(!s.pasture.back||day<s.pasture.back)?0:sum(s.cows,c=>D.breeds[c.breed].yieldL+(c.nextMeal?.day===day?c.nextMeal.liters:0))
    return {day,line,list,make,raw,herd,qty:sum(list,a=>a.q),extra:max(0,make-line)}
   })
  }
@@ -240,6 +314,6 @@ const DairyStrategy=D=>{
   }
   return {...a,deficit,fresh,incoming,ahead,supplier}
  }
- return {diary,prepareTomorrow,shiftGoals,shift,goodShift,configure,wages,fixed,reserve,spendable,choices,waiting,need,auto,nurse,picks,shiftReason,workingCapital,dayEnd,calendar}
+ return {feedBudget,canDelegate,diary,prepareTomorrow,shiftGoals,shift,goodShift,configure,wages,fixed,reserve,spendable,choices,waiting,need,auto,nurse,picks,shiftReason,workingCapital,dayEnd,calendar}
 }
 if(typeof module!=='undefined')module.exports=DairyStrategy

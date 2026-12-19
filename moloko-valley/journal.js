@@ -181,14 +181,16 @@ function eventPage(){
   s.story.chosen===null?btn('decide:0',kidAction('shed','Оставить'))+mainBtn('decide:1',kidAction('coin',e.choice+' · '+rub(e.cost)),s.cash<e.cost):mainBtn('close','К игре'),e.group+' · '+cashCaption())
 }
 function breakdown(a,end=D.dayEnd(s)){
- const wages=D.wages(end),costs=a.overhead-wages
+ const wages=D.wages(end),costs=a.overhead-wages,rate=D.upkeepInfo(end)
  return details('Куда уходят деньги',
  count('Выручка',rub(a.rev)),a.bonus?count('Награды и прочие доходы',rub(a.bonus)):'',
  a.cogs?count('Проданный товар',rub(-a.cogs)):'',
  a.freight?count('Перевозка и ярмарка',rub(-a.freight))+small('Сравнивайте дороги. На погрузке и за рулем можно сэкономить. Ярмарка берет плату за место.')+link('orders','Проверить заказы'):'',
  a.waste?count('Списания',rub(-a.waste))+link('warehouse','Проверить сроки'):'',a.extra?count('Прочие расходы и опыты',rub(-a.extra)):'',
- count('Содержание фермы',rub(-costs)),small('Каждый день 78 ₽ за двор и 42 ₽ за корову.'+(costs>78+42*end.cows.length?' Еще '+rub(costs-78-42*end.cows.length)+' за постройки.':'')),
- wages?count('Зарплаты',rub(-wages))+small('Работавшие сегодня помощники получают оплату за день. Состав смены можно менять.')+link('staff','Посмотреть смену'):'',
+ count('Содержание фермы',rub(-costs)),small('За двор 78 ₽, за каждую корову 42 ₽.'+(rate.buildings?' За постройки еще '+rub(rate.buildings)+'.':'')+
+ (rate.discount?' Вместе '+rub(rate.upkeep)+'. До конца седьмого дня скидка 50%. Платите '+rub(costs)+' в день. Зарплаты идут отдельно.':'')),
+ wages?count('Зарплаты',rub(-wages))+small('Работавшие сегодня помощники получают оплату за день. Состав смены можно менять.')+link('staff','Посмотреть смену'):
+ end.today.startsTomorrow?.some(i=>end.staff[i])?small('Сегодня платить за смену не нужно. Первая оплата завтра вечером.')+link('staff','Посмотреть смену'):'',
  a.interest?count('Проценты',rub(-a.interest))+link('loan','Посмотреть долг'):'',a.fines?count('Штрафы',rub(-a.fines)):'',
  count('Прибыль за день',priceText(a.profit)))
 }
@@ -205,18 +207,22 @@ function endPage(){
  const {end,summary}=closingPreview(),a=summary.f,first=isFirst()&&!s.jobs.some(j=>j.type==='order'&&j.end<s.day*840)
  if(earlyExit()||D.junior(s)&&s.guide&&s.day===1&&s.total.ship&&!view.full&&!s.jobs.length&&!a.expire.length&&!a.fines)return firstEvening(a)
  const unsettled=s.jobs.some(j=>j.end>=s.day*840)
- const unfed=end.cows.filter(c=>c.lastFeed!==end.day)
+ const unfed=end.pasture?[]:end.cows.filter(c=>c.lastFeed!==end.day)
  const yesterday=s.history[0]?.cash??2400
  return sheet('Вечер на ферме','sun',morningArt(D.climate(s))+
   (s.day===1&&a.rev?hero('trophy',s.today.rev?'Магазин получил молоко':'Машина привезет молоко до закрытия','Первая поставка!',small('Теперь можно расширять хозяйство и выбирать заказы на каждый день.')):'')+
   metrics(['Поступления',rub(a.receipts)],['После закрытия',rub(a.cash)],['Прибыль',signed(a.profit)])+
+  (end.today.calibration?small('После проверки аппарата получили '+end.today.calibration.litres+' л.'+
+   (end.today.calibration.bonus?' Из них за точность '+end.today.calibration.bonus+' л.':'')+
+   (end.today.calibration.xp?' За настройку +'+plural(end.today.calibration.xp,'очко','очка','очков')+' опыта.':' Базовый удой сохранился.')):'')+
+  (end.club?.active?clubDoor(end):'')+
   gridReceipt()+medalNews()+(s.day%14===0&&D.adult(s)?seasonDoor(true):'')+
   (s.league?.until===s.day?cupLink():'')+
   (first?whyNote('Магазин ждет первый заказ. Можно вернуться и привезти молоко сегодня.'):'')+
   (a.fines?protectOrders(end,a.fines):'')+
   (s.story?.chosen===null?line('journal',D.events[s.story.id].name,'До утра нужно выбрать действие или оставить все как есть.','event',flag('Решить','yellow')):'')+
-  (unfed.length?hungryHerd(end):'')+
-  (a.cash<0||summary.payments.length?moneyStrip(summary):'')+
+  (unfed.length?hungryHerd(end)+(D.adult(s)&&s.day>1?link('sharedCare','Попросить соседей об уходе'):''):end.pasture?sharedCareDoor():'')+
+  (a.cash<0||summary.payments.length||summary.expected!==a.cash||summary.debt?moneyStrip(summary):'')+
   (a.expire.length?line('case','Истекает срок · '+a.expire.length,'Откройте склад, чтобы выбрать партию','warehouse'):'')+
   (s.jobs.length||s.building?note('Учли работу до 21:59. '+(unsettled?'Поздние рейсы прибудут завтра.':'Машины в пути доедут сами.')):'')+
   upcoming(end)+shiftDoor()+breakdown(a,end)+small('Изменение денег с утра '+signed(a.cash-yesterday)+'. Стройки и запасы оплачиваем сразу. Себестоимость партии вычитаем из прибыли при продаже.')+
@@ -226,7 +232,7 @@ function endPage(){
 function morning(){
  const y=s.history[0],hint=lessons.find(a=>a[0]===s.day),c=D.climate(s),suggest=s.guide&&districtSuggestion()
  return sheet('День '+s.day+' · '+D.seasons[c.season],'sun',
-  dueFirst()+incomeAfterAdvance()+(s.league&&s.league.start===s.day?weeklyChoice():'')+expertLetter()+seasonNews()+rivalNews()+
+  dueFirst()+sharedCareDoor(true)+incomeAfterAdvance()+(s.league&&s.league.start===s.day?weeklyChoice():'')+expertLetter()+seasonNews()+rivalNews()+
   pathLetter(s)+morningArt(c)+walkRecap()+(s.debuts?.length?line('lab','Лавка ждет первый ящик',pr(s.debuts[0]).name+'. Проверьте линию, склад и сырье.','tasting:'+s.debuts[0]):'')+discoveryDoor()+visitDoor()+row('<b>'+c.name+' · '+c.temp+'°C</b>',link('weather','Погода по часам'))+small(weatherAdvice())+
   (s.story?.chosen===null?line('journal',D.events[s.story.id].name,'Нужно ваше решение','event',flag('Новость','yellow')):'')+
   (s.research?.ready<=s.day?line('lab','Образец готов','Запустим новую технологию','lab'):'')+
@@ -260,15 +266,14 @@ function incomeAfterAdvance(){
 }
 function loan(){
  const next=D.creditQuote(s),pay=D.creditQuote(s,true),debt=D.debtProfile(s)
- const copy=JSON.parse(JSON.stringify(s))
- D.closeDay(copy)
+ const {summary}=closingPreview()
  const part=D.creditQuote(s,true,1000)
  return sheet('Заем кооператива','coin',metrics(['На счету',rub(s.cash)],['Долг',rub(s.loan)],['Проценты',rub(D.forecast(s).interest)])+
   count('Заем',rub(debt.principal))+count('Авансы к возврату',rub(debt.advance))+
   (debt.prior?count('Прежний долг',rub(debt.prior))+small('В старом сохранении заем и авансы записаны общей суммой.'):'')+
   count('Сумма для расчета процентов',rub(debt.basis))+
   small('Можно занять до 5 000 ₽ за раз. Общий долг ограничивает новый заем. Аванс может увеличить долг сверх 30 000 ₽. Вечером начисляем 0,6% на первые 30 000 ₽ долга, до 180 ₽ за ночь.')+
-  incomeAfterAdvance()+note('Если завершить день сейчас, утром в кассе будет '+rub(copy.cash)+', долг '+rub(copy.loan)+'.'+(copy.today.helpReceived?' Учтен аванс '+rub(copy.today.helpReceived)+'.':''))+
+  incomeAfterAdvance()+morningBalance(summary)+
   (pay.amount?card(count('Долг после платежа',rub(pay.debt)),count('Проценты после платежа',rub(pay.interest)),
    small('Сначала гасим авансы, затем прежний долг и заем. В кассе останется '+rub(pay.cash)+'.'),
    pay.amount>part.amount?btn('payPart','Внести '+rub(part.amount)+'. Останется '+rub(part.cash),'quiet'):''):'')+
@@ -332,6 +337,7 @@ function settings(){
   (urgent?status:'')+styleSettings()+
   line('shed',safe(s.name),'День '+s.day+'. Хозяйство '+(currentSlot+1),'profile')+
   (urgent?'':status)+
+  (D.expert(s)?expertExample(s,true):clubDoor())+
   line('journal','Мои хозяйства','Перенос, резервная копия и другие фермы','slots')+
   card(toggleRow('sound','Звук',s.sound),toggleRow('ambient','Звуки природы',s.ambient),toggleRow('motion','Анимация',!reduced()),toggleRow('guide','Советы Ани',s.guide))+
   speakerOptions()+group(link('manual','Как играть'),link('about','Об игре')),

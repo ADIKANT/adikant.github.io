@@ -58,7 +58,8 @@ const DairyFleet=D=>{
    minutes+=cost.minutes;km+=leg.km;freight+=cost.freight;separate+=direct.freight
    const end=start+minutes,arrival=Math.floor(end/840)+1,value=o.unit*o.q
    const {loss}=D.cooling(s,o,mode,route,minutes)
-   points.push({o,from,km:leg.km,start:begin,end,arrival,loss,freight:cost.freight,value,lag:D.payment(o)})
+   const show=D.showDeadline(s,o)
+   points.push({o,from,show,missed:end>=show,km:leg.km,start:begin,end,arrival,loss,freight:cost.freight,value,lag:D.payment(o)})
    from=o.store;revenue+=value
   }
   const stops=manifest(s,points,ids).map(({batch,keep,standard,...d})=>{
@@ -67,7 +68,7 @@ const DairyFleet=D=>{
    return d
   })
   if(!why)why=orders.length<2?'Выберите минимум два магазина':s.cash<freight?'На дорогу не хватает '+(freight-s.cash)+' ₽. В кассе '+s.cash+' ₽.':''
-  return {ids,route,mode,seats,qty,stops,km,minutes,freight,separate,saved:separate-freight,net,revenue,start,end:start+minutes,why}
+  return {ids,route,mode,seats,qty,stops,misses:stops.filter(d=>d.missed).length,km,minutes,freight,separate,saved:separate-freight,net,revenue,start,end:start+minutes,why}
  }
  function bestTour(s,ids,route='short'){
   if(!Array.isArray(ids)||ids.length>drops(s)||ids.length<2)return null
@@ -76,7 +77,7 @@ const DairyFleet=D=>{
    if(left.length){for(const id of left)check([...list,id],left.filter(n=>n!==id));return}
    const a=tourInfo(s,list,route)
    if(a.why)return
-   if(!best||a.freight<best.freight||a.freight===best.freight&&a.minutes<best.minutes)best=a
+   if(!best||a.misses<best.misses||a.misses===best.misses&&(a.freight<best.freight||a.freight===best.freight&&a.minutes<best.minutes))best=a
   }
   check([],ids)
   return best
@@ -92,7 +93,7 @@ const DairyFleet=D=>{
    if(a.store===b.store)continue
    for(const route of ['short','safe','fast']){
     const t=bestTour(s,[a.id,b.id],route)
-    if(!t||t.saved<=0||t.net<0)continue
+    if(!t||t.misses||t.saved<=0||t.net<0)continue
     const priority=Number(a.accepted)+Number(b.accepted)
     if(!best||priority>best.priority||priority===best.priority&&t.net>best.net)best={...t,priority}
    }
@@ -100,16 +101,12 @@ const DairyFleet=D=>{
   return best
  }
  // Use one parcel per shop. Temperature icons are puzzle labels, not
- // real storage specifications. Both chambers have room for two groups.
+ // real storage specifications. A movable divider fits the actual load.
  function loadingTask(s,ids,route){
   const a=tourInfo(s,ids,route)
   if(a.why||ids.some(id=>s.today.load[id]!==undefined))return null
   const groups=a.stops.map(({o},i)=>({id:o.id,stop:i+1,buyer:D.shops[o.store].name,
-   product:D.products[o.p].name,qty:o.q,temp:D.standard(o)>=90||D.products[o.p].family==='rich'?2:5}))
-  for(const temp of [2,5]){
-   const extras=groups.filter(g=>g.temp===temp).slice(2)
-   for(const box of extras)box.temp=temp===2?5:2
-  }
+   product:D.products[o.p].name,qty:o.q,temp:['rich','fresh'].includes(D.products[o.p].family)?2:5}))
   return {ids:ids.slice(),route,groups,freight:a.freight,minutes:a.minutes}
  }
  function prepareTour(s,ids,route,score){

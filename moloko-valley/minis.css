@@ -136,7 +136,9 @@
 .mini-quote small{flex:1 0 100%;font-size:.9rem;color:#516555}
 .mini-play .mini-counter{min-height:40px;padding:9px 12px}
 .mini-accepted{background:#f0f7e5;border-color:#d9ebc4;gap:4px}
-.mini-trade .mini-main{flex:1 1 auto}
+.mini-trade .mini-main{flex:1 1 0;min-width:0}
+.mini-trade .mini-cancel{flex:none;white-space:nowrap}
+@media(max-width:360px){.mini-trade .mini-cancel{font-size:.91rem;padding-inline:9px}}
 .mini-reader{
  position:absolute;overflow:hidden;width:1px;height:1px;margin:-1px;pointer-events:none;
  clip-path:inset(50%);white-space:nowrap;
@@ -216,3 +218,17 @@ body.reduce .two-hands .squeeze.pressed svg{animation:none}
 .mini-carry .mini-icon.mini-fruit{width:100%;height:100%;filter:drop-shadow(0 4px 5px #50321041)}
 .mini-play .mini-food .mini-icon.mini-fruit{width:47px;height:47px;filter:none}
 @media(max-height:700px){.mini-play .mini-food .mini-icon.mini-fruit{width:36px;height:36px}}
+
+.mini-sample.mini-range{grid-template-columns:minmax(66px,auto) minmax(0,1fr) auto}
+.mini-range strong{white-space:nowrap}
+.mini-range .mini-swatch em{box-sizing:border-box;position:absolute;top:-3px;bottom:-3px;border:2px solid #174e34;background:#c2f09c66;box-shadow:0 0 0 1px #fff;border-radius:5px}
+/* On short phones leave the whole action row inside the scroll area.
+   Keep the picture ratio, the text size and the original hit targets. */
+@media (orientation:portrait) and (max-height:685px){
+ .mini-play.mini-feed{gap:7px}
+ .mini-feed .mini-playbody{gap:5px}
+ .mini-feed .mini-figure{width:min(100%,43vh);width:min(100%,43dvh);justify-self:center}
+ .mini-feed .mini-place{width:44px;height:44px;border-radius:14px}
+ .mini-feed .mini-order{min-height:46px}
+ .mini-feed .mini-ingredients .mini-food{padding-block:4px;gap:2px}
+}

@@ -23,12 +23,79 @@ const DairyNeighbors=D=>{
  }
  // A launch always gets its own optional tasting. A missed debut, the base
  // milk and a low-scoring recipe can also be presented through the album.
+ // Re-run the available actions on a copy. Old milk is used first, so buying
+ // a better lot alone does not improve an already full tank.
+ function betterSample(s,p,grade,latest){
+  const clone=t=>JSON.parse(JSON.stringify(t))
+  let best=0
+  function check(v,tip){
+   for(;;){
+    const a=D.plan(v,p,1,true)
+    if(!a.why){
+     best=max(best,a.quality)
+     if(a.quality>=grade&&a.finish<=latest)return {ready:a.finish,tip}
+    }
+    const at=D.nextAt(v)
+    if(at>latest-a.minutes-10||!D.fast(v))break
+   }
+  }
+  const direct=check(clone(s),'Для повторной пробы выберите отборный выпуск.')
+  if(direct)return direct
+  const a=D.plan(s,p,1,true),last=latest-a.minutes-10
+  if(last>=D.now(s)){
+   // Try removing just the older lots, or processing them while the
+   // supplier is on the way. No purchase, release or milking is committed.
+   const quoted=D.rawQuote(s),sizes=new Set([0,quoted.cap])
+   let consumed=0
+   for(const lot of s.lots.filter(l=>l.p===-1).sort((a,b)=>a.end-b.end)){
+    consumed+=lot.qty
+    if(consumed<=quoted.cap)sizes.add(consumed)
+   }
+   const tryNew=(v,tip)=>{
+    let option=check(clone(v),tip+'Выберите отборный выпуск.')
+    if(option)return option
+    const packs=max(1,Math.ceil((a.litres-D.raw(v))/D.materials.raw.step))
+    if(last>=D.now(v)+15){
+     const t=clone(v)
+     if(D.buy(t,0,'raw',packs)){
+      option=check(t,tip+'Закажите у соседей '+packs*D.materials.raw.step+' л и дождитесь молока. Выпустите отборный ящик.')
+      if(option)return option
+     }
+    }
+    if(last>=D.now(v)+14){
+     const t=clone(v)
+     if(D.milk(t))return check(t,tip+'Подоите стадо и дождитесь молока. Выпустите отборный ящик.')
+    }
+   }
+   for(const n of sizes){
+    const t=clone(s)
+    if(n&&!D.sellRaw(t,n))continue
+    const result=tryNew(t,n?'Сдайте сыроварне '+n+' л. ':'')
+    if(result)return result
+    if(D.raw(t)&&last>=a.busyUntil+a.minutes){
+     const qty=Math.min(D.plan(t,0).max,Math.ceil(D.raw(t)/D.products[0].raw))
+     if(qty&&D.produce(t,0,qty)){
+      const r=tryNew(t,(n?'Сдайте сыроварне '+n+' л. ':'')+'Сначала разлейте молоко в ящики ('+qty+'). ')
+      if(r)return r
+     }
+    }
+   }
+  }
+  const gap=grade-best
+  return {why:best&&best<grade?'Качество отборного ящика '+best+' из 100. До нужных '+grade+' не хватает '+gap+(gap%10===1&&gap%100!==11?' балла.':' баллов.')+' Попробуйте другой продукт. Приглашение сохранится.':
+   'До последнего самовывоза не успеваем приготовить ящик нужного качества. Приглашение сохранится.'}
+ }
  function firstPickup(s,p,grade=0){
   const now=D.now(s),end=s.day*840
   const item={id:-1,p,store:1,trial:true,q:1,unit:1,until:s.day,standard:grade}
   const travel=D.freight(s,item).minutes
   const cover=D.cover(s,item)
   let ready=cover.ready?now:cover.waiting?cover.at:Infinity
+  if(grade&&ready+travel>=end){
+   const q=betterSample(s,p,grade,end-1-travel)
+   if(q.why)return q
+   return {...q,finish:q.ready+travel,why:''}
+  }
   if(!Number.isFinite(ready)){
    const a=D.plan(s,p,1)
    if(a.line<1||a.room<1||!s.recipes.includes(p))return {why:'Нет места для выпуска и самовывоза сегодня'}
@@ -58,13 +125,14 @@ const DairyNeighbors=D=>{
   const road=s.jobs.find(j=>j.order?.trial&&j.p===p)
   const next=review?review.day+3:s.day,standard=review?92:0
   const unit=round(D.quote(s,p)*1.07)
+  let pickup
   const why=!s.recipes.includes(p)?'Сначала откройте рецепт':!s.buildings.lab?'Нужна лаборатория':
    pending?'Лавка уже ждет ящик':road?'Образец в пути':review?.quality>=92?'Золотая отметка уже есть':
    s.day<5?'Лавка начнет принимать заявки с пятого дня':s.day<next?'Повторим пробу в день '+next:
    s.tastingDay===s.day?'Сегодня вы уже пригласили лавку. Новая заявка завтра.':
    s.orders.some(o=>o.trial)?'Сначала отправьте другой пробный ящик':
-   firstPickup(s,p,standard).why
-  return {why,unit,standard,pending,road,review}
+   (pickup=firstPickup(s,p,standard)).why
+  return {why,unit,standard,pending,road,review,tip:pickup?.tip}
  }
  function sample(s,p,repeat=false){
   const a=tastingInfo(s,p)
@@ -176,7 +244,8 @@ const DairyNeighbors=D=>{
   const fee=round(products[p].price*z.fee/10)*10
   const dates=[s.day,floor((s.day+l.until)/2),l.until]
   const why=currentShelf(s)?'Заявка этой недели уже подана':l.until-s.day<2?'Заявки на эту неделю закрыты':
-   s.rep<b.rep?'Нужно репутации · '+b.rep:D.capacity(s)<q?'Не хватает мощности цеха':s.cash<fee?'Не хватает на оформление витрины':''
+   s.rep<b.rep?'Нужна репутация от '+b.rep:D.capacity(s)<q?'Не хватает мощности цеха':s.cash<fee?'Не хватает на оформление витрины':
+   D.promiseWindow(s,{id:s.seq,store,p,q,standard,unit,until:s.day}).reason
   return {week:l.start,p,store,tier,pitch,standard,q,unit,fee,dates,lag:r.lag,won,foe:opponent.foe,score,theirs:opponent.score,why}
  }
  function addShelfOrder(s){

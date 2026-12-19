@@ -34,7 +34,7 @@ function compareCows(b,coat){
   fields.map(([,key,max,u])=>'<span>'+num(r[key])+u+'<i style="--v:'+Math.round(r[key]/max*100)+'%"></i></span>').join('')+
   '<strong>'+rub(r.cost)+'</strong>','breed-grid'+(b===i?' picked':''),false,r.name+', '+r.yieldL+' л, жирность '+num(r.fat)+'%, корм '+r.feed+' кг, '+rub(r.cost))).join('')+'</div>'+
   small('Показатели за один день в игре. Выберите строку, чтобы познакомиться с породой.')+
-  '<div class="choice-portrait">'+pictureCow(makePortrait(b,coat),'happy')+'<div><b>'+D.breeds[b].name+'</b>'+small(D.breeds[b].about+' '+breedAdvice(b))+btn('coat','Сменить окрас','link')+'</div></div>'+
+  '<div class="choice-portrait">'+pictureCow(makePortrait(b,coat),'happy')+'<div><b>'+D.breeds[b].name+'</b>'+small(D.breeds[b].about+' '+breedAdvice(b))+small('Больше всего любит '+treatCase(D.purchaseInfo(s,b).favorite)+'.')+btn('coat','Сменить окрас','link')+'</div></div>'+
   details('Откуда эта порода?',breedStories[b],small('Удой зависит от ухода, здоровья, питания и погоды. Цифры в таблице относятся к игре.'))
 }
 function yardDoor(){
@@ -211,6 +211,7 @@ function productionCoach({p=0,n=1,select=false,forOrder}){
 // Show a small explanation once per topic. Closing it only changes this farm's tutorial state.
 function coachCard(id){
  if(!s?.guide||s.day<2||s.tips.includes('help:'+id)||id==='market'||id==='factory'&&view.forOrder)return ''
+ if(id==='tour'&&view.confirm&&view.ids?.some(i=>orderFor(i)?.festival))return ''
  const hints={
   orders:s.day<4?'Свободный заказ можно пропустить. Если пообещали поставку, проверьте срок. За опоздание есть штраф.':'Сначала выполните обещания. Несколько близких заказов можно объединить в один рейс.',
   warehouse:'Сначала отгружаем партии с коротким сроком. Сегодня последний день? Ищите покупателя до закрытия дня.',

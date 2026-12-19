@@ -72,7 +72,14 @@ function lessonState(v){
  return v.lesson?{...s,practice:v.lesson.original}:s
 }
 const repeatLesson=v=>!v.curd&&D.adult(s)&&D.attempts(lessonState(v),v.p)>0
-const sampleProblem=v=>v.drill?.task||v.lesson?.question||D.prototypes(s,v.p,v.track)
+function sampleProblem(v){
+ if(v.drill)return v.drill.task
+ if(v.lesson)return v.lesson.question
+ if(v.issued)return v.issued
+ const q=D.prototypes(s,v.p,v.track)
+ if(v.part===3&&!v.curd)v.issued=q
+ return q
+}
 function stageChoices(v,sequence,gap){
  if(gap<0)return sequence
  const other=alternatives[labActions[v.p][gap]].slice(0,2)
@@ -81,7 +88,10 @@ function stageChoices(v,sequence,gap){
 }
 const lessonMethods={first:'С первого раза',guided:'С подсказкой',retry:'После ошибки',review:'После разбора',skipped:'Сразу к образцам'}
 function lessonRecord(r){
- return lessonMethods[r.method]+'. '+(r.right?'Верная проба с первого раза.':r.corrected?'Проба исправлена после разбора.':'Первая проба не подошла.')+' Лучшая оценка '+r.score+' из 100.'
+ const outcome=r.method==='first'?'С первого раза вы выбрали подходящий образец.':
+  r.method==='review'?(r.corrected?'После разбора вы выбрали подходящий образец.':'После разбора можно изменить выбор.'):
+  lessonMethods[r.method]+'. '+(r.right?'Сразу выбрали подходящий образец.':r.corrected?'Проба исправлена после разбора.':'Первая проба не подошла.')
+ return outcome+' Лучшая оценка '+r.score+' из 100.'+(r.mastered?' ★ Новый пример решен самостоятельно.':'')
 }
 function lessonHistory(p){
  const rows=(s.practice?.log||[]).filter(r=>r.p===p).reverse()
@@ -215,7 +225,9 @@ function workshop(v){
   }).join('')
   if(v.drill){
    const checked=v.drill.checked
-   const display=checked?note((sample===proto.expected?'Верно. ':'Проверьте расчет. ')+proto.reason+' Подходит '+sampleLetter(proto,proto.expected)+'.',sample===proto.expected?'':'warn'):small(proto.terms)
+   const record=s.practice?.log?.find(r=>r.p===p&&r.visit===v.lesson?.visit)
+   const badge=record?.mastered?' ★ Новый пример решен самостоятельно.':record?.drills===v.drill.n?' Для отметки мастерства решите новый пример без разбора.':''
+   const display=checked?note((sample===proto.expected?'Верно. ':'Проверьте расчет. ')+proto.reason+' Подходит ' +sampleLetter(proto,proto.expected)+'.'+badge,sample===proto.expected?'':'warn'):small(proto.terms)
    return sheet('Еще один расчет','lab',tip(proto.brief)+'<div class="food-options samples">'+samples+'</div>'+display,
     btn('back','К результату')+(checked?mainBtn('labDrill','Новая задача'):mainBtn('drillCheck','Проверить',sample<0)),'Та же задача с другими условиями')
   }
@@ -236,6 +248,7 @@ function workshop(v){
    (v.lastRating!==undefined?small(safe(v.lastMix||'')+' За смешивание '+v.lastRating+' из 100. Учитываем лучшую оценку '+score+'.'):'')+
    studyTerms(result,score)+
    (a.why?note(a.why+'. Можно закончить задание бесплатно.','warn'):'')+
+   (log&&log.method!=='first'&&!log.mastered&&D.adult(s)?small('Для отметки мастерства решите еще один пример с первой попытки. Это бесплатно и на исследование не влияет.'):'')+
    (a.why?'':btn('labFree','Завершить без оплаты'))+(D.adult(s)?btn('labDrill','Еще раз с другими числами')+btn('labAgain','Новая задача по продукту'):'')+
    small('Плата за исследование и выпуск ящиков считаются отдельно.')
   if(!D.edition(s,p)?.current&&!s.research)body+=line('lab','Составить свой рецепт','Можно выбрать отдельную серию для покупателя.','kitchen:'+p,flag('На кухню'))
@@ -256,7 +269,7 @@ function studyTerms(q,score){
 }
 function labReceipt(v){
  const q=D.studyResult(s,v.p,v.track,v.score)
- return sheet('Запустить исследование?','lab',hero('p'+v.p,'Оценка '+v.score+' из 100',article(v.p),'Смешивание завершено. Деньги и молоко пока на ферме.')+
+ return sheet('Запустить исследование?','lab',hero('p'+v.p,'Оценка '+v.score+' из 100',article(v.p),(v.lastMix?safe(v.lastMix)+' ':'')+'Деньги и молоко пока на ферме.')+
   studyTerms(q,v.score)+whyNote(q.why),
   btn('back','Отмена')+mainBtn('approveStudy','Запустить за '+rub(q.fee),!!q.why))
 }
@@ -264,7 +277,7 @@ function confirmStudy(v,approved=false){
  const {p,track,score,sample,taste}=v
  if(!approved&&checkReserve('research',[p,track,score,sample],()=>confirmStudy(v,true)))return
  if(D.research(s,p,track,score,sample,!!v.lesson)){
-  if(taste!==undefined&&!v.tasteSaved)D.finishTasting(s,taste)
+  if(taste!==undefined&&!v.tasteSaved)D.finishTasting(s,taste,v.blend)
   s.minis={...s.minis,lab:Math.max(score,s.minis?.lab||0)}
   persist();hud();sound('success')
   if(historyStack.at(-1)?.id==='lab')historyStack.pop()
@@ -277,14 +290,18 @@ function workshopAction(id,i,b){
  const scenario=useCase(v)?D.situation(lessonState(v),v.p):null,known=repeatLesson(v)
  const q=sampleProblem(v)
  if(id==='labDrill'&&D.adult(s)&&v.lesson&&(v.part===4||v.drill?.checked)){
-  const n=(v.drill?.n||0)+1
+  const r=s.practice?.log?.find(r=>r.p===v.p&&r.visit===v.lesson.visit)
+  const n=Math.min(9999999,Math.max(v.drill?.n||0,r?.drills||0)+1)
   const task=D.sameRule(s,v.p,v.track,v.lesson.question,n)
   if(!v.drill)historyStack.push({...v})
   return show('workshop',{...v,part:3,sample:-1,drill:{n,task,checked:false}},true)
  }
  if(v.drill){
   if(id==='tasteTest'&&[0,1].includes(i))return update({sample:i,drill:{...v.drill,checked:false}})
-  if(id==='drillCheck'&&v.sample>=0)return update({drill:{...v.drill,checked:true}})
+  if(id==='drillCheck'&&v.sample>=0){
+   if(D.markPractice(s,v))vault.save(currentSlot,s)
+   return update({drill:{...v.drill,checked:true}})
+  }
   return
  }
  if(id==='labSkip'&&known&&v.part<2)return update({part:3,found:true,done:3,hint:'',skipped:true},false)
@@ -420,7 +437,7 @@ function tasting(){
   row('<b>Отзывы · '+tried+' из '+D.products.length+'</b>',flag('★ '+gold+' из '+D.products.length,'yellow'))+
   reminder+'<div class="taste-pages">'+group+'</div>'+
   card(line('p'+p,t.name,t.brand,'',flag(review?review.quality+' / 100':label,excellent?'yellow':''),'taste-selected'),
-   review?'<h2>'+label+'</h2>'+small('«'+shopNotes[p]+'»'):'',active,why?small(why):'',
+   review?'<h2>'+label+'</h2>'+small('«'+shopNotes[p]+'»'):'',active,why?small(why):q.tip?small(q.tip):'',
    grade?small(goal)+(stock?small(stock+improve):''):'',!q.why?note('«Добрая лавка» готова купить ящик за '+rub(q.unit)+'. Заберут сами. За пропуск штрафа нет. Можно позвать один раз за день.'):'')+
   details('Как собрать коллекцию',small('Нажмите на любую упаковку. Сперва откройте рецепт в лаборатории. Первый отзыв запишем после доставки. Если оценка ниже 92, через три дня можно показать улучшенную партию.'),
    small('За золото на всех двенадцати карточках в профиле появится награда «Золотая ложка».'))+

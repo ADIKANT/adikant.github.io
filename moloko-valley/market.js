@@ -187,7 +187,10 @@ const DairyMarket=E=>{
  }
  function offer(s,p,q,store,extra={}){
   const unit=round(quote(s,p)*shops[store].rate*1.035/10)*10
-  const terms=extra.series||extra.lesson||extra.bid?{}:E.storeTerms(s,store,p,extra.unit??unit)
+  // A regular buyer pays its own fixed premium. Keep the settlement
+  // delay, but never attach unrelated daily discounts to its receipt.
+  const retail=extra.series||extra.lesson||extra.bid?{}:E.storeTerms(s,store,p,extra.unit??unit)
+  const terms=extra.regular?(retail.lag===undefined?{}:{lag:retail.lag}):retail
   return {id:s.seq++,p,q,unit,store,until:s.day+(store>=2?1:0),accepted:false,...extra,...terms}
  }
  // An open enquiry only tops up this shop. Accepted work, launches,
@@ -253,7 +256,7 @@ const DairyMarket=E=>{
  }
  function accept(s,id){
   const o=s.orders.find(a=>a.id===id)
-  if(!o||o.accepted||o.trial||o.festival||E.orderWindow(s,o).late)return false
+  if(!o||o.accepted||o.trial||o.festival||E.promiseWindow(s,o).blocked)return false
   o.accepted=true;return true
  }
  function tender(s,p){
@@ -269,12 +272,13 @@ const DairyMarket=E=>{
   const b=shops[s.rep>=70?5:s.rep>=60?2:1],q=min(E.capacity(s),max(1,ceil(s.cows.length*1.2))),price=round(quote(s,p)*b.rate*1.06*(mods(s).tender||1))
   return {store:b.id,q,price,minUnit:ceil(price*.95),maxUnit:floor(price*1.1)}
  }
- function historicNegotiation(s,p,unit,qty,score){
+ function historicNegotiation(s,p,unit,qty,score,select=false){
   if(!s.recipes.includes(p)||s.today.bid||s.total.ship<2||!E.validScore(score))return false
   const a=historicBid(s,p)
   if(!Number.isInteger(qty)||qty<0||qty>a.q||!Number.isInteger(unit)||qty&&(unit<a.minUnit||unit>a.maxUnit))return false
   const b=shops[a.store],ch=b.priority
-  const us=customerScore(ch,unit/a.price,91+s.buildings.lab*2,s.rep,qty)*(1+score*.009)
+  score=qty?E.rateBid(s,p,select,a,unit,qty).score:0
+  const us=customerScore(ch,unit/a.price,91+s.buildings.lab*2,s.rep,qty)
   const other=s.rivals.map(r=>({r,value:r.stock[p]>=qty?customerScore(ch,r.rates[p],r.quality,r.reliability,r.stock[p])*(.69+.13*roll(s.seed,r.id,p,s.day))*(s.story?.id===26&&r.id===2?1.26:1):0})).sort((a,b)=>b.value-a.value)[0]
   const won=!!qty&&(!active(s)||us>=other.value)
   s.today.bid={p,unit,qty,won,store:a.store,rival:other.r.id,score}

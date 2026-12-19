@@ -67,6 +67,33 @@ function difficultyPage(){
   card(toggleRow('guide','Советы Ани',s.guide),toggleRow('spotlight','Подсвечивать шаги',D.pointsOut(s)),toggleRow('narrate','Читать подсказки автоматически',D.narrates(s)))+
   btn('changeMode','Сравнить режимы фермы'),mainBtn('back','Готово'))
 }
+// Live, read-only tariff comparison on the next batch, including the
+// production queue. A locked tariff is never quoted as switchable.
+function nearestBatch(state){
+ const o=state.orders.filter(x=>state.recipes.includes(x.p)&&D.cover(state,x).missing)
+  .sort((a,b)=>Number(b.accepted)-Number(a.accepted)||a.until-b.until)[0]
+ const p=o?.p??0,n=o?D.cover(state,o).missing:1
+ const select=!!o&&D.plan(state,p,n).quality<D.standard(o)
+ return {o,p,n,select}
+}
+function expertExample(state,action=false){
+ if(!D.expert(state))return ''
+ const {o,p,n,select}=nearestBatch(state)
+ const base=D.tariffInfo(state,'flat',p,n,select),locked=state.today.made>0
+ const key=state.today.grid||'flat'
+ const offer=locked?D.tariffInfo(state,key,p,n,select):D.tariffs.filter(k=>k!=='flat').map(k=>D.tariffInfo(state,k,p,n,select)).filter(a=>!a.why).sort((a,b)=>a.fee-b.fee)[0]
+ const diff=base.fee-offer.fee
+ const desc=locked?'До вечера действует тариф "'+gridNames[key]+'". Розлив обойдется в '+rub(offer.fee)+'.':
+  'Фиксированная цена '+rub(base.fee)+', по тарифу "'+gridNames[offer.key]+'" '+rub(offer.fee)+'. '+
+  (diff?'Экономия по тарифу "'+gridNames[diff>0?offer.key:'flat']+'" составит '+rub(Math.abs(diff))+'.':'Цены совпадают. Проверьте другое время.')
+ return card('<b>Ближайшая партия</b>',small(safe(pr(p).name)+', '+plural(n)+(o?' для магазина "'+stores(o.store).name+'"':'')+'. Расчет на '+formatTime(base.minute)+'. '+desc),
+  action?btn('expertBatch','Сравнить на моей ферме'):'',action?clubDoor(state):small('В целях сезона можно открыть постоянного покупателя. Участие добровольное.'))
+}
+function openExpertBatch(){
+ if(!D.expert(s))return
+ const {o,p,n,select}=nearestBatch(s)
+ return show('power',{key:s.today.grid||'flat',p,n,forOrder:o?.id,select})
+}
 function changeMode(){
  const mode=D.expert(s)?'classic':'expert',next=D.changeStyle(s,mode),free=vault.records.findIndex(v=>!v)
  const locked=vault.blocked(currentSlot),name=playName(next)
@@ -78,6 +105,7 @@ function changeMode(){
    small(activitySummary(next)+' Оба уровня можно менять отдельно.'),
    s.today.made?small('Сегодняшний тариф закреплен до вечера. Оплаченные партии сохранят свою цену.'):'',
    mode==='classic'&&s.nextGrid?small('Завтра действует обычная цена. Если вернетесь в режим Эксперт сегодня, вернем выбранный тариф на завтра.'):'')+
+  expertExample(next)+
   (free>=0?btn('moveMode:copy:'+mode,'Начать на копии в месте № '+(free+1)):note('Все места заняты. Скачайте текущую ферму или смените режим здесь. Другие хозяйства останутся на месте.','warn'))+
   (locked?recoveryTools(currentSlot):small(vault.records[currentSlot]?.returnPoint?'В точке возврата останется день '+vault.records[currentSlot].returnPoint.day+', до первой смены режима. Ежедневный резерв сохранится.':'Перед первой сменой режима сохраним точку возврата в разделе "Мои хозяйства". Ежедневный резерв останется.'))+
   (locked?'':btn('download:'+currentSlot,'Скачать ферму до перехода')),

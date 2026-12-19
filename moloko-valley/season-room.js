@@ -104,9 +104,57 @@ function inviteDoor(){
 function nextVictory(){
  return inviteDoor()||(D.courseUnlocked(s)?line('truck',s.direction?'Цель сезона':'Выбрать специализацию',s.direction?courseTask(s.direction.key):'Попробуйте дальние рейсы или маленькие партии для разных магазинов.','seasonGoals'):seasonDoor())
 }
+function clubDoor(state=s){
+ if(!D.hasClub(state))return ''
+ const a=D.clubPlan(state)
+ const available=Object.keys(state.regulars||{}).filter(k=>!D.regularOffer(state,k,state.recipes[0])?.why)
+ const desc=available.length?'Можно выбрать продукт для заказа. '+available.map(k=>stores(D.clubRules[k].store).name).join(', ')+'.':
+  a?a.name+'. Зачтено '+a.marks.length+' из '+a.goal+'. '+(a.today?'Зачтем вечером, если условия сохранятся.':a.reason):
+  state.club?'Пауза до вашего решения. Отметки сохранены.':state.regulars?'Узнайте дату следующего заказа или выберите новую цель.':'Выберите цель на сезон и откройте постоянного покупателя.'
+ return line('trophy','Постоянные покупатели',desc,'clubPage',flag('К целям'))
+}
+function clubPage({offer,product}){
+ if(!D.hasClub(s))return seasonGoals()
+ const a=D.clubPlan(s),p=s.recipes.includes(product)?product:defaultProduct()
+ const regular=offer&&D.regularOffer(s,offer,p)
+ if(regular){
+  const {store,grade,unit,q,why}=regular
+  return sheet(stores(store).name,'market',
+   note('Выберите продукт на эту неделю. Магазин купит '+plural(q)+' с качеством от '+grade+' и прибавит '+D.regularBonus+'% к своей базовой цене.')+
+   '<div class="club-products">'+s.recipes.map(i=>btn('callProduct:'+i,img('p'+i,'')+'<span>'+safe(pr(i).name)+'</span>',i===p?'primary':'quiet',false,pr(i).name+(i===p?', выбрано':''))).join('')+'</div>'+
+   card(count('За ящик',rub(unit)),count('Вся партия',rub(q*unit)),
+    small('Заказ доступен до 21:59 завтра. Пока вы не обещали доставку, штрафа нет. Новый заказ у этого магазина можно открыть со следующей недели.'),
+    whyNote(why)),btn('clubBack','К целям')+mainBtn('callRegular:'+offer,'Открыть заказ на '+rub(q*unit),!!why))
+ }
+ const list=Object.entries(D.clubRules).map(([key,r])=>{
+  const plan=D.clubPlan(s,key),earned=s.regulars?.[key],shop=stores(r.store).name
+  const call=earned&&D.regularOffer(s,key,p)
+  return card(row('<h3>'+r.name+'</h3>',flag(plan.marks.length+' из '+r.goal,plan.active?'yellow':'')),
+   track(100*plan.marks.length/r.goal),small(r.rule),
+   small((earned?'Магазин "':'Откроется магазин "')+shop+'". Раз в неделю выбирайте продукт для заказа. Магазин купит '+plural(r.q)+' с качеством от '+r.grade+' и доплатит '+D.regularBonus+'% к своей базовой цене.'),
+   count('Дни сезона',plan.start+'–'+plan.until),
+   plan.active?note(plan.today?'Пока день идет в зачет. Проверим условия при закрытии.':plan.reason):'',
+   plan.marks.length?small((plan.marks.length===1?'Зачтен день ':'Зачтены дни ')+plan.marks.join(', ')+'.'):'',
+   earned?line('market',shop,call.why||'Выбрать продукт для заказа',call.why?'':'clubCall:'+key,flag('Побед '+earned)):'',
+   plan.active&&!plan.won?group(btn('selectClub:off','Пауза'),btn(key==='care'?'farm':key==='pair'?'tour':'orders',key==='care'?'К стаду':key==='pair'?'Развозка':'Заказы')):
+    plan.won?'':plan.lock?small(plan.lock):btn('selectClub:'+key,a?'Сменить цель':'Выбрать цель'))
+ })
+ return sheet('Постоянные покупатели','trophy',note('Участие добровольное. Вечером проверяем одну выбранную цель. Смена цели и пауза сохраняют отметки до конца сезона. За пропуск нет штрафа. Открытые магазины останутся с вами.')+
+  list.join(''),btn('back','Назад')+mainBtn('close','К игре'))
+}
+function clubAction(id,a){
+ if(view.id!=='clubPage')return
+ if(id==='selectClub'&&D.chooseClub(s,a))return refresh(a==='off'?'Отметки сохранены.':D.clubRules[a].name+'. Цель выбрана.','trophy')
+ if(id==='clubBack')return update({offer:null},false)
+ if(id==='clubCall'&&s.regulars?.[a])return update({offer:a,product:defaultProduct()},false)
+ if(id==='callProduct'&&s.recipes.includes(Number(a)))return update({product:Number(a)})
+ if(id==='callRegular'&&view.offer===a&&D.callRegular(s,a,view.product)){
+  persist();hud();return show('order',{orderId:s.focusOrder},true)
+ }
+}
 function seasonGoals(){
  const a=s.souvenir
- return sheet('Цели фермы','trophy',festivalPanel()+inviteDoor()+courseCard()+
+ return sheet('Цели фермы','trophy',festivalPanel()+inviteDoor()+clubDoor()+courseCard()+
   (s.day%14===0?seasonCard(true):'')+seasonCard()+seasonRecap()+
   (s.distinctions?metrics(...Object.entries(s.distinctions).map(([key,n])=>[D.courses[key].name,n])):'')+
   (a?line('trophy','Благодарности магазинов. Всего '+a.count,stores(a.store).name+', день '+a.day+'. '+pr(a.p).name+', качество '+a.grade+'.','buyers'):'')+
@@ -118,6 +166,7 @@ function seasonNews(){
  const open=D.courseUnlocked(s)&&!s.direction
  return (s.festival||D.hasFestival(s)&&first?line('trophy','Фестиваль долины',s.festival?D.festivals[s.festival.key].name+'. Зачтено поставок '+s.festival.marks.length+'.':'Выберите одну из четырех программ для опытной фермы.','seasonGoals',flag('Показать')):'')+
   (first?seasonRecap()+seasonDoor():'')+
+  (s.club||first||s.regulars&&s.day%7===1?clubDoor():'')+
   (s.invitation?.day===s.day?inviteDoor():'')+
   (open&&(first||s.day%7===1||s.masterDay===s.day-1)?line('trophy','Специализация на сезон','Дальние рейсы или свежие партии для разных магазинов.','seasonGoals',flag('Выбрать')):'')+
   (s.rematch?.day+7===s.day?weekComparison():'')+

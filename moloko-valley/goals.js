@@ -209,6 +209,93 @@ function DairyGoals(D){
   delete s.invitation
   return true
  }
+ // Three optional season goals. The farm keeps one notebook until the end
+ // of the season. A pause or a mode switch never resets a completed day.
+ const regularBonus=12
+ const clubRules={
+  early:{name:'К открытию',goal:4,store:1,q:2,grade:92,
+   rule:'В четыре разных дня доставьте заказ в магазин до 12:00. В эти дни обойдитесь без срочной покупки молока у соседей.'},
+  pair:{name:'Один фургон',goal:3,store:2,q:4,grade:96,
+   rule:'В три разных дня развезите заказы в два магазина одним рейсом. Средняя оценка каждого заказа должна быть не ниже 96. Других поставок магазинам в этот день быть не должно.'},
+  care:{name:'Заботливый двор',goal:5,store:0,q:1,grade:94,
+   rule:'В пять разных дней накормите всех коров дома и погладьте хотя бы одну. Можно позвать Нину. К вечеру здоровье каждой коровы должно быть не ниже 85.'}
+ }
+ const hasClub=s=>D.adult(s)&&(!!s.club||!!s.regulars||D.expert(s)||s.buildings.works>=2||unlocked(s)||s.cows.some(c=>c.unfed>0))
+ function clubPlan(s,key=s.club?.active){
+  if(!Object.hasOwn(clubRules,key))return null
+  const r=clubRules[key],f=s.club,marks=f?.marks[key]||[]
+  const done=s.today.done.filter(o=>!o.trial),last=seasonStart(s.day)+13
+  const start=f?.start??(last-s.day+1<r.goal?last+1:last-13)
+  const active=f?.active===key,ready=active&&s.day>=start,won=marks.length>=r.goal
+  let reason=''
+  if(won)reason='Цель выполнена. Открыт постоянный покупатель.'
+  else if(s.day<start)reason='Старт в день '+start+'.'
+  else if(key==='care'){
+   if(s.pasture)reason='За стадом сейчас ухаживают соседи.'
+   else if(s.cows.some(c=>c.lastFeed!==s.day))reason='Покормите всех коров.'
+   else if(!s.cows.some(c=>c.lastCare===s.day))reason='Погладьте одну корову.'
+   else if(s.cows.some(c=>c.health<85))reason='Кому-то из стада нужен отдых.'
+  }else if(key==='early'){
+   if(s.today.ordered?.['0_raw'])reason='Сегодня купили молоко срочно. Попробуйте завтра.'
+   else if(!done.some(o=>o.clubDay===key&&o.arrived<240))reason=s.today.minutes>=240?'Сегодня не успели. Следующая попытка завтра до полудня.':'Нужна поставка до 12:00.'
+  }else{
+   const trips=new Set(done.map(o=>o.departure??-o.id))
+   if(trips.size>1)reason='Сегодня было несколько рейсов. Попробуйте завтра.'
+   else if(done.some(o=>o.grade<96))reason='В сегодняшней поставке оценка ниже 96.'
+   else if(new Set(done.filter(o=>o.clubDay===key).map(o=>o.store)).size<2)reason='Нужны две остановки в одной развозке.'
+  }
+  const today=ready&&!won&&!reason
+  const lock=!hasClub(s)?'Улучшите цех до второго уровня или выберите режим "Эксперт".':
+   key==='pair'&&!s.buildings.garage?'Сначала постройте гараж.':
+   !won&&f&&f.until-s.day+1<r.goal-marks.length?'До конца сезона не хватит дней. Заработанные отметки останутся до подведения итогов.':''
+  return {...r,key,start,until:start+13,marks:marks.slice(),active,won,today,reason,lock}
+ }
+ function chooseClub(s,key){
+  if(!hasClub(s))return false
+  if(key==='off'){
+   if(!s.club?.active)return false
+   s.club.active=''
+   return true
+  }
+  const a=clubPlan(s,key)
+  if(!a||a.lock||a.won||a.active)return false
+  s.club??={start:a.start,until:a.until,marks:{early:[],pair:[],care:[]}}
+  s.club.active=key
+  return true
+ }
+ function clubNight(s){
+  const f=s.club
+  if(!f||f.start>s.day)return
+  const a=clubPlan(s)
+  if(a?.today&&!f.marks[a.key].includes(s.day)){
+   const n=f.marks[a.key].push(s.day)
+   const success=n===a.goal
+   if(success){
+    const book=s.regulars??={}
+    book[a.key]=(book[a.key]||0)+1
+   }
+   D.note(s,a.name+'. Зачтено '+n+' из '+a.goal+'. '+(success?'Теперь вы выбираете продукт для заказа. Покупатель '+D.shops[a.store].name+'.':'День зачтен.'),'trophy')
+  }
+  if(s.day===f.until)delete s.club
+ }
+ // One non-binding call per buyer each week. The player selects a product.
+ // Ordinary stock allocation, deadlines, payment and transport still apply.
+ function regularOffer(s,key,p){
+  if(!Object.hasOwn(clubRules,key)||!s.regulars?.[key]||!Number.isInteger(p)||!s.recipes.includes(p))return null
+  const {store,q,grade}=clubRules[key],week=s.day-(s.day-1)%7
+  const why=s.calls?.[key]===week?'Следующий заказ в день '+(week+7)+'.':
+   s.orders.length>=46?'Сначала отправьте один из заказов.':''
+  const unit=round(D.quote(s,p)*D.shops[store].rate*(1+regularBonus/100))
+  return {p,q,store,unit,week,grade,until:s.day+1,why}
+ }
+ function callRegular(s,key,p){
+  const a=regularOffer(s,key,p)
+  if(!a||a.why)return false
+  const o=D.offer(s,p,a.q,a.store,{personal:true,regular:key,standard:a.grade,until:a.until,unit:a.unit})
+  s.orders.unshift(o);s.focusOrder=o.id
+  ;(s.calls??={})[key]=a.week
+  return true
+ }
  function weekStats(start,s){
   const a={start:start.day,until:start.day+6,p:start.p}
   return {qty:s.total.qty-start.qty,profit:s.total.profit-start.profit,rank:D.standings({...s,league:a}).rank}
@@ -227,7 +314,7 @@ function DairyGoals(D){
    D.note(s,'Повтор недели завершен. Сравните продажи, прибыль и место в профиле.','trophy')
   }
  }
- return {festivals,festivalMenu,showDeadline,festivalWindow,hasFestival,festivalQuote,enterFestival,festivalRequest,festivalOrder,festivalService,seasonStart,premiumCases,targetAfter,seasonPlan,stretch,chooseBonus,courses,courseUnlocked:unlocked,
+ return {regularBonus,clubRules,hasClub,clubPlan,chooseClub,clubNight,regularOffer,callRegular,festivals,festivalMenu,showDeadline,festivalWindow,hasFestival,festivalQuote,enterFestival,festivalRequest,festivalOrder,festivalService,seasonStart,premiumCases,targetAfter,seasonPlan,stretch,chooseBonus,courses,courseUnlocked:unlocked,
   courseStart,chooseCourse,addCourseOrder,courseService,finishSeason,awardSeason,inviteMaster,claimInvite,
   weekStats,weekBase,rematch,finishRematch}
 }

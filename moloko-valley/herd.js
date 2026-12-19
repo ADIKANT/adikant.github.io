@@ -7,15 +7,26 @@ const DairyHerd=E=>{
  const cowLevel=c=>1+[12,35,72,125].filter(x=>c.xp>=x).length
  const points=c=>cowLevel(c)-1-sum(c.skills,x=>x)
  const validScore=v=>Number.isInteger(v)&&v>=0&&v<=100
+ // Preview and purchase share the same private draw. A pre-existing
+ // favourite belongs to the cow and is never recalculated on load.
+ function newFavorite(s,breed,id=s.nextCow){
+  const own=breeds[breed]?.favorite??0
+  const kin=s.cows.filter(c=>c.breed===breed)
+  if(!kin.length)return own
+  const count=[0,1,2].map(k=>kin.filter(c=>c.favorite===k).length)
+  const few=Math.min(...count)
+  const pool=[0,1,2,own].filter(k=>count[k]===few)
+  return pool[Math.floor(roll(s.seed,id,breed,1609)*pool.length)]
+ }
  function makeCow(s,breed,name,coat=0){
   const id=s.nextCow++,b=breeds[breed]
   return {id,breed,coat,basis:0,name:E.clean(name,18)||E.nickname(s,id),trust:45,mood:80,health:100,xp:0,skills:[0,0,0],
-   favorite:b.favorite,temper:Math.floor(roll(s.seed,id,143)*4),litres:0,record:0,bought:s.day,lastMilk:0,lastFeed:0,lastCare:0,lastRest:0,
+   favorite:newFavorite(s,breed,id),temper:Math.floor(roll(s.seed,id,143)*4),litres:0,record:0,bought:s.day,lastMilk:0,lastFeed:0,lastCare:0,lastRest:0,
    meals:0,unfed:0,lastYield:0,quality:0}
  }
  function purchaseInfo(s,b){
   const price=breeds[b]?.cost
-  return {price,why:!breeds[b]?'Выберите породу':s.day===1&&!s.total.ship?'Сначала доставьте первый ящик':
+  return {price,favorite:newFavorite(s,b),why:!breeds[b]?'Выберите породу':s.day===1&&!s.total.ship?'Сначала доставьте первый ящик':
    herd(s)>=beds(s)?'Расширьте коровник':s.cash<price?'Не хватает денег':s.cash-price<360&&!E.boxes(s)&&!s.due.length?'Оставьте 360 ₽ на розлив':''}
  }
  function purchase(s,b,name,coat=0){
@@ -44,8 +55,8 @@ const DairyHerd=E=>{
   c.health=Math.min(100,c.health+20);c.mood=Math.min(100,c.mood+12)
   return true
  }
- const feedNeed=(s,animals=s.cows)=>sum(animals,c=>c.lastFeed===s.day?0:breeds[c.breed].feed)
- const unmilked=s=>s.cows.filter(c=>c.lastMilk!==s.day&&!(s.movingCow?.day<s.day&&c.id===s.movingCow.id))
+ const feedNeed=(s,animals=s.cows)=>s.pasture?0:sum(animals,c=>c.lastFeed===s.day?0:breeds[c.breed].feed)
+ const unmilked=s=>s.pasture?[]:s.cows.filter(c=>c.lastMilk!==s.day&&!(s.movingCow?.day<s.day&&c.id===s.movingCow.id))
  // Finish care already in progress, then give quieter cows a turn. Never
  // reorder the herd on screen, the breeding roster or the stored array.
  function careNext(s){
@@ -58,7 +69,7 @@ const DairyHerd=E=>{
  }
  function feedCow(s,id,score=0,meal=null){
   const c=cow(s,id)
-  if(!c||c.lastFeed===s.day||!validScore(score)||c.lastMilk===s.day||!s.buildings.barn)return false
+  if(!c||s.pasture||c.lastFeed===s.day||!validScore(score)||c.lastMilk===s.day||!s.buildings.barn)return false
   const n=breeds[c.breed].feed
   if(s.feed<n)return false
   const cost=Math.round(s.feedValue*n/s.feed)
@@ -192,7 +203,7 @@ const DairyHerd=E=>{
   // An extra litre from a lower grade cow cannot downgrade a better score.
   const quality=Math.round(rows.reduce((t,r,i)=>t+r.quality*(base?.rows[i].liters??r.liters),0)/Math.max(1,base?.qty??qty))
   const fat=Math.round(sum(rows,c=>c.fat*c.liters)*10/Math.max(1,qty))/10
-  const why=!s.buildings.barn?'Коровник еще строится':!rows.length?'Сегодня уже подоили':feed>s.feed?'Не хватает корма':free<qty?'Не хватает места в танке':''
+  const why=s.pasture?'Молоко забирают соседи':!s.buildings.barn?'Коровник еще строится':!rows.length?'Сегодня уже подоили':feed>s.feed?'Не хватает корма':free<qty?'Не хватает места в танке':''
   return {rows,qty,cost,quality,fat,feed,free,excess,why}
  }
  const validRhythm=(list,n)=>Array.isArray(list)&&list.length===n&&list.every(x=>Number.isInteger(x)&&x>0&&x<100)
@@ -242,22 +253,49 @@ const DairyHerd=E=>{
   const team=herdHelp(s)
   if(!E.adult(s)||!careMastery(s)||s.buildings.barn<2||team.why||!validScore(score))return null
   const rate=Math.max(team.helper,Math.round(85+score*.15)),a=milkInfo(s,null,rate)
-  return a.why?{...team,rate:team.helper}:{...a,rate}
+  const base=milkInfo(s,null,Math.max(team.helper,85))
+  const result=a.why?{...team,rate:team.helper}:{...a,rate}
+  return {...result,guaranteed:base.qty,baseGrade:base.quality,mastery:Math.round(score/20)}
  }
  function calibrate(s,score,rhythm){
   if(rhythm!==undefined&&!validRhythm(rhythm,3))return false
   const a=calibration(s,score)
   if(!a||!milk(s,null,a.rate))return false
   if(rhythm)s.checkRhythm=rhythm.slice()
+  s.xp+=a.mastery
+  const prev=s.today.calibration
+  s.today.calibration={litres:(prev?.litres||0)+a.qty,bonus:(prev?.bonus||0)+a.qty-a.guaranteed,xp:(prev?.xp||0)+a.mastery}
+  return true
+ }
+ // Neighbours can look after the herd in exchange for its milk. Ownership,
+ // individual histories, upkeep and already dispatched tankers stay intact.
+ function careStatus(s){
+  const recent=s.history.slice(0,7).filter(r=>r.care)
+  const missed=s.cows.filter(c=>c.unfed>=2).length
+  const hungry=s.pasture?0:s.cows.filter(c=>c.lastFeed!==s.day).length
+  const why=!E.adult(s)||s.day<2?'Соседи помогут со второго дня.':
+   s.movingCow?'Сначала дождитесь переезда коровы или отмените его.':''
+  return {why,missed,hungry,days:recent.length,fed:recent.filter(x=>x.care!=='missed').length,
+   grade:Math.round(sum(s.cows,c=>c.health)/Math.max(1,s.cows.length))}
+ }
+ function arrangeCare(s,action){
+  if(action==='start'&&!s.pasture&&!careStatus(s).why){
+   s.pasture={since:s.day}
+   note(s,'Соседи кормят стадо и забирают удой. Возобновить дойку можно через коровник.','cow')
+  }else if(action==='return'&&s.pasture&&!s.pasture.back){
+   s.pasture.back=s.day+1
+   note(s,'Завтра снова ухаживаем за стадом сами. Проверьте запас корма.','hay')
+  }else if(action==='stay'&&s.pasture?.back)delete s.pasture.back
+  else return false
   return true
  }
  function herdNight(s){
   for(const c of s.cows){
-   const fed=c.lastFeed===s.day
+   const fed=!!s.pasture||c.lastFeed===s.day
    c.unfed=fed?0:c.unfed+1
    if(c.meals){s.today.waste+=c.meals;c.meals=0}
    c.trust=clamp(c.trust-(c.unfed>1?3:0),0,100)
-   c.mood=clamp(c.mood+(fed?-2:-10)+(s.buildings.barn-1),25,100)
+   c.mood=clamp(c.mood+(s.pasture?4:fed?-2:-10)+(s.buildings.barn-1),25,100)
    c.health=clamp(c.health+(fed?3:c.unfed>1?-6:0),50,100)
    c.treat=0
   }
@@ -335,6 +373,6 @@ const DairyHerd=E=>{
   E.job(s,'feed',a.qty+(dry?' кг · сушка':' кг с поля'),sun?.time??22,{kind:'feed',qty:a.qty,cost:a.cost,quality:sun?.quality??94,origin:'field'})
   return true
  }
- return {carePlan,careNext,careMastery,personalYield,calibration,calibrate,treatToday,walkEffect,herdHelp,helpMilk,walkInfo,stroll,showCandidate,walkNames,herd,beds,cow,cowLevel,points,makeCow,purchaseInfo,purchase,skill,pet,rest,feedNeed,unmilked,feedCow,milkFactors,milkInfo,milk,herdNight,buildInfo,build,finishBuild,harvestInfo,forageEffect,forageBudget,harvest,validScore,validRhythm}
+ return {arrangeCare,careStatus,carePlan,careNext,careMastery,personalYield,calibration,calibrate,treatToday,walkEffect,herdHelp,helpMilk,walkInfo,stroll,showCandidate,walkNames,herd,beds,cow,cowLevel,points,makeCow,purchaseInfo,purchase,skill,pet,rest,feedNeed,unmilked,feedCow,milkFactors,milkInfo,milk,herdNight,buildInfo,build,finishBuild,harvestInfo,forageEffect,forageBudget,harvest,validScore,validRhythm}
 }
 if(typeof module!=='undefined')module.exports=DairyHerd

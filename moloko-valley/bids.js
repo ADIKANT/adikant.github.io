@@ -57,6 +57,7 @@ function DairyBids(D){
   if(!milk.why){raw(milk.qty,milk.quality,milk.fat);feed-=milk.feed;availableAt=max(availableAt,D.now(s)+14)}
   const beforeTomorrow=D.raw({lots})
   const next={...s,day:s.day+1,cows:s.cows.filter(c=>s.movingCow?.id!==c.id),feed,lots,jobs:[],inbound:[],today:{...s.today,cut:false,minutes:0}}
+  if(next.pasture?.back===next.day)delete next.pasture
   const harvest=D.harvestInfo(next)
   if(feed<D.feedNeed(next)&&!harvest.why&&cash>=harvest.cost){cash-=harvest.cost;next.feed+=harvest.qty}
   const morning=D.milkInfo(next)
@@ -128,12 +129,27 @@ function DairyBids(D){
    possible:f.possible,extra:f.extra,withBuy:f.withBuy,why:f.why,waiting:q.queued,make:q.missing}
   return plan
  }
+ // The starting offer is the same transaction, including when the round
+ // is skipped or reopened. Score only the final terms, never the click.
+ function rateBid(s,p,select=false,bid=bidInfo(s,p),unit=bid.price,qty=bid.q){
+  const rounds=typeof module!=='undefined'&&module.exports?require('./rounds.js'):DairyRounds
+  const {q,price,minUnit,store}=bid,t=D.products[p],b=D.shops[store]
+  const costTable=Array.from({length:q+1},(_,n)=>n?bidQuote(s,p,n,select,bid):null)
+  const m=rounds.create('trade',{quantity:q,price,minUnit,seed:s.seed,day:s.day,
+   product:t.name+' «'+t.brand+'»',buyer:b.name,priority:b.priority,costTable})
+  m.offer={unit,qty}
+  return rounds.press(m,'agree')
+ }
+ const openingBid=(s,p,select,bid)=>rateBid(s,p,select,bid)
  function bidMatch(s,p,unit,qty,score,select=false){
   const a=bidInfo(s,p),b=D.shops[a.store],key=b.priority
   const f=bidForecast(s,p,qty,a.store,select)
   const similar=qty<=3?min(1,s.total.ship/6):min(1,f.similar/3)
   const me=merit(key,unit/a.price,f.quality,s.rep,f.ready/qty,similar,f.trust/100)
-  me.total+=score*.087-(f.possible<qty?2:0)
+  // This score measures the farmer's return. It must not reward a higher
+  // price a second time when the shop ranks the competing offers.
+  score=rateBid(s,p,select,a,unit,qty).score
+  if(f.possible<qty)me.total-=2
   const candidates=[]
   if(D.active(s))for(const r of s.rivals){
    if(r.quality<b.standard||s.story?.id===25&&r.id===1)continue
@@ -164,16 +180,16 @@ function DairyBids(D){
     if(max(...diff)<=0)reason='Покупатель учел условия акции соседа и готовность партии.'
    }
   }
-  return {won,other,reason,f,store:a.store}
+  return {won,other,reason,f,score,store:a.store}
  }
  function negotiate(s,p,unit,qty,score,select=false){
   if(s.orders.length>=48&&qty)return false
-  if(D.archive(s))return D.historicNegotiation(s,p,unit,qty,score)
+  if(D.archive(s))return D.historicNegotiation(s,p,unit,qty,score,select)
   if(!s.recipes.includes(p)||s.today.bid||s.total.ship<2||!D.validScore(score))return false
   const a=bidInfo(s,p)
   if(!Number.isInteger(qty)||qty<0||qty>a.q||!Number.isInteger(unit)||qty&&(unit<a.minUnit||unit>a.maxUnit))return false
-  const {won,other,reason}=qty?bidMatch(s,p,unit,qty,score,select):{won:false,reason:''}
-  s.today.bid={p,unit,qty,won,store:a.store,rival:other?.r.id??0,score,reason,open:!won&&!other}
+  const {won,other,reason,score:rating}=qty?bidMatch(s,p,unit,qty,score,select):{won:false,reason:''}
+  s.today.bid={p,unit,qty,won,store:a.store,rival:other?.r.id??0,score:rating??score,reason,open:!won&&!other}
   s.lastBuyer=a.store
   if(won){
    const order=D.offer(s,p,qty,a.store,{unit,until:s.day+1,accepted:true,bid:true})
@@ -188,6 +204,6 @@ function DairyBids(D){
   }
   return true
  }
- return {bidInfo,bidQuote,bidPlan,bidForecast,bidMatch,criteria,negotiate}
+ return {openingBid,rateBid,bidInfo,bidQuote,bidPlan,bidForecast,bidMatch,criteria,negotiate}
 }
 if(typeof module!=='undefined')module.exports=DairyBids
