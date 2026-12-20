@@ -63,18 +63,24 @@ function branchList(i){
     group(v.item.state?btn('branch:'+i+':'+v.source,'Открыть'):'',btn('branchFile:'+i+':'+k,v.item.state?'Скачать ферму':'Скачать исходные данные'))
   }).join(''))
 }
+function farmModeButton(){
+ // The current badge and the named destination share one accessible control.
+ const label=D.expert(s)?'Перейти в 12+':'Перейти в "Эксперт"'
+ return btn('changeMode','<span class="mode-caption"><b>Режим хозяйства</b>'+flag(playName(s))+'</span>'+
+  '<span class="mode-destination">'+label+'</span>',D.expert(s)?'mode-switch expert-active':'mode-switch')
+}
 function difficultyPage(){
  const labels={milk:'Дойка',questions:'Вопросы и дегустация'}
  return sheet('Сложность занятий','tools',
-  '<h2>Режим хозяйства. '+playName(s)+'</h2>'+small('Каждая настройка действует со следующего занятия. Время на ферме стоит, пока открыто это окно.')+
+  farmModeButton()+small('Дойку и вопросы можно настроить отдельно. Изменения действуют со следующего занятия.')+
   Object.keys(labels).map(key=>card('<h3>'+labels[key]+'</h3>',
    '<div class="activity-levels">'+D.challengeLevels.map((k,i)=>btn('challenge:'+key+':'+k,levelNames[key][i],D.difficulty(s,key)===k?'primary':'',false,labels[key]+'. '+levelNames[key][i]+(D.difficulty(s,key)===k?'. Выбрано':''),D.difficulty(s,key)===k)).join('')+'</div>',
    s.challenge?.[key]?small('Вы закрепили уровень "'+levelLabel(s,key)+'". Он сохранится при смене режима.')+link('challenge:'+key+':auto','Как в режиме фермы'):
     small('Как в режиме фермы. При смене режима уровень изменится вместе с ним.')+link('pinLevel:'+key,'Закрепить "'+levelLabel(s,key)+'"'),
    small(({milk:{easy:'Капли без таймера.',normal:'Мишени меняются от дойки к дойке.',hard:'Меняются старт, интервалы и темп. Можно отключить таймер.'},
     questions:{easy:'Знакомство с продуктом по картинкам.',normal:'Выбор по условиям магазина.',hard:'Сравнение затрат, качества и срока поставки.'}})[key][D.difficulty(s,key)]) )).join('')+
-  card(toggleRow('guide','Советы Ани',s.guide),toggleRow('spotlight','Подсвечивать шаги',D.pointsOut(s)),toggleRow('narrate','Читать подсказки автоматически',D.narrates(s)))+
-  btn('changeMode','Сравнить режимы фермы'),mainBtn('back','Готово'))
+  card(toggleRow('guide','Советы Ани',s.guide),toggleRow('spotlight','Подсвечивать шаги',D.pointsOut(s)),toggleRow('narrate','Читать подсказки автоматически',D.narrates(s))),
+  mainBtn('back','Готово'))
 }
 // Live, read-only tariff comparison on the next batch, including the
 // production queue. A locked tariff is never quoted as switchable.

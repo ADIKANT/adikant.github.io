@@ -121,3 +121,13 @@
 body:not(.missing-toys) i.cartoon[data-toy="Сено"],body:not(.missing-toys) .mini-icon.meadow-hay{background:var(--story-grass,var(--story-stickers) 0 0 / 400% 400% no-repeat)!important}
 #panel .bar .answer-band .collar,.short-story:has(.story-Moo) .collar{margin:0;min-width:36px;min-height:30px;font-size:1.08rem}
 .short-story:has(.story-Moo) .collar{margin-right:7px}
+
+/* One touch target for the current farm mode and its explicit alternative. */
+.mode-switch{display:flex;flex-direction:column;align-items:stretch;gap:9px;padding:0;background:transparent;box-shadow:none;border-radius:14px;width:100%;line-height:1.25}
+.mode-switch .mode-caption{display:flex;justify-content:space-between;align-items:center;gap:10px;color:#183e31;text-align:left}
+.mode-switch .mode-destination{display:flex;align-items:center;justify-content:center;min-height:44px;padding:10px 14px;background:linear-gradient(#19834d,#096840);box-shadow:0 2px #09472f;color:white;border-radius:13px;font-weight:820}
+.mode-switch .mode-caption .flag{font-size:1rem}
+.mode-switch:hover .mode-destination{background:#09663b}
+.mode-switch.expert-active .mode-caption .flag{color:#fff;background:#09663b}
+.mode-switch.expert-active .mode-destination{background:#e5f1de;color:#1c5733;box-shadow:inset 0 0 0 1px #c3dbb5}
+#modal[data-view="settings"] .head .flex>small:first-of-type{display:block;margin-top:2px;font-size:.8rem}

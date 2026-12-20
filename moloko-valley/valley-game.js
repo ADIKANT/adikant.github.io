@@ -18092,12 +18092,12 @@ function milkPosition(m,t){
 // slider retains its position on each beat for an equivalent untimed path.
 const milkLabel=m=>m.hands?'Капля':m.c.check?'Проверка':m.machine?'Пульс':'Такт'
 function milkGoal(m){return m.rhythm[m.scores.length%milkSteps]}
-// Experienced 12+ players sometimes see a more varied sequence. The first
-// round and the easy setting keep the wide, familiar targets.
+// Some 12+ rounds use a slightly narrower target. The first round and
+// the easy setting retain the wide range. All adult levels visit the centre.
 function mixedBeats(m){
  return m.c.milkLevel==='normal'&&m.c.adult&&!!m.c.recentRhythm&&(int(m.c.seed)+int(m.c.day)+int(m.cow.id))%3!==0
 }
-function milkWidth(m){return mixedBeats(m)?11+round(m.trust/40):(m.c.milkLevel==='hard'?9:13)+round(m.trust/25)}
+function milkWidth(m){return m.band??(mixedBeats(m)?11+round(m.trust/40):(m.c.milkLevel==='hard'?9:13)+round(m.trust/25))}
 // Same-side steps in advanced play break simple left-right alternation.
 // Compare every earlier target, even those an odd number of beats ago.
 function freeTarget(m,radius,line,x,pad=4){
@@ -18141,67 +18141,84 @@ function variedAgainst(line,previous,beats){
  }
  return true
 }
-function freshRhythm(m,rng){
- const first=candidateRhythm(m,rng)
- if(m.c.check||!m.c.adult)return first
- const history=[...(m.cow.rhythms||[]),m.cow.lastRhythm,m.c.recentRhythm]
-  .filter(a=>a?.length===m.beats).filter((a,i,rows)=>rows.findIndex(b=>b.join()===a.join())===i)
- if(!history.length)return first
- const radius=milkWidth(m)
- const last=[m.cow.lastRhythm,m.c.recentRhythm].filter(a=>a?.length===m.beats)
- // Score the old finger positions and their mirror against the new bands.
- // A repeated perfect score costs more than any number of smaller changes.
- const cost=line=>{
-  if(!variedAgainst(line,last,m.beats))return Infinity
-  let worst=0,sum=0
-  for(const old of history)for(const reverse of [false,true]){
-   const diff=line.map((x,i)=>abs(x-(reverse?100-old[i]:old[i])))
-   const hits=diff.filter(x=>x<=radius).length,gold=diff.filter(x=>x<=4).length
-   const moves=line.filter((x,i)=>i&&abs((x-line[i-1])-(reverse?-1:1)*(old[i]-old[i-1]))<9).length
-   const loss=Number(hits===line.length||gold>=line.length-1)*400+gold*12+hits*3+moves*4
-   worst=max(loss,worst);sum+=loss
-  }
-  const close=line.filter((x,i)=>line.slice(0,i).some(mark=>abs(mark-x)<9)).length
-  return worst*100+sum+close*210
- }
- let best=first,low=cost(first)
- // Keep the timing stream independent of how many boards we compared.
- const variants=randomFor(m.machine?'pulseHistory':'handHistory',{seed:m.c.seed,day:m.c.day,cow:m.cow})
- for(let j=1;j<24;j++){
-  const line=candidateRhythm(m,variants,j>=12&&low>=40000),score=cost(line)
-  if(score<low){best=line;low=score}
- }
- // A broad band may accept every old tap. Try a bounded search over
- // the remaining space, preferring coordinates that break several runs.
- if(low>=40000){
-  const pools=best.map((_,i)=>shuffle(Array.from({length:99-2*radius},(_,j)=>j+radius+1)
-    .filter(x=>last.every(a=>abs(x-a[i])>=5)),variants))
-  const traces=history.flatMap(a=>[a,a.map(x=>100-x)])
-  const backwards=traces.map(a=>a.slice().reverse()),revPools=pools.slice().reverse()
-  for(let k=0;k<192&&low>=40000;k++){
-   const line=[]
-   const reversed=k%2===1,deck=reversed?revPools:pools
-   const pad=k>=64&&radius>13?1:4
-   for(const pool of deck){
-    const i=line.length
-    const valid=pool.filter(x=>freeTarget(m,radius,line,x,pad)&&
-      (i===best.length-1||deck[i+1].some(y=>freeTarget(m,radius,[...line,x],y,pad))))
-    if(!valid.length)break
-    const alive=(reversed?backwards:traces).filter(a=>line.every((x,j)=>abs(x-a[j])<=radius))
-    const breaking=valid.filter(x=>alive.some(a=>abs(a[i]-x)>radius))
-    const choices=i&&breaking.length&&variants(3)?breaking:valid
-    line.push(choices[variants(choices.length)])
+// Reserve the middle before choosing its neighbours. Choosing the sides
+// first used to remove the centre even before the first attempt.
+function adultRhythm(m,rng){
+ const n=m.beats,hard=m.c.milkLevel==='hard',check=m.c.check
+ const last=[check?null:m.cow.lastRhythm,m.c.recentRhythm].filter(a=>a?.length===n)
+ const history=[...(check?[]:m.cow.rhythms||[]),...last]
+  .filter(a=>a?.length===n).filter((a,i,rows)=>rows.findIndex(b=>b.join()===a.join())===i)
+ const traces=history.flatMap(a=>[a,a.map(x=>100-x)])
+ const mid=x=>abs(x-50)<=5
+ const spots=shuffle(Array.from({length:n},(_,i)=>i),rng)
+ const desired=milkWidth(m)
+ // The broadest green zones may leave only one permissible neighbour.
+ // Try the full size first. A tight pair of previous patterns can require
+ // a smaller band. Drawing and scoring always use the same real width.
+ let best,low=Infinity
+ for(let radius=desired;radius>=9;radius--){
+  const pad=radius<=13?4:1,step=2*radius+pad
+  const xs=Array.from({length:99-2*radius},(_,i)=>i+radius+1)
+  const decks=spots.map((_,i)=>xs.filter(x=>last.every(old=>abs(x-old[i])>=5)))
+  const anchors=spots.map(i=>[i,shuffle(decks[i].filter(mid),rng)]).filter(a=>a[1].length)
+  if(!anchors.length)continue
+  const worth=line=>{
+   let worst=0,total=0
+   for(const old of traces){
+    let hits=0,gold=0,moves=0
+    for(let i=0;i<n;i++){
+     const diff=abs(line[i]-old[i])
+     if(diff<=radius)hits++
+     if(diff<=4)gold++
+     if(i&&abs((line[i]-line[i-1])-(old[i]-old[i-1]))<9)moves++
+    }
+    const risk=Number(hits===n||gold>=n-1)*10000+hits*8+gold*20+moves*5
+    worst=max(worst,risk);total+=risk
    }
-   if(line.length===best.length){
-    if(reversed)line.reverse()
-    const score=cost(line)
-    if(score<low){best=line;low=score}
-   }
+   const same=line.some((x,i)=>i&&(x-50)*(line[i-1]-50)>0)
+   const shared=last.reduce((p,a)=>p+line.filter((x,i)=>mid(x)&&mid(a[i])).length,0)
+   const inner=line.filter(x=>abs(x-50)<=17).length
+   return worst+total/20+shared*35+(hard&&!check&&!same?500:0)+
+    (!check&&inner<2?44:0)+4*(desired-radius)
   }
+  // Spread attempts over all six beats, including both ends. Fill each
+  // arm outwards, so even a very narrow choice of neighbour remains viable.
+  let good=0
+  for(let k=0;k<anchors.length*24;k++){
+   const [slot,centres]=anchors[k%anchors.length]
+   const line=Array(n)
+   line[slot]=centres[floor(k/anchors.length)%centres.length]
+   const first=rng(2)?1:-1
+   let ready=true
+   for(const dir of [first,-first]){
+    for(let i=slot+dir;i>=0&&i<n;i+=dir){
+     const choices=decks[i].filter(x=>abs(x-line[i-dir])>=step&&
+       line.every(mark=>abs(mark-x)>=(check?9:5))&&
+       (!mid(x)||!check&&abs(x-line[slot])>=8))
+     if(!choices.length){ready=false;break}
+     line[i]=choices[rng(choices.length)]
+    }
+    if(!ready)break
+   }
+   if(!ready||!variedAgainst(line,last,n)||!line.some(x=>x<=33)||!line.some(x=>x>=67))continue
+   const cost=worth(line)
+   if(cost<low){best=line;low=cost;m.band=radius}
+   if(++good>=16&&low<500)break
+  }
+  if(low<10000)break
  }
- return best
+ if(best)return best
+ // Imported histories can be legitimate numbers but rule out every middle
+ // coordinate (for instance two legacy lines full of 46 and 54). This
+ // construction always offers a reachable centre and disjoint bands.
+ m.band=min(14,desired)
+ const line=[18,48+rng(5),82,32,70,24].slice(0,n)
+ if(rng(2))line.reverse()
+ return rng(2)?line.map(x=>100-x):line
 }
-function candidateRhythm(m,rng,more=false){
+function freshRhythm(m,rng){
+ if(m.c.adult)return adultRhythm(m,rng)
+ // The guided children's slider retains its familiar alternating motion.
  const first=milkPattern(m,rng)
  const previous=[m.c.check?null:m.cow.lastRhythm,m.c.recentRhythm].filter(a=>a?.length===m.beats)
  if(!previous.length)return first
@@ -18239,7 +18256,7 @@ function candidateRhythm(m,rng,more=false){
  if(previous.every(old=>first.every((x,i)=>abs(old[i]-x)>=9))&&varied(first))return first
  // Keep the initial side if feasible. Always try the wider gap first.
  // Even five ticks puts the old centre outside the new gold target.
- for(const right of [startRight,1-startRight])for(const gap of (more?[5]:[9,7,5])){
+ for(const right of [startRight,1-startRight])for(const gap of [9,7,5]){
   const choices=first.map((_,i)=>{
    const pool=[]
    for(let x=radius+1;x<=44;x++){
@@ -22254,6 +22271,7 @@ const vault=FarmStore.create(window,demo,message=>{
  if(changingFarm&&['changeMode','restore'].includes(view.id))view.saveProblem=message
  else toast(message,'journal',true)
 },i=>updateSaveIndicator(i))
+const versionLabel='Версия 3.10.3'
 let lastOpened=-1
 let audioOn=true,ambienceOn=true,coverOverride=null
 const newest=()=>vault.records[lastOpened]?.state?lastOpened:vault.records.map((v,i)=>[i,v?.at||0]).filter(([i])=>vault.records[i]?.state).sort((a,b)=>b[1]-a[1])[0]?.[0]??-1
@@ -22313,7 +22331,7 @@ function about(){
  return sheet('Молочная долина','cow',
   strip('pasture')+'<h2>От первой коровы до своего завода</h2><p>Ухаживайте за стадом, создавайте новые вкусы и везите свежие продукты в магазины. У каждого покупателя свои привычки, а у каждой коровы свой характер.</p>'+
   tip('Я Аня, ваша соседка. Помогу обустроить ферму и выполнить первый заказ.')+
-  btn('replayIntro',icon('play')+' Путь молока')+small('Неофициальная игра по мотивам брендов "Логики молока". Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.10.2.'),
+  btn('replayIntro',icon('play')+' Путь молока')+small('Неофициальная игра по мотивам брендов "Логики молока". Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. '+versionLabel+'.'),
   btn('river','Испытание «Ливень»')+mainBtn('close','Понятно'))
 }
 function slots({replaceMode}){
@@ -23761,7 +23779,7 @@ function settings(){
   line('journal','Мои хозяйства','Перенос, резервная копия и другие фермы','slots')+
   card(toggleRow('sound','Звук',s.sound),toggleRow('ambient','Звуки природы',s.ambient),toggleRow('motion','Анимация',!reduced()),toggleRow('guide','Советы Ани',s.guide))+
   speakerOptions()+group(link('manual','Как играть'),link('about','Об игре')),
-  btn('home','Главное меню')+mainBtn('close','К игре'))
+  btn('home','Главное меню')+mainBtn('close','К игре'),versionLabel)
 }
 function directory(){
  return sheet('Долина','map',pathAlbumDoor()+strip('pasture')+nextChapter()+
@@ -26348,10 +26366,9 @@ function introAction(id,a){
 }
 function styleSettings(){
  const m=plays[D.style(s)]
- const description=D.expert(s)?'Вы выбираете тариф и время розлива. На кухне можно сравнить две пробы.':m.name+'. '+m.copy
- return card(row('<b>Режим хозяйства</b>',flag(playName(s))),
-  D.adult(s)?(s.challenge?pinnedSettings()+Object.entries(activityNamesShort).filter(([k])=>!s.challenge[k]).map(([k,name])=>small(name+'. '+levelLabel(s,k)+'. По режиму фермы.')).join(''):small(activitySummary(s)))+group(btn('changeMode','Сменить режим'),btn('difficulty','Сложность занятий')):'',
-  small(description),
+ const description=m.name+'. '+m.copy
+ return card(D.adult(s)?farmModeButton():row('<b>Режим хозяйства</b>',flag(playName(s))),
+  D.adult(s)?(s.challenge?pinnedSettings()+Object.entries(activityNamesShort).filter(([k])=>!s.challenge[k]).map(([k,name])=>small(name+'. '+levelLabel(s,k)+'. По режиму фермы.')).join(''):small(activitySummary(s)))+btn('difficulty','Сложность занятий'):small(description),
   toggleRow('narrate','Читать подсказки автоматически',D.narrates(s)),voicePausedNote(),toggleRow('spotlight','Подсвечивать шаги',D.pointsOut(s)),
   (D.junior(s)?small('До конца седьмого дня кооператив платит половину за содержание фермы. Вы сами решаете, когда идет время.'):''),
   btn('replayIntro',icon('play')+' Путь молока')+(D.junior(s)?storiesDoor():''))
@@ -29503,18 +29520,24 @@ function branchList(i){
     group(v.item.state?btn('branch:'+i+':'+v.source,'Открыть'):'',btn('branchFile:'+i+':'+k,v.item.state?'Скачать ферму':'Скачать исходные данные'))
   }).join(''))
 }
+function farmModeButton(){
+ // The current badge and the named destination share one accessible control.
+ const label=D.expert(s)?'Перейти в 12+':'Перейти в "Эксперт"'
+ return btn('changeMode','<span class="mode-caption"><b>Режим хозяйства</b>'+flag(playName(s))+'</span>'+
+  '<span class="mode-destination">'+label+'</span>',D.expert(s)?'mode-switch expert-active':'mode-switch')
+}
 function difficultyPage(){
  const labels={milk:'Дойка',questions:'Вопросы и дегустация'}
  return sheet('Сложность занятий','tools',
-  '<h2>Режим хозяйства. '+playName(s)+'</h2>'+small('Каждая настройка действует со следующего занятия. Время на ферме стоит, пока открыто это окно.')+
+  farmModeButton()+small('Дойку и вопросы можно настроить отдельно. Изменения действуют со следующего занятия.')+
   Object.keys(labels).map(key=>card('<h3>'+labels[key]+'</h3>',
    '<div class="activity-levels">'+D.challengeLevels.map((k,i)=>btn('challenge:'+key+':'+k,levelNames[key][i],D.difficulty(s,key)===k?'primary':'',false,labels[key]+'. '+levelNames[key][i]+(D.difficulty(s,key)===k?'. Выбрано':''),D.difficulty(s,key)===k)).join('')+'</div>',
    s.challenge?.[key]?small('Вы закрепили уровень "'+levelLabel(s,key)+'". Он сохранится при смене режима.')+link('challenge:'+key+':auto','Как в режиме фермы'):
     small('Как в режиме фермы. При смене режима уровень изменится вместе с ним.')+link('pinLevel:'+key,'Закрепить "'+levelLabel(s,key)+'"'),
    small(({milk:{easy:'Капли без таймера.',normal:'Мишени меняются от дойки к дойке.',hard:'Меняются старт, интервалы и темп. Можно отключить таймер.'},
     questions:{easy:'Знакомство с продуктом по картинкам.',normal:'Выбор по условиям магазина.',hard:'Сравнение затрат, качества и срока поставки.'}})[key][D.difficulty(s,key)]) )).join('')+
-  card(toggleRow('guide','Советы Ани',s.guide),toggleRow('spotlight','Подсвечивать шаги',D.pointsOut(s)),toggleRow('narrate','Читать подсказки автоматически',D.narrates(s)))+
-  btn('changeMode','Сравнить режимы фермы'),mainBtn('back','Готово'))
+  card(toggleRow('guide','Советы Ани',s.guide),toggleRow('spotlight','Подсвечивать шаги',D.pointsOut(s)),toggleRow('narrate','Читать подсказки автоматически',D.narrates(s))),
+  mainBtn('back','Готово'))
 }
 // Live, read-only tariff comparison on the next batch, including the
 // production queue. A locked tariff is never quoted as switchable.

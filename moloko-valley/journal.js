@@ -355,7 +355,7 @@ function settings(){
   line('journal','Мои хозяйства','Перенос, резервная копия и другие фермы','slots')+
   card(toggleRow('sound','Звук',s.sound),toggleRow('ambient','Звуки природы',s.ambient),toggleRow('motion','Анимация',!reduced()),toggleRow('guide','Советы Ани',s.guide))+
   speakerOptions()+group(link('manual','Как играть'),link('about','Об игре')),
-  btn('home','Главное меню')+mainBtn('close','К игре'))
+  btn('home','Главное меню')+mainBtn('close','К игре'),versionLabel)
 }
 function directory(){
  return sheet('Долина','map',pathAlbumDoor()+strip('pasture')+nextChapter()+

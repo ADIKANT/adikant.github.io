@@ -4,6 +4,7 @@ const vault=FarmStore.create(window,demo,message=>{
  if(changingFarm&&['changeMode','restore'].includes(view.id))view.saveProblem=message
  else toast(message,'journal',true)
 },i=>updateSaveIndicator(i))
+const versionLabel='Версия 3.10.3'
 let lastOpened=-1
 let audioOn=true,ambienceOn=true,coverOverride=null
 const newest=()=>vault.records[lastOpened]?.state?lastOpened:vault.records.map((v,i)=>[i,v?.at||0]).filter(([i])=>vault.records[i]?.state).sort((a,b)=>b[1]-a[1])[0]?.[0]??-1
@@ -63,7 +64,7 @@ function about(){
  return sheet('Молочная долина','cow',
   strip('pasture')+'<h2>От первой коровы до своего завода</h2><p>Ухаживайте за стадом, создавайте новые вкусы и везите свежие продукты в магазины. У каждого покупателя свои привычки, а у каждой коровы свой характер.</p>'+
   tip('Я Аня, ваша соседка. Помогу обустроить ферму и выполнить первый заказ.')+
-  btn('replayIntro',icon('play')+' Путь молока')+small('Неофициальная игра по мотивам брендов "Логики молока". Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. Версия 3.10.2.'),
+  btn('replayIntro',icon('play')+' Путь молока')+small('Неофициальная игра по мотивам брендов "Логики молока". Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. '+versionLabel+'.'),
   btn('river','Испытание «Ливень»')+mainBtn('close','Понятно'))
 }
 function slots({replaceMode}){

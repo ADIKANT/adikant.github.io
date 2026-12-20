@@ -159,10 +159,9 @@ function introAction(id,a){
 }
 function styleSettings(){
  const m=plays[D.style(s)]
- const description=D.expert(s)?'Вы выбираете тариф и время розлива. На кухне можно сравнить две пробы.':m.name+'. '+m.copy
- return card(row('<b>Режим хозяйства</b>',flag(playName(s))),
-  D.adult(s)?(s.challenge?pinnedSettings()+Object.entries(activityNamesShort).filter(([k])=>!s.challenge[k]).map(([k,name])=>small(name+'. '+levelLabel(s,k)+'. По режиму фермы.')).join(''):small(activitySummary(s)))+group(btn('changeMode','Сменить режим'),btn('difficulty','Сложность занятий')):'',
-  small(description),
+ const description=m.name+'. '+m.copy
+ return card(D.adult(s)?farmModeButton():row('<b>Режим хозяйства</b>',flag(playName(s))),
+  D.adult(s)?(s.challenge?pinnedSettings()+Object.entries(activityNamesShort).filter(([k])=>!s.challenge[k]).map(([k,name])=>small(name+'. '+levelLabel(s,k)+'. По режиму фермы.')).join(''):small(activitySummary(s)))+btn('difficulty','Сложность занятий'):small(description),
   toggleRow('narrate','Читать подсказки автоматически',D.narrates(s)),voicePausedNote(),toggleRow('spotlight','Подсвечивать шаги',D.pointsOut(s)),
   (D.junior(s)?small('До конца седьмого дня кооператив платит половину за содержание фермы. Вы сами решаете, когда идет время.'):''),
   btn('replayIntro',icon('play')+' Путь молока')+(D.junior(s)?storiesDoor():''))
