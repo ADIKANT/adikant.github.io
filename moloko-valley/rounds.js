@@ -67,6 +67,22 @@ function milkPattern(m,rng){
  const a=radius+1+rng(3)
  return (m.beats===3?[0,7,11]:[0,12,7,0,14,6]).map((k,i)=>place(a+k,i))
 }
+// A fallback is still a playable board. Every possible choice must clear
+// both the last cow-specific pattern and the most recent herd pattern.
+function variedAgainst(line,previous,beats){
+ const left=beats-line.length
+ for(const old of previous){
+  let moved=left,shape=left
+  for(let i=0;i<line.length;i++){
+   const delta=abs(line[i]-old[i])
+   if(delta<5)return false
+   if(delta>=9)moved++
+   if(abs(line[i]+old[i]-100)>=9)shape++
+  }
+  if(2*moved<beats||3*shape<beats)return false
+ }
+ return true
+}
 function freshRhythm(m,rng){
  const first=candidateRhythm(m,rng)
  if(m.c.check||!m.c.adult)return first
@@ -74,9 +90,11 @@ function freshRhythm(m,rng){
   .filter(a=>a?.length===m.beats).filter((a,i,rows)=>rows.findIndex(b=>b.join()===a.join())===i)
  if(!history.length)return first
  const radius=milkWidth(m)
+ const last=[m.cow.lastRhythm,m.c.recentRhythm].filter(a=>a?.length===m.beats)
  // Score the old finger positions and their mirror against the new bands.
  // A repeated perfect score costs more than any number of smaller changes.
  const cost=line=>{
+  if(!variedAgainst(line,last,m.beats))return Infinity
   let worst=0,sum=0
   for(const old of history)for(const reverse of [false,true]){
    const diff=line.map((x,i)=>abs(x-(reverse?100-old[i]:old[i])))
@@ -98,7 +116,6 @@ function freshRhythm(m,rng){
  // A broad band may accept every old tap. Try a bounded search over
  // the remaining space, preferring coordinates that break several runs.
  if(low>=40000){
-  const last=[m.cow.lastRhythm,m.c.recentRhythm].filter(Boolean)
   const pools=best.map((_,i)=>shuffle(Array.from({length:99-2*radius},(_,j)=>j+radius+1)
     .filter(x=>last.every(a=>abs(x-a[i])>=5)),variants))
   const traces=history.flatMap(a=>[a,a.map(x=>100-x)])
@@ -133,17 +150,7 @@ function candidateRhythm(m,rng,more=false){
  const radius=milkWidth(m),startRight=Number(first[0]>50)
  // Prune partial lines that can no longer change half the beats by nine
  // ticks or distinguish the new line from a reflection of either history.
- function varied(line,remaining){
-  for(const old of previous){
-   let moved=remaining,shape=remaining
-   for(let i=0;i<line.length;i++){
-    if(abs(line[i]-old[i])>=9)moved++
-    if(abs(line[i]+old[i]-100)>=9)shape++
-   }
-   if(2*moved<m.beats||3*shape<m.beats)return false
-  }
-  return true
- }
+ const varied=line=>variedAgainst(line,previous,m.beats)
  // Hard: a broad green band no longer makes alternating two positions
  // sufficient. Include a short move on the same side within each full
  // sequence, and keep a usable gap between the two entire target bands.
@@ -162,7 +169,7 @@ function candidateRhythm(m,rng,more=false){
      const left=m.beats-i-1
      if(!same&&left===0)continue
      line.push(x)
-     if(varied(line,left)&&(!left||fill(i+1,same)))return true
+     if(varied(line)&&(!left||fill(i+1,same)))return true
      line.pop()
      if(budget<0)break
     }
@@ -171,7 +178,7 @@ function candidateRhythm(m,rng,more=false){
    if(fill(0,false))return line
   }
  }
- if(previous.every(old=>first.every((x,i)=>abs(old[i]-x)>=9))&&varied(first,0))return first
+ if(previous.every(old=>first.every((x,i)=>abs(old[i]-x)>=9))&&varied(first))return first
  // Keep the initial side if feasible. Always try the wider gap first.
  // Even five ticks puts the old centre outside the new gold target.
  for(const right of [startRight,1-startRight])for(const gap of (more?[5]:[9,7,5])){
@@ -191,7 +198,7 @@ function candidateRhythm(m,rng,more=false){
    for(const x of choices[i]){
     if(!freeTarget(m,radius,line,x))continue
     line.push(x)
-    if(varied(line,m.beats-line.length)&&(line.length===m.beats||fill(i+1)))return true
+    if(varied(line)&&(line.length===m.beats||fill(i+1)))return true
     line.pop()
     if(budget<=0)return false
    }
@@ -217,7 +224,7 @@ function candidateRhythm(m,rng,more=false){
   for(const x of pools[i]){
    if(!freeTarget(m,radius,flex,x,1))continue
    flex.push(x)
-   if(varied(flex,m.beats-flex.length)&&(flex.length===m.beats||recover(i+1)))return true
+   if(varied(flex)&&(flex.length===m.beats||recover(i+1)))return true
    flex.pop()
    if(budget<=0)break
   }
