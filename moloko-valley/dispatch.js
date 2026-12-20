@@ -166,9 +166,10 @@ const DairyDispatch=E=>{
   const expiring=s.lots.filter(l=>l.p===p&&l.end===s.day)
   const count=sum(expiring,l=>E.unlocked(l,keep)),late=arrival>s.day,left=late?count:max(0,count-n)
   const waste=left?take(s,p,count,false,0,keep).cost-(late?0:cost):0
-  const why=s.today.spot.includes(p)?'Торги завершены':!available?count&&late?'Срок партии истечет до приемки':held?'Все ящики отложены для магазинов':'Нет запаса':
+  const tooLate=!available&&count>0&&late
+  const why=s.today.spot.includes(p)?'Торги завершены':!available?tooLate?'Срок партии истечет до приемки':held?'Все ящики отложены для магазинов':'Нет запаса':
    !n?markup>ceiling?'Цена выше бюджета покупателей':'Снизьте цену или дождитесь нового спроса':''
-  return {...a,...appetiteQuote,markup,demandQty,available,held,n,unit,cost,value:n*unit,net,end,arrival,count,left,waste,after:net-waste,why}
+  return {...a,...appetiteQuote,markup,demandQty,available,held,n,unit,cost,value:n*unit,net,end,arrival,count,left,waste,after:net-waste,why,tooLate}
  }
  function priceOptions(s,p,release=false){
   const all=Array.from({length:51},(_,i)=>spotInfo(s,p,i-25,release))

@@ -40,8 +40,9 @@ function DairyCommitments(D){
  // buyer's shortage must never increase as a side effect of the decision.
  function protects(s,p,n,select){
   if(!s.orders.some(o=>o.accepted))return true
-  const after={...s,today:{...s.today},supplies:JSON.parse(JSON.stringify(s.supplies)),log:[],lots:s.lots.map(l=>({...l})),jobs:s.jobs.slice()}
-  if(s.editions)after.editions=JSON.parse(JSON.stringify(s.editions))
+  // Production mutates the locked tariff, spending history and lots.
+  // A scratch simulation must own all nested objects, even after a mode switch.
+  const after=JSON.parse(JSON.stringify({...s,log:[],journal:[],history:[],receipts:[]}))
   return D.produce(after,p,n,select)&&!regressions(coverage(s),coverage(after)).length
  }
  // All quotes use the lots, cooling and routes at the actual warehouse arrival.
@@ -66,7 +67,7 @@ function DairyCommitments(D){
    const q=D.bestTour(quote,[first.id,other.id])
    if(q&&!q.misses&&(!joint||q.freight<joint.freight))joint=q
   }
-  return {id:first.id,store:first.store,left,free,freight:trip.freight,missing:Math.max(0,trip.freight-free),
+  return {id:first.id,store:first.store,arrival:trip.end,left,free,freight:trip.freight,missing:Math.max(0,trip.freight-free),
     joint:joint?{fee:joint.freight,ids:joint.ids,missing:Math.max(0,joint.freight-free)}:null}
  }
  function compareBatch(s,p,n){
@@ -202,10 +203,22 @@ function DairyCommitments(D){
    if(changed)continue
    const at=D.nextAt(v)
    if(at>=s.day*840||!D.advance(v,at-D.now(v)))break
+   // Arrivals may start a driver's run before the next manual decision.
+   // The job owns the stock now. Do not request another batch or display
+   // a second dispatch button for an order already on its way.
+   for(const id of pending){
+    const job=v.jobs.find(j=>j.order?.id===id)
+    if(job){
+     const at=job.lag?(Math.floor(job.end/840)+job.lag)*840:job.end
+     paid.push({at,value:job.value,id,store:job.order.store})
+    }else if(!v.today.done.some(row=>row.id===id))continue
+    pending.delete(id)
+    trouble.delete(id)
+   }
   }
   for(const o of orders)if(pending.has(o.id))fail(o,'До закрытия не успеют и партия, и рейс','deadline')
   paid.sort((a,b)=>a.at-b.at)
-  return {steps,paid,failed:[...pending].map(id=>trouble.get(id)),warnings:[...trouble.values()]}
+  return {steps,paid,expense:v.today.out-s.today.out,failed:[...pending].map(id=>trouble.get(id)),warnings:[...trouble.values()]}
  }
  function sharedPlan(s){
   const ids=D.promises(s).filter(a=>a.o.until<=s.day).map(a=>a.o.id)

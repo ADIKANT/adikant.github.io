@@ -18,8 +18,6 @@ function playableRow(shelf,page){
     if(mid<Math.min(x,home)-12||mid>Math.max(x,home)+12||found.includes(b))continue
     found.push(b)
     b.classList.add('picked-up')
-    if(found.length===1){stopCompanion();GameAudio.stopVoice()}
-    if(s.booklet.n+found.length<3)sound('count',s.booklet.n+found.length)
    }
   },
   end(){

@@ -20,7 +20,10 @@
 .mini-ingredients .basket[aria-pressed=true]{outline:3px solid #177249;outline-offset:-3px}
 .mini-ingredients .basket .mini-icon{width:34px;height:34px;flex:none}
 .mini-play .meal-given .mini-icon{height:37px;width:37px;display:inline-block}
-.mini-play .mini-ingredients:has(.basket){display:flex;gap:7px}
+.mini-play .mini-ingredients:has(.basket){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.mini-play .mini-ingredients .mini-food.basket{display:flex;flex-flow:row wrap;padding:5px 2px;gap:2px;min-height:54px}
+.mini-play .mini-ingredients .basket .mini-icon{width:29px;height:29px}
+@media(max-height:610px){.mini-play .mini-ingredients .mini-food.basket{min-height:46px}.mini-play .mini-ingredients .basket .mini-icon{height:23px}}
 
 .sample-question{display:grid;gap:9px;line-height:1.33;color:#153e2c}
 .sample-question strong{font-size:1rem;font-weight:680}
@@ -71,12 +74,12 @@
 .short-story{display:grid;text-align:center;gap:12px;justify-items:center;line-height:1.35}
 .short-story p{font-size:clamp(1rem,3.25dvh,1.21rem);max-width:31ch;font-weight:680}
 #panel .story-art{display:flex;justify-content:center;align-items:center;position:relative;width:100%;height:clamp(125px,29dvh,215px);place-items:center;padding:0;background:radial-gradient(ellipse at 50% 18%,#fffeed,#eee6b9);border:2px solid #edcf83;border-radius:22px;overflow:hidden;opacity:1;filter:none}
-#panel .story-art:disabled{border-color:#a0c97e;background:radial-gradient(ellipse at 50% 15%,#fdfff2,#d7edbe)}
+#panel .story-art:disabled,#panel .revealed .story-art{border-color:#a0c97e;background:radial-gradient(ellipse at 50% 15%,#fdfff2,#d7edbe)}
 .story-art>*{pointer-events:none}
 .story-art .familiar{width:80%;height:90%;position:relative}
-.story-art>.cartoon,.story-art>.fruit-crate,.story-art>.pail-level{width:clamp(100px,25dvh,177px)}
+.story-art>.cartoon,.story-art>.fruit-crate{width:clamp(100px,25dvh,177px)}
 .story-art>.fruit-crate{position:relative;inset:auto;aspect-ratio:1}
-.story-art .pail-level .cartoon{width:78%;margin:auto}
+
 .story-art>.story-field,.story-art>.wash-station{position:absolute;inset:0}
 .story-art .wash-station svg{height:100%}
 .story-truck{position:relative;width:clamp(124px,29dvh,209px);display:block}
@@ -85,7 +88,7 @@
 .story-art .van-door i:not(.cartoon){width:100%;height:100%;background:linear-gradient(to right,#fff,#ddd 44%,#8d9796 46%,#f7f6f5 50%,#b3b9c1);border-radius:2px}
 .story-art .van-door i:not(.cartoon):after{content:"";position:absolute;width:16%;height:26%;right:25%;top:40%;background:#305849;border-radius:7px}
 .story-art .van-door .cartoon{width:100%}
-.story-art>svg{position:absolute;bottom:9%;right:18%;height:50px;width:50px;border-radius:50%;background:#278157;color:white;padding:9px}
+.story-art>svg:not(.story-pail){position:absolute;bottom:9%;right:18%;height:50px;width:50px;border-radius:50%;background:#278157;color:white;padding:9px}
 .milk-result{display:grid;gap:8px;border-radius:18px;padding:12px;background:linear-gradient(135deg,#ffefd2,#fffbeb);text-align:center;line-height:1.3}
 .milk-result .picture-sum{padding:0;background:none}
 .milk-result .picture-sum .cartoon{width:clamp(55px,10dvh,92px)}
@@ -98,3 +101,23 @@
 #panel .shift-table{display:grid;grid-template-columns:minmax(80px,1fr) minmax(90px,auto) 48px;align-items:center;gap:.65rem .4rem}
 .shift-table>:nth-child(3n+2),.shift-table>:nth-child(3n){text-align:right}
 @media(max-width:374px){#panel .shift-table{font-size:.94rem}}
+
+#panel .story-art>.story-pail{width:auto;height:96%;position:static;background:none;border-radius:0;padding:0}
+.case-pair{display:flex;align-items:center;justify-content:center;gap:14px;width:100%}
+.case-amount{display:grid;justify-items:center;gap:3px;border-radius:18px;background:#e8f3d6;padding:8px 4px;color:#1d5f39;flex:0 1 42%}
+.case-amount.partial{background:#fff0d1;color:#805122}
+.case-amount.partial .cartoon{filter:grayscale(.75);opacity:.52}
+.case-amount>.cartoon{width:clamp(54px,14dvh,108px)}
+.story-count p{font-size:clamp(1rem,3dvh,1.14rem)}
+#panel .bar .answer-case{min-width:0;flex:1 1 0;white-space:normal;line-height:1.15;border-radius:15px;background:#e6f3db;border:2px solid #acd295;color:#154f38}
+@media(prefers-reduced-motion:no-preference){
+ body:not(.reduce) .story-Pail:not(:disabled) .story-drop{animation:story-pour 1.6s ease-in-out 2}
+ body:not(.reduce) .revealed .story-Pail .story-liquid{animation:story-rise .66s ease-out both}
+ @keyframes story-rise{from{transform:translateY(126px)}to{transform:translateY(82px)}}
+ @keyframes story-pour{0%{transform:translateY(-4px);opacity:0}30%{opacity:1}82%,100%{transform:translateY(25px);opacity:0}}
+}
+
+/* The small story and the breakfast tray both use dried meadow grass. */
+body:not(.missing-toys) i.cartoon[data-toy="Сено"],body:not(.missing-toys) .mini-icon.meadow-hay{background:var(--story-grass,var(--story-stickers) 0 0 / 400% 400% no-repeat)!important}
+#panel .bar .answer-band .collar,.short-story:has(.story-Moo) .collar{margin:0;min-width:36px;min-height:30px;font-size:1.08rem}
+.short-story:has(.story-Moo) .collar{margin-right:7px}

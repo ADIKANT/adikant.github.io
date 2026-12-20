@@ -151,6 +151,13 @@ function DairyGoals(D){
  const breakfastOrder=(s,o)=>!!o&&s.breakfastLetter?.id===o.id&&s.breakfastLetter.date===s.day
  const showDeadline=(s,o)=>o?.festival?(s.day-1)*840+festivals[o.festival].by:
   breakfastOrder(s,o)?(s.day-1)*840+240:Infinity
+ // The optimistic time still includes the line, the last pack and
+ // loading. It is a physical lower bound, not proof of affordability.
+ function earliestService(s,o){
+  const c=D.cover(s,o)
+  const ready=Math.max(D.now(s),c.at,c.missing?D.plan(s,o.p,c.missing).finish:0)
+  return D.firstRoad(s,o,ready).arrival
+ }
  function festivalWindow(s){
   const a=s.festival
   if(!a||s.day<a.start||a.marks.length>=festivals[a.key].goal)return null
@@ -159,7 +166,7 @@ function DairyGoals(D){
   const job=s.jobs.find(j=>j.order?.festival===a.key)
   const request=festivalRequest(s)
   const target=order||(request&&{...request,id:s.seq,until:s.day})
-  const first=target?D.now(s)+D.orderWindow(s,target).first:job?.end
+  const first=target?earliestService(s,target):job?.end
   const earned=a.marks.at(-1)===s.day
   const delivered=s.today.done.some(o=>o.festival===a.key)
   const possible=!earned&&first<end
@@ -289,7 +296,12 @@ function DairyGoals(D){
    if(!pair&&traveling.some(j=>j.end<(s.day-1)*840+limit))return true
    const first={store:0,q:1,id:0}
    const road=D.firstRoad(s,first)
-   if(!pair||road.first>=remaining)return road.first<remaining
+   if(road.first>=remaining)return false
+   if(!pair){
+    if(D.boxes(s))return true
+    const soonest=Math.min(D.plan(s,0,1).finish,...s.jobs.filter(j=>j.lot).map(j=>j.end+(j.type==='make'?10:0)))
+    return D.firstRoad(s,first,soonest).arrival<(s.day-1)*840+limit
+   }
    const v={...s,today:{...s.today,minutes:s.today.minutes+road.first,load:{0:100}}}
    const second={store:1,q:1,id:0}
    return Object.keys(D.paths).some(route=>road.first+D.freight(v,second,'own',route,D.roadLeg(0,1).km,true).minutes<remaining)
@@ -312,7 +324,7 @@ function DairyGoals(D){
    else if(s.cows.some(c=>c.health<85))reason='Кому-то из стада нужен отдых.'
   }else if(key==='early'){
    if(s.today.ordered?.['0_raw'])reason='Сегодня купили молоко срочно. Попробуйте завтра.'
-   else if(!doneEarly)reason=possible?'Нужна поставка до 12:00.':'Машина уже не успеет к полудню. Следующая попытка завтра.'
+   else if(!doneEarly)reason=possible?'Нужна поставка до 12:00.':'С учетом готовности груза и дороги к полудню уже не успеть. Следующая попытка завтра.'
   }else{
    if(trips.size>1)reason='Сегодня было несколько рейсов. Попробуйте завтра.'
    else if(low)reason='В сегодняшней поставке оценка ниже 96.'

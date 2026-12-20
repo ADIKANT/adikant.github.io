@@ -74,6 +74,21 @@ function DairyPower(D){
   }
   return {id:o.id,store:o.store,until:o.until,show,arrival,latest,missing,why,readyBy,slack:last-arrival,trial:!!o.trial,needed:c.missing}
  }
+ // A low processing fee helps only if the next delivery remains possible.
+ // Use the exact dispatch quote after the last pack and any helper actions.
+ function gridCheck(s,p,n,select,w){
+  const trip=D.batchTrip(s,p,n,select,w?.id)
+  if(!trip)return null
+  const joint=!w&&trip.joint?.missing&&!trip.missing
+  const early=s.club?.active==='early'&&D.clubPlan(s)
+  const by=(s.day-1)*840+240
+  const late=!!(early?.possible&&!early.today&&!early.won&&s.day>=early.start&&trip.arrival>=by&&
+    !s.jobs.some(j=>j.order&&!j.order.trial&&j.end<by))
+  if(!joint&&!trip.missing&&!late)return null
+  return {store:trip.store,freight:joint?trip.joint.fee:trip.freight,missing:joint?trip.joint.missing:trip.missing,
+   free:trip.free,joint:!!joint,late,arrival:trip.arrival}
+ }
+ const risky=q=>!!(q.risk||q.changes?.missedClub||q.changes?.missedShow||q.changes?.risk.some(r=>!r.recoverable))
  function gridAhead(s,key,p,n,select,minute,id=0){
   if(!expert(s)||!tariffs.includes(key)||!Number.isInteger(minute)||minute<=s.today.minutes||minute>839||
      s.today.made&&key!==(s.today.grid||'flat')||tariffQuote(s,key).why)return null
@@ -83,7 +98,9 @@ function DairyPower(D){
   if(!D.advance(future,minute-future.today.minutes))return null
   const plan=D.plan(future,p,n,select)
   if(!plan.grid)return null
-  return {changes:D.timeChange(s,future),grid:plan.grid,window:launchWindow(future,p,n,select,id),why:plan.why,finish:plan.finish,auto:future.today.made-done,cash:future.cash,pending:s.jobs.length+Number(!!s.building)}
+  const window=launchWindow(future,p,n,select,id)
+  const risk=!plan.why?gridCheck(future,p,n,select,window):null
+  return {changes:D.timeChange(s,future),grid:plan.grid,window,risk,why:plan.why,finish:plan.finish,auto:future.today.made-done,cash:future.cash,pending:s.jobs.length+Number(!!s.building)}
  }
  function gridTimes(s){
   return [s.today.minutes,...[120,180,240,300,360,420,480,540,630,720,780].filter(m=>m>s.today.minutes+7)]
@@ -99,7 +116,7 @@ function DairyPower(D){
   for(const m of gridTimes(s)){
    if(m<=now.minute)continue
    const q=gridAhead(s,key,p,n,select,m,id)
-   if(!q||q.why||q.auto||id&&!q.window||q.window?.why||missesWindow(s,q.window)||q.window?.slack<0||q.finish>=s.day*840||q.grid.fee>=(best?.fee??now.fee))continue
+   if(!q||q.why||q.auto||risky(q)||id&&!q.window||q.window?.why||missesWindow(s,q.window)||q.window?.slack<0||q.finish>=s.day*840||q.grid.fee>=(best?.fee??now.fee))continue
    best={minute:m,fee:q.grid.fee,save:now.fee-q.grid.fee,finish:q.finish,show:q.window?.show}
   }
   return best
@@ -107,7 +124,7 @@ function DairyPower(D){
  // Compare payable totals, never the change within a single tariff.
  // Once the first job has been booked, the supplier cannot be switched.
  function tariffComparison(s,p,n,select=false,id=0){
-  const available=[],later=[]
+  const available=[],later=[],warnings=[]
   if(!expert(s))return {now:null,later:null}
   for(const key of (s.today.made?[s.today.grid||'flat']:tariffs)){
    const v={...s,today:{...s.today,grid:key}}
@@ -116,19 +133,26 @@ function DairyPower(D){
    if(!a.grid||a.blocked.some(x=>x.code!=='cash'))continue
    const w=launchWindow(v,p,n,select,id)
    const safe=w=>!(id&&!w||w?.why||w?.slack<0||missesWindow(s,w))
-   if(!a.why&&a.finish<s.day*840&&safe(w))available.push({key,minute:a.grid.minute,fee:a.fee,finish:a.finish,show:w?.show})
+   if(!a.why&&a.finish<s.day*840){
+    const risk=gridCheck(v,p,n,select,w)
+    const slot={key,minute:a.grid.minute,fee:a.fee,finish:a.finish,show:w?.show}
+    if(risk)warnings.push({...slot,now:true,risk})
+    else if(safe(w))available.push(slot)
+   }
    if(key==='flat')continue
    let best=null
    for(const m of gridTimes(v)){
     if(m<=a.grid.minute)continue
     const q=gridAhead(v,key,p,n,select,m,id)
-    if(!q||q.why||q.auto||!safe(q.window)||q.finish>=s.day*840||best&&q.grid.fee>=best.fee)continue
+    if(!q||q.why||q.auto||q.finish>=s.day*840||best&&q.grid.fee>=best.fee)continue
+    if(q.risk||q.changes.missedClub||q.changes.missedShow)warnings.push({key,minute:m,fee:q.grid.fee,risk:q.risk||{club:q.changes.missedClub,show:q.changes.missedShow}})
+    if(risky(q)||!safe(q.window))continue
     best={key,minute:m,fee:q.grid.fee,finish:q.finish,show:q.window?.show}
    }
    if(best)later.push(best)
   }
   const min=list=>list.sort((a,b)=>a.fee-b.fee||a.minute-b.minute)[0]||null
-  return {now:min(available),later:min(later),available,laterChoices:later}
+  return {now:min(available),later:min(later),available,laterChoices:later,warnings}
  }
  function waitGrid(s,key,p,n,select,minute){
   const q=gridAhead(s,key,p,n,select,minute)

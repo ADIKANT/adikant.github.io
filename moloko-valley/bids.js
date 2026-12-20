@@ -27,18 +27,25 @@ function DairyBids(D){
   const hold=D.sum(claims,r=>r.litres)+(contract?contract.q*D.products[contract.p].raw:0)
   const similar=(s.service||[]).filter(a=>a.q>=ceil(qty*.8)&&a.day>=s.day-28).length
   const client=D.client(s,store)
-  const buyer={hold,similar,known:client.delivered,trust:client.trust,free:max(0,free-busy),tomorrow:max(0,D.capacity(s)-max(0,busy-free))}
+  const deposit=claims.length?D.sharedPlan(s).expense||0:0
+  const debt=D.overhead(s)+D.debtProfile(s).interest
+  const buyer={deposit,freight:travel.freight,overnight:0,shortfall:0,processing:0,hold,similar,known:client.delivered,trust:client.trust,free:max(0,free-busy),tomorrow:max(0,D.capacity(s)-max(0,busy-free))}
   const keep=D.keepFor(s,p)
   const now=D.take(s,p,qty,false,grade,keep,floor((D.now(s)+travel.minutes)/840)+1)
-  if(!now.missing&&s.cash>=travel.freight&&D.now(s)+travel.minutes<deadline)return {...buyer,ready:qty,possible:qty,withBuy:qty,quality:now.quality,extra:0,why:''}
+  if(!now.missing&&s.cash>=deposit+travel.freight&&D.now(s)+travel.minutes<deadline)return {...buyer,ready:qty,possible:qty,withBuy:qty,quality:now.quality,extra:0,why:''}
   const pools=s.jobs.filter(j=>j.lot?.p===p&&j.end+(j.type==='make'?10:0)+travel.minutes<deadline)
-    .map(j=>({...j.lot,id:j.id,end:j.lot.end??floor(j.end/840)+j.lot.life}))
+    .map(j=>({...j.lot,id:j.id,readyAt:j.end+(j.type==='make'?10:0),end:j.lot.end??floor(j.end/840)+j.lot.life}))
   const supply=D.take({lots:s.lots.concat(pools)},p,qty,false,grade,keep,s.day+1)
   const ready=qty-supply.missing,room=D.space(s)-D.boxes(s)-D.reserved(s,'boxes')
   const out={...buyer,ready,possible:0,withBuy:0,quality:supply.quality,extra:0,why:''}
-  let cash=s.cash-travel.freight
-  if(cash<0)return {...out,why:'Не хватает на дорогу'}
-  if(!supply.missing)return {...out,possible:qty,withBuy:qty}
+  let cash=s.cash-deposit-travel.freight
+  if(cash<0)return {...out,shortfall:-cash,why:'С учетом прежних заказов не хватает на дорогу'}
+  const deliveryAt=max(D.now(s),...pools.map(j=>j.readyAt))
+  if(!supply.missing){
+   const overnight=deliveryAt>=s.day*840?debt:0
+   if(cash<overnight)return {...out,overnight,shortfall:overnight-cash,why:'После ночных расходов не хватает на дорогу'}
+   return {...out,possible:qty,withBuy:qty,overnight}
+  }
   const lots=s.lots.filter(l=>l.p===-1&&l.end>=s.day+1).map(l=>({...l}))
   let id=s.seq,feed=s.feed,availableAt=D.now(s)
   const raw=(qty,quality,fat=3.9)=>{if(qty)lots.push({p:-1,qty,quality,fat,cost:0,id:id++,end:s.day+2})}
@@ -64,14 +71,26 @@ function DairyBids(D){
   if(!morning.why)raw(morning.qty,morning.quality,morning.fat)
   const rawTotal=D.raw({lots}),needed=max(0,supply.missing*D.products[p].raw+hold-rawTotal)
   D.take({lots},-1,hold,true)
+  // Check cash at dispatch, including the night between bidding and
+  // tomorrow's milk. Already-paid milk and queued batches incur no second fee.
+  let budget=null
   const run=(stock,money)=>{
    const maxQty=min(supply.missing,room,buyer.free+buyer.tomorrow,floor(D.raw({lots:stock})/D.products[p].raw))
    if(maxQty<=0)return {n:ready,quality:supply.quality}
    const v={...s,lots:stock}
    for(let n=maxQty;n>=1;n--){
-    const q=D.plan(v,p,n,select),tomorrow=q.litres+hold>beforeTomorrow||n>buyer.free
+    let q=D.plan(v,p,n,select)
+    const tomorrow=q.litres+hold>beforeTomorrow||n>buyer.free||availableAt>=s.day*840||q.busyUntil>=s.day*840
+    if(tomorrow){
+     const morning={...next,lots:stock,jobs:s.jobs.filter(j=>j.end>=s.day*840),today:{...next.today,minutes:60,made:0,grid:s.nextGrid||'flat'}}
+     q=D.plan(morning,p,n,select)
+    }
     const end=max(q.busyUntil,availableAt,tomorrow?s.day*840+60:0)+q.minutes+10+travel.minutes
-    if(q.fee>money||q.quality<grade||end>=deadline)continue
+    if(q.quality<grade||end>=deadline)continue
+    const overnight=end-travel.minutes>=s.day*840?debt:0
+    const shortfall=max(0,q.fee+overnight-money)
+    if(n===supply.missing&&(!budget||shortfall<budget.shortfall))budget={overnight,processing:q.fee,shortfall}
+    if(shortfall)continue
     return {n:ready+n,quality:round((supply.quality*ready+q.quality*n)/(ready+n))}
    }
    return {n:ready,quality:supply.quality}
@@ -85,10 +104,10 @@ function DairyBids(D){
    purchase=run(lots,cash-a.cost)
   }
   const best=purchase.n>own.n?purchase:own
-  const why=best.n===qty?'':room<supply.missing?'Мало места на складе':
+  const why=best.n===qty?'':budget?.shortfall?(budget.overnight?'С учетом ночных расходов':'До оплаты заказа')+' не хватает '+budget.shortfall+' ₽ на выпуск и рейс':room<supply.missing?'Мало места на складе':
    buyer.free+buyer.tomorrow<supply.missing?'Линия занята другими заказами':
    needed?'Не хватает свободного молока':'Проверьте качество, деньги и очередь в цехе'
-  return {...out,possible:own.n,withBuy:best.n,quality:best.quality,extra:best===own?0:a.cost,why}
+  return {...out,...budget,possible:own.n,withBuy:best.n,quality:best.quality,extra:best===own?0:a.cost,why}
  }
  function reserveText(q){
   if(!q?.risk)return ''
@@ -117,6 +136,13 @@ function DairyBids(D){
  }
  // The full offer and any reduced offer use the same reservations.
  // Forecasts do not assume that a truck with an uncertain ETA arrives.
+ // A smaller quantity may have a different freight bill. Apply the same
+ // admission test as bidMatch before spending the player's daily attempt.
+ function largestBid(s,p,select,info,forecast){
+  if(forecast.withBuy>=info.q)return info.q
+  for(let n=info.q-1;n>0;n--)if(bidForecast(s,p,n,info.store,select).withBuy>=n)return n
+  return 0
+ }
  function bidPlan(s,p,qty,select=false,info=bidInfo(s,p)){
   const q=bidQuote(s,p,qty,select,info),f=q.forecast
   const claims=D.promises(s),joint=D.sharedPlan(s),reserved=D.rawHold(s)
@@ -125,11 +151,11 @@ function DairyBids(D){
   const current=D.stock(s,p,grade,keep),safe=D.stock(s,p,grade,keep,s.day+1)
   const trip=D.freight(s,o,D.bestMode(s,o),'safe')
   const unconfirmed=D.sum(s.inbound.filter(a=>a.kind==='raw'&&a.day<=s.day+1&&!a.late&&D.sellers[a.i].risk),a=>a.qty)
-  const expense=D.sum(joint.steps,x=>x.fee)
-  const reserve=Math.max(0,expense+trip.freight+f.extra-s.cash)
+  const expense=joint.expense??0
+  const reserve=f.shortfall||Math.max(0,expense+trip.freight+f.extra+f.overnight+f.processing-s.cash)
   const plan={qty,grade,price:info.price,raw:D.raw(s),free:Math.max(0,D.raw(s)-reserved),reserved,unconfirmed,
    ready:Math.min(current,qty),tomorrow:Math.min(safe,qty),promised:claims.length,previous:joint.risk,
-   deposit:expense,reserve,lag:f.lag,payDay:f.payDay,freight:trip.freight,minutes:trip.minutes,
+   deposit:expense,overnight:f.overnight,processing:f.processing,reserve,lag:f.lag,payDay:f.payDay,freight:trip.freight,minutes:trip.minutes,
    possible:f.possible,extra:f.extra,withBuy:f.withBuy,why:f.why,waiting:q.queued,make:q.missing}
   return plan
  }
@@ -208,6 +234,6 @@ function DairyBids(D){
   }
   return true
  }
- return {openingBid,rateBid,bidInfo,bidQuote,reserveText,bidPlan,bidForecast,bidMatch,criteria,negotiate}
+ return {openingBid,rateBid,bidInfo,bidQuote,largestBid,reserveText,bidPlan,bidForecast,bidMatch,criteria,negotiate}
 }
 if(typeof module!=='undefined')module.exports=DairyBids

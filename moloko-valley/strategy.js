@@ -142,6 +142,16 @@ const DairyStrategy=D=>{
   }
   return changed
  }
+ function staffTrip(s,o){
+  const free=spendable(s)
+  // Honor the same optional receiving window as the order card. The
+  // player's reserve is unavailable, even to qualify for a showcase.
+  if(Number.isFinite(D.showDeadline(s,o))){
+   const q=D.delivery({...s,cash:free},o).best
+   return q&&!q.why&&q.freight<=free?q:null
+  }
+  return choices(s,o).find(q=>q.freight<=free)
+ }
  function auto(s){
   const a=shift(s)
   if(!s.staff.some(Boolean)||a.pause||s.today.minutes>=795)return
@@ -154,8 +164,8 @@ const DairyStrategy=D=>{
   nurse(s)
   const targets=()=>s.orders.filter(o=>o.accepted).sort((x,y)=>x.until-y.until||Number(!!y.shelf)-Number(!!x.shelf))
   if(s.staff[2])for(const o of targets()){
-   const q=choices(s,o)[0]
-   if(q&&q.freight<=spendable(s))D.ship(s,o.id,q.mode,q.route)
+   const q=staffTrip(s,o)
+   if(q)D.ship(s,o.id,q.mode,q.route)
   }
   let proposals=[]
   if((s.staff[3]||s.staff[1])&&!targets().length){
@@ -167,8 +177,8 @@ const DairyStrategy=D=>{
   }
   const todo=targets()
   if(s.staff[2])for(const o of todo){
-   const q=choices(s,o)[0]
-   if(q&&q.freight<=spendable(s))D.ship(s,o.id,q.mode,q.route)
+   const q=staffTrip(s,o)
+   if(q)D.ship(s,o.id,q.mode,q.route)
   }
   if(!s.staff[1])return
   const orders=todo.length?targets():proposals.map(x=>x.o)
@@ -209,7 +219,7 @@ const DairyStrategy=D=>{
  function workingCapital(s,project=''){
   const a=project?D.buildInfo(s,project):null
   const initial=feedBudget(s),hay=D.harvestInfo(s)
-  const cut=initial.missing>0&&!s.today.cut&&hay.qty>0&&s.today.minutes+22<840
+  const cut=initial.missing>0&&!hay.why&&hay.qty>0&&hay.today
   const q=cut?feedBudget({...s,feed:s.feed+hay.qty}):initial
   const fodder=(cut?hay.cost:0)+(q.afterClose?0:q.cost)
   const unfunded=q.afterClose?q.missing:q.shortage
@@ -249,7 +259,7 @@ const DairyStrategy=D=>{
   const next=JSON.parse(JSON.stringify(s))
   const closed=D.closeDay(next)
   const later=payments.filter(d=>d.day===s.day+1&&d.minute>0).sort((a,b)=>a.minute-b.minute)
-  return {f:closed?{...closed,expire:f.expire}:f,dates,payments,later,expected:next.cash,debt:next.loan,
+  return {f:closed?{...closed,expire:f.expire}:f,dates,payments,later,expected:next.cash,firstFee:D.recipe(next,0,1).fee,debt:next.loan,
    advance:closed?next.today.helpReceived||0:0,atClose:end.cash,prepaid:s.cash-end.cash}
  }
  // Only signed work belongs in this diary. A carried order counts once,

@@ -26,7 +26,7 @@ function backdrop(id){
  return "background-image:url('"+src+"');background-repeat:no-repeat;background-size:100% 406%;background-position:50% "+((index%4*101.5+.75)/306*100).toFixed(4)+'%;'
 }
 const rounds=typeof DairyRounds!=='undefined'?DairyRounds:require('./rounds.js')
-const {create,input,press,tradeCost,limit,askUnit,rpm,ideal,truckPosition,names,paths,
+const {create,input,press,tradeCost,feasibleBid,limit,askUnit,rpm,ideal,truckPosition,names,paths,
  speedNames,loadCheck,milkSteps,milkGoal,milkWidth,milkPosition}=rounds
 const flavor=['Мягкость','Аромат','Густота']
 const qualities=rounds.qualities
@@ -47,7 +47,7 @@ const shapes={
 }
 const foodIcons=['hay','carrot','apple']
 const icon=k=>foodIcons.includes(k)&&typeof asset==='function'&&!document.body?.classList?.contains?.('missing-toys')?
- '<span class="mini-icon mini-fruit" aria-hidden="true" style="background-position:'+({hay:0,apple:100/3,carrot:200/3})[k]+'% 0"></span>':'<svg aria-hidden="true" class="mini-icon" viewBox="0 0 48 48">'+shapes[k]+'</svg>'
+ '<span class="mini-icon mini-fruit'+(k==='hay'?' meadow-hay':'')+'" aria-hidden="true" style="background-position:'+({hay:0,apple:100/3,carrot:200/3})[k]+'% 0"></span>':'<svg aria-hidden="true" class="mini-icon" viewBox="0 0 48 48">'+shapes[k]+'</svg>'
 function button(key,body,cls='',disabled=false,aria='',picked){
  return '<button type="button" data-mini="'+key+'" class="mini-btn '+cls+'"'+
   (disabled?' disabled':'')+(aria?' aria-label="'+text(aria)+'"':'')+(picked==null?'':' aria-pressed="'+picked+'"')+'>'+body+'</button>'
@@ -72,12 +72,12 @@ function bubbles(m){
  case 'trade':return text(m.c.buyer||'Магазин')
  }
 }
-function progress(m,title,count){
+function progress(m,title,count,waiting=false){
  const done=m.scores.length
  if(!count)return line(label(title))
- return line('<span>'+label(title)+'<span class="mini-count"> '+(done+1)+' из '+count+'</span></span>'+
+ return line('<span>'+label(title)+'<span class="mini-count"> '+(waiting?done:done+1)+' из '+count+'</span></span>'+
  '<span class="mini-dots" aria-hidden="true">'+Array.from({length:count},(_,i)=>{
-  const state=i<done?m.scores[i]>=85?'great':'tried':i===done?'current':''
+  const state=i<done?m.scores[i]>=85?'great':'tried':!waiting&&i===done?'current':''
   return '<i class="mini-dot '+(state?'mini-'+state:'')+'"></i>'
  }).join('')+'</span>')
 }
@@ -136,11 +136,11 @@ function feedPanel(m){
   const items=xs=>xs.map(x=>icon(foodIcons[x])).join('')
   const label=xs=>xs.map(x=>names[x]).join(', ')
   const given=want.slice(0,2)
-  return progress(m,'Порция',1)+prompt('Сначала просьба дня, потом недостающее угощение. Нужны все три вида.')+
-   '<div class="meal-given" aria-label="'+text(label(given))+'">'+items(given)+'<b>+</b>'+(m.recall?'? ?':items(want.slice(2)))+'</div>'+
+  return progress(m,'Порция',1)+prompt('В кормушке уже два угощения. Нужны все три вида корма.')+
+   '<div class="meal-given" aria-label="'+text(label(given))+'">'+items(given)+'<b>+</b>'+(m.recall?'? ?':items([want[2]])+' ?')+'</div>'+
    row(m.pairs.map((a,i)=>button('basket'+i,items(a)+'<span>'+label(a)+'</span>','mini-food basket',false,label(a),m.basket===i)),'mini-ingredients')+
-   button('recall',m.recall?'Посмотреть образец':'Скрыть образец','mini-text')+
-   note(m,m.recall?'Выберите пару к уже готовой части завтрака.':'Сегодня просит '+names[m.requested].toLowerCase()+'.')+
+   button('recall',m.recall?'Вспомнить просьбу':'Скрыть просьбу','mini-text')+
+   note(m,m.recall?'Сначала просьба дня, потом недостающий корм.':'Сегодня просит '+names[m.requested].toLowerCase()+'.')+
    pair(undo(!m.picks.length),primary('Угостить',!m.picks.length))
  }
  const sequence=want.map((v,j)=>j===heart&&(m.scores.length||m.c.quickFeed)?'heart':foodIcons[v])
@@ -191,7 +191,7 @@ function milkPanel(m){
   prompt(m.machine?'Четыре стакана по очереди создают и снимают давление. Установите их, а потом следите за ровным пульсом.':'Мягко сжимаем пальцы сверху вниз и отпускаем. Не тянем! Пока одна рука отдыхает, работает другая.')+
   button('prepare',m.machine?'Подключить аппарат':badge('bucket','Начать дойку'),'mini-main')+smallSkip
  if(m.training===3)return label('Закрепите четыре стакана')+row([0,1,2,3].map(i=>button('pick'+i,(m.cups&1<<i)?(i+1)+' ✓':String(i+1),'mini-cup',!!(m.cups&1<<i),'Стакан '+(i+1)+(m.cups&1<<i?' на месте':''))))+smallSkip
- if(m.paused)return progress(m,'Пульс',m.beats)+prompt('Пауза аппарата. Дайте давлению выровняться.')+
+ if(m.paused)return progress(m,'Готово',m.beats,true)+prompt('Пауза аппарата. Дайте давлению выровняться.')+
   note(m,'Следующая серия начнется с новой метки.')+button('resumePulse','Продолжить серию','mini-main')
  if(m.hands){
   const keys=['Левая','Правая'].map((name,i)=>{
@@ -300,17 +300,23 @@ function labPanel(m){
 }
 function quoteLine(m,unit,qty,short=false){
  const gross=unit*qty,net=gross-tradeCost(m,qty),q=m.c.costTable?.[qty],f=q?.forecast
- return '<span>'+qty+' ящ. по '+rub(unit)+'</span><strong>'+rub(gross)+'</strong>'+
-  (q||m.cost?'<small>До расходов на рейс '+(net>0?'+':'')+rub(net)+'</small>':'')+
-  (q&&!short?'<small>'+(q.ready?'Со склада '+q.ready+' ящ. за '+rub(q.stock)+'. ':'')+(q.queued?'В работе '+q.queued+' ящ. за '+rub(q.waitingCost)+'. ':'')+
+ const price='<span>'+qty+' ящ. по '+rub(unit)+'</span><strong>'+rub(gross)+'</strong>'
+ if(short)return price
+ const cost=(q||m.cost?'<small>До расходов на рейс '+(net>0?'+':'')+rub(net)+'</small>':'')+
+  (q?'<small>'+(q.ready?'Со склада '+q.ready+' ящ. за '+rub(q.stock)+'. ':'')+(q.queued?'В работе '+q.queued+' ящ. за '+rub(q.waitingCost)+'. ':'')+
    (q.missing?(q.select?'Отборный выпуск ':'Выпуск ')+q.missing+' за '+rub(q.make)+'.':'')+
-   (q.raw?' Для розлива сейчас не хватает '+q.raw+' л. Их доля в затратах около '+rub(q.estimate)+'. Поставщик продаст '+q.litres+' л за '+rub(q.purchase)+'.':'')+
-   (q.why?' '+text(q.why)+'.':'')+'</small>':'')+
-  (f&&!short?'<small>К завтрашнему вечеру '+f.possible+' из '+qty+' без докупки молока.'+(f.extra?' С докупкой на '+rub(f.extra)+' получится '+f.withBuy+'.':'')+
-    (q.risk?' '+text(m.c.reserveText(q)):'')+
-    (f.lag?' При поставке завтра оплата в день '+f.payDay+'.':' Оплата при получении.')+
-    ' Штраф за срыв '+rub(m.c.fine(unit,qty))+'.</small>':'')
+   (q.raw?' Не хватает '+q.raw+' л. Их доля в затратах около '+rub(q.estimate)+'. Поставщик продаст '+q.litres+' л за '+rub(q.purchase)+'.':'')+
+   (q.why?' '+text(q.why.replace(/[.]+$/,''))+'.':'')+'</small>':'')
+ if(!f)return price+cost
+ const forecast='К завтрашнему вечеру '+f.possible+' из '+qty+' без докупки молока.'+(f.extra?' С докупкой на '+rub(f.extra)+' получится '+f.withBuy+'.':'')
+ const budget=(f.processing?'Розлив '+rub(f.processing)+'. ':'')+(f.freight?'По шоссе сейчас '+rub(f.freight)+'. ':'')
+ const risk=(f.why?text(f.why)+'. ':'')+(q.risk?text(m.c.reserveText(q)):'')
+ return price+'<small>'+forecast+'</small>'+(risk?'<small class="trade-risk">'+risk+'</small>':'')+
+  '<small>'+budget+(f.lag?'При поставке завтра оплата в день '+f.payDay+'.':'Оплата при получении.')+
+   ' Штраф за срыв '+rub(m.c.fine(unit,qty))+'.</small>'+
+   '<details><summary>Если выпускать сейчас</summary>'+cost+'</details>'
 }
+function tradeBlocked(m,qty){return m.c.limitBids&&!feasibleBid(m,qty)}
 function priceDelta(m,unit){
  const delta=round((unit/m.base-1)*100)
  return delta?'На '+abs(delta)+'% '+(delta>0?'выше':'ниже'):'Стартовая'
@@ -335,12 +341,12 @@ function tradePanel(m){
   html+='<div class="mini-deal">'+line('<b>Ваша цена<small class="mini-delta">'+priceDelta(m,unit)+'</small></b>'+q)+
    '<input class="mini-bid" data-slide="ask" type="range" min="'+max(95,floor(m.low*100/m.base))+'" max="110" step="1" value="'+m.ask+'" aria-label="Цена в процентах от исходной" aria-valuetext="'+rub(unit)+' за ящик">'+
    '<div class="mini-quote" data-read="bid">'+quoteLine(m,unit,m.qty)+'</div>'+
-   button('next','Предложить цену','mini-counter',o.unit===unit&&o.qty===m.qty)+'</div>'
+   button('next','Предложить '+m.qty+' ящ. по '+rub(unit),'mini-counter',tradeBlocked(m,m.qty)||o.unit===unit&&o.qty===m.qty)+'</div>'
  }
  return html+'<div class="mini-deal mini-accepted"><b>Предложение магазина</b>'+
   '<div class="mini-quote">'+quoteLine(m,o.unit,o.qty,m.round<3&&o.qty===m.qty&&o.unit===unit)+'</div></div>'+
-  note({...m,feedback:''},'Заказ станет обязательным при победе. Срок до завтрашнего вечера.')+
-  pair(button('exit','Отказаться','mini-cancel'),button('agree','Подать заявку на '+o.qty+' ящ.','mini-main',false,'Подать заявку. '+o.qty+' ящ. по '+rub(o.unit)))
+  note({...m,feedback:''},tradeBlocked(m,o.qty)?'Магазин не примет такую партию. Предложите меньше ящиков.':'При победе заказ станет обязательным. Срок до завтрашнего вечера.')+
+  pair(button('exit','Отказаться','mini-cancel'),button('agree','Подать заявку на '+o.qty+' ящ.','mini-main',tradeBlocked(m,o.qty),'Подать заявку. '+o.qty+' ящ. по '+rub(o.unit)))
 }
 const views={feed:feedPanel,milk:milkPanel,mill:millPanel,load:loadPanel,drive:drivePanel,trade:tradePanel,lab:labPanel}
 
@@ -457,8 +463,9 @@ function stageAir(g,m){
   return
  }
  const milk=m.kind==='milk',lab=m.kind==='lab',shop=m.kind==='trade'
- const [x,y,w,h]=milk?[196,29,151,112]:lab?[151,-4,232,97]:shop?[401,34,115,86]:[336,7,94,48]
- if(shop||m.kind==='load'){
+ // The equipment covers x=202..536. Keep the window above the cow.
+ const [x,y,w,h]=milk?[91,10,99,69]:lab?[151,-4,232,97]:shop?[401,34,115,86]:[336,7,94,48]
+ if(milk||shop||m.kind==='load'){
   box(g,x-6,y-6,w+12,h+13,4,'#7d6544','#fceab1',1.6)
   box(g,x,y,w,h,1,grad(g,0,y,0,y+h,'#8fcef9','#e8f5e0','#94bc59'))
   g.save();g.beginPath();g.rect(x,y,w,h);g.clip()
@@ -490,7 +497,10 @@ function stageAir(g,m){
   for(let i=0;i<5;i++)lamplight(g,x+20+i*21,y+h*.62+2*sin(i),5,night)
  }
  g.restore()
- if(!milk){
+ if(milk){
+  stroke(g,x-4,y+h+1,x+w+4,y+h+1,'#a87844',5)
+  stroke(g,x+w*.5,y,x+w*.5,y+h,'#764d32',3)
+ }else{
   const rows=lab?4:2
   for(let i=1;i<rows;i++)stroke(g,x+w*i/rows,y,x+w*i/rows,y+h,lab?'#387667':'#b29464',lab?4:3)
   if(lab||shop)stroke(g,x,y+h*.53,x+w,y+h*.53,lab?'#387667':'#b29464',3)
@@ -721,8 +731,8 @@ function milk(g,m,age){
  box(g,-165,3,335,204,25,'#3c281d59')
  box(g,-166,0,334,204,24,grad(g,0,0,0,204,'#fffdf0','#efd29b'),'#7b5428',1)
  g.beginPath();g.roundRect(-161,5,324,194,20);g.clip()
- const dim=(m.weather.night||0)>.5
- box(g,-164,3,332,203,0,grad(g,0,0,0,201,dim?'#355577':'#56a9b1','#c6e3ce','#f3dc9c','#936138'))
+ const dim=(m.weather.night||0)>.5,overcast=(m.weather.rain||m.weather.snow||0)>.25
+ box(g,-164,3,332,203,0,grad(g,0,0,0,201,dim?'#355577':overcast?'#637f95':'#56a9b1',dim||overcast?'#b9c9c8':'#c6e3ce',dim||overcast?'#ddc69f':'#f3dc9c','#936138'))
  for(let i=0;i<7;i++){
   const x=-165+i*49
   box(g,x,5,6,131,2,'#14496518')
@@ -793,7 +803,7 @@ function milk(g,m,age){
  }
  const stream=m.machine?0:(wet?-1:tutor||!n&&small?preview>1.16?1:-1:side?1:-1)*28
  if(action)jet(g,m.machine?131:100,stream,clean?136:150+(1-flow)*6,1,beat)
- if(m.gold&&press)shine(g,63,150,9*(1-age/.69))
+ if(m.lastGold&&press)shine(g,63,150,9*(1-age/.69))
  // The progress column is outside the pail, so the metal itself remains opaque.
  if(!m.training){
   box(g,127,119,21,69,9,'#255464c2','#ffffe8',1.7)
@@ -1340,7 +1350,9 @@ function mount(host,kind,context={},finish,ending=null){
    get('[data-read="bid"]').innerHTML=quoteLine(m,unit,m.qty)
    get('.mini-accepted .mini-quote').innerHTML=quoteLine(m,m.offer.unit,m.offer.qty,m.offer.qty===m.qty&&m.offer.unit===unit)
    e.target.setAttribute('aria-valuetext',rub(unit)+' за ящик')
-   get('[data-mini="next"]').disabled=unit===m.offer.unit&&m.qty===m.offer.qty
+   const next=get('[data-mini="next"]')
+   next.textContent='Предложить '+m.qty+' ящ. по '+rub(unit)
+   next.disabled=tradeBlocked(m,m.qty)||unit===m.offer.unit&&m.qty===m.offer.qty
    const line=tradeSpeech(m)
    get('.mini-reader').textContent=line
    if(context.adult)context.setInstruction?.(line,'trade/'+m.round+'/'+m.qty+'/'+m.ask,'trade')
@@ -1372,7 +1384,9 @@ function mount(host,kind,context={},finish,ending=null){
    m.strokeTime=key==='next'?m.lockedPress??0:0
    m.lockedPress=null
   }
+  const before=m.scores.length
   const result=press(m,key)
+  if(kind==='milk'&&m.lastGold&&m.scores.length>before)context.sound?.('gold')
   if(kind==='drive'&&m.started&&key.startsWith('pick')&&!m.c.reduced)context.motor?.(m.motion)
   if(result){
    stop()
@@ -1382,7 +1396,6 @@ function mount(host,kind,context={},finish,ending=null){
   const fx=m.retry?'try':key==='next'?kind==='milk'?'milk':kind==='feed'?'chew':m.success?'success':'tick':
    key==='clean'?'wash':key==='prepare'?'bell':kind==='load'?'crate':kind==='lab'?'bubble':kind==='feed'?'pop':'tick'
   context.sound?.(fx)
-  if(kind==='milk'&&key==='next'&&m.feedback.startsWith('Золотое'))context.sound?.('gold')
   render()
  }
  // Capture the position on first contact. Players may hold the button without losing their mark.

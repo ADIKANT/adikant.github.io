@@ -29,8 +29,21 @@ const Routes=(D=>{
    floor=Math.min(floor,s.cash)
    return true
   }
-  const wait=()=>{
-   for(let i=0;i<160&&D.nextAt(s)<s.day*840;i++){
+  const bestTrip=()=>Number.isFinite(D.showDeadline(s,o))?D.delivery(s,o).best:D.choices(s,o,quick)[0]
+  const wait=(until=s.day*840-1)=>{
+   for(let i=0;i<160&&D.nextAt(s)<=until;i++){
+    // The trip can start while a different delivery or construction is
+    // in progress. Only wait for work this order actually needs.
+    if(!pair&&!info&&ordered()&&(o.accepted||!s.staff.some(Boolean)||D.shift(s).pause)){
+     const gap=want()
+     if(!gap){
+      const q=bestTrip()
+      if(q&&!q.why)break
+     }else if(D.cover(s,o).missing===gap&&D.raw(s)>=gap*t.raw){
+      const plan=D.plan(s,o.p,gap)
+      if(!plan.why&&plan.quality>=standard)break
+     }
+    }
     const j=s.jobs.find(job=>job.order?.id===id&&job.end===D.nextAt(s))
     if(!run('fast'))break
     if(j&&!info)info={mode:j.mode,route:j.route,end:j.end,lag:j.lag,freight:j.freight,net:j.value-j.freight-j.batch.cost,value:j.value,quality:j.batch.quality}
@@ -45,12 +58,22 @@ const Routes=(D=>{
    wait()
    return ''
   }
-  if(pair&&!(pair.ids[0]===id&&pair.end<s.day*840&&run('departTour',pair.ids,pair.route)))return fail('Рейс не успеет завершиться сегодня')
+  if(pair?.shared){
+   // Shared plans may launch two independent vehicles at the same minute.
+   // Replay only manual steps. The simulation runs staff on each arrival.
+   for(const step of pair.shared.steps){
+    if(D.now(s)<step.at)wait(step.at)
+    if(D.now(s)!==step.at)return fail('Изменилось расписание работ')
+    const ok=step.type==='make'?run('produce',step.p,step.qty,step.select):
+      run('ship',step.id,step.mode,step.route)
+    if(!ok)return fail('Нужно пересчитать общие поставки')
+   }
+  }else if(pair&&!(pair.ids[0]===id&&pair.end<s.day*840&&run('departTour',pair.ids,pair.route)))return fail('Рейс не успеет завершиться сегодня')
   wait()
   for(let i=0;ordered()&&i<36;i++){
    const missing=want()
    if(!missing){
-    info=Number.isFinite(D.showDeadline(s,o))?D.delivery(s,o).best:D.choices(s,o,quick)[0]
+    info=bestTrip()
     if(!info||info.why)return fail(info?.why||D.shipInfo(s,o).why)
     if(!run('ship',id,info.mode,info.route))return fail('Машина недоступна')
     wait()
@@ -129,6 +152,13 @@ const Routes=(D=>{
     const options=a.state.orders.filter(o=>goal!=='signed'||o.accepted).map(({id,accepted})=>({id,accepted}))
     const pair=D.suggestedTour(a.state)
     if(pair&&(goal!=='signed'||pair.ids.every(id=>options.some(o=>o.id===id))))options.push({id:pair.ids[0],pair})
+    // This is one more candidate. A cheaper joint tour, a better plan
+    // with purchases, or a plan that preserves a reservation can still win.
+    if(k===0&&options.filter(o=>o.accepted).length>=2){
+     const shared=D.sharedPlan(a.state)
+     const first=shared.steps.find(x=>x.type==='ship')
+     if(first&&!shared.failed.length)options.push({id:first.id,pair:{shared}})
+    }
     const source={data:snapshot(a.state),claims:D.coverage(a.state)}
     for(const o of options){
      const item=attempt(a.state,o.id,allowBuy,o.accepted&&a.state.today.minutes>730,o.pair,source)

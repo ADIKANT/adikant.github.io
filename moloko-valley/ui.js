@@ -13,6 +13,7 @@ const plural=(n,a='ящик',b='ящика',c='ящиков')=>num(n)+' '+(n%10=
 // High-DPI thumbnails for the HUD. Large scene paintings use their own file.
 const smallIcons=new Set('guide coin milk hay sun star map cow tools market plant truck case mill shed'.split(' '))
 function asset(id){
+ if(id==='hay')id='dried-grass'
  return window.embedded?.[id]||'assets/'+(smallIcons.has(id)?'icon-':'')+id+'.webp'
 }
 let iconsWarm=false
@@ -114,7 +115,10 @@ const cameo=i=>`<i class="cameo" style="background-image:url('${asset('villagers
 const person=(i,h,t,tail='')=>`<div class="person">${cameo(i)}<div class="flex"><b>${h}</b>${small(t)}</div>${tail}</div>`
 const strip=(key,body='')=>`<div class="strip" style="${MiniScenes.backdrop(key)}">${body}</div>`
 const formatTime=m=>{const v=Math.max(0,Math.floor(m)%840)+480;return String(Math.floor(v/60)).padStart(2,'0')+':'+String(v%60).padStart(2,'0')}
-const eta=time=>(Math.floor(time/840)+1>s.day?'Завтра · ':'')+formatTime(time)
+const eta=time=>{
+ const day=Math.floor(time/840)+1
+ return formatTime(time)+(day>s.day+1?' (день '+day+')':day>s.day?' завтра':'')
+}
 const heartBar=n=>'<span class="heartbar" role="img" aria-label="Доверие '+n+' из 100">'+[0,20,40,60,80].map(a=>{
  const pct=D.clamp((n-a)*5,0,100)
  return '<span aria-hidden="true" class="heart-piece">'+icon('heart')+(pct?'<i class="loved" style="clip-path:inset(0 '+(100-pct)+'% 0 0)">'+icon('heart')+'</i>':'')+'</span>'
@@ -180,6 +184,7 @@ function voiceKey(id=view.id,ref){
  if(id==='sampleOffer'&&view.id===id)return letters[D.edition(s,view.p)?.aim]?.[2]
  if(id==='lab'&&s?.buildings.lab&&!s.research&&!D.edition(s,view.p)?.current&&id===view.id)return 'labBrief'
  if(id==='power')return view.key==='roof'?'lightShift':'solarChoice'
+ if(id==='yard'&&!s.buildings.barn)return s.building?.id==='barn'?'newBarn':'newLand'
  if(id==='yard'&&!D.litter(s).some(a=>!a.found))return 'yardClean'
  if(id==='tasting')return 'tasting'
  if(id==='reviewPlan'&&view.hasDelay)return 'later'
@@ -271,12 +276,13 @@ function back(){
  if(!historyStack.length)return closePanel()
  const story=['milkStory','milkStories'].includes(view.id)
  view=historyStack.pop()
- if(story)view.quietReturn=true
+ if(story)view.fromStory=true
  if(s&&!newVisit())audioOn=s.sound
  render()
 }
 function closePanel(force=false){
  if(changingFarm&&!force)return
+ if(!force&&view.id==='milkStory'&&historyStack.length)return back()
  if(!force&&['excursion','fieldBook'].includes(view.id))return leavePath()
  stopCompanion()
  if(!force&&s&&newVisit())audioOn=s.sound

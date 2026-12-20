@@ -13,7 +13,8 @@ const GameAudio=(()=>{
  // Only new takes of existing instructions need to bypass the audio cache.
  const newTakes=new Set('choosePlay tinyHay tinyApple tinyCarrot tinyWash tinyMilk tinyBottle tinyCup tinyTruck tinyGo tinyShop tinyThanks tinyStrawberry tinyPeach tinyCherry tinyShelf tinyWrong tinyStar juniorYes newFriend newLand newBottle newMilk newBreakfast newNight newShip'.split(' ').map(k=>'anya-'+k))
  const familyTakes=new Set('tinyPick newFriend juniorPet tinyHay tinyApple tinyCarrot tinyWash tinyMilk tinyBottle tinyTruck tinyGo tinyShop juniorClean juniorDemo juniorFed juniorLeft juniorRight juniorLeftAgain juniorRightAgain juniorYes juniorHay juniorApple juniorCarrot juniorMilked juniorCrate juniorMany juniorMachine materials'.split(' ').map(k=>'anya-'+k))
- const media=k=>window.embedded?.[k+'.m4a']||'assets/'+k+'.m4a'+(familyTakes.has(k)?'?v=3.10.0':newTakes.has(k)?'?v=3.5.0':['anya-day2','anya-week'].includes(k)?'?v=3.3.0':'')
+ const storyTakes=new Set('moreMoo momentPail morePail mooReply'.split(' ').map(k=>'anya-'+k))
+ const media=k=>window.embedded?.[k+'.m4a']||'assets/'+k+'.m4a'+(storyTakes.has(k)?'?v=3.10.1':familyTakes.has(k)?'?v=3.10.0':newTakes.has(k)?'?v=3.5.0':['anya-day2','anya-week'].includes(k)?'?v=3.3.0':'')
  function bytes(key){
   const url=media(key)
   if(url.startsWith('data:'))return Promise.resolve(Uint8Array.from(atob(url.slice(url.indexOf(',')+1)),c=>c.charCodeAt(0)).buffer)
@@ -215,8 +216,11 @@ const GameAudio=(()=>{
    return
   }
   if(id==='count'){
-   const hz=[0,523.25,659.25,783.99][cow]
-   if(hz)clink(hz,.058,.066,.46)
+   const notes=Array.isArray(cow)?cow:[cow]
+   notes.forEach((n,i)=>{
+    const hz=[0,523.25,659.25,783.99][n]
+    if(hz)clink(hz,.058,.066+.098*i,.46)
+   })
    return
   }
   if(foley(id))return
@@ -467,6 +471,7 @@ const GameAudio=(()=>{
  }
  function audible(id){
   if(id===shortToken&&narrating){
+   if(typeof rememberCue==='function')rememberCue(narrating.target)
    narrating.loading=false
    voiceHint(narrating.os?'device':'')
   }
@@ -563,6 +568,6 @@ const GameAudio=(()=>{
   else{speechState(true);if(narrating.loading)voiceHint('loading')}
  }
 
- return {setMenuMix,voiceStart,unlock,effect,motor,environment,stopVoice,speak,localVoice,presets,mix,syncVoice,reading:()=>narrating?.k,canPlay:()=>!!ac&&ac.state!=='closed'&&!!volume('fx')}
+ return {setMenuMix,voiceStart,unlock,effect,motor,environment,stopVoice,speak,localVoice,presets,mix,syncVoice,speakingTo:key=>!!narrating&&narrating.target===key,reading:()=>narrating?.k,canPlay:()=>!!ac&&ac.state!=='closed'&&!!volume('fx')}
 })()
 function sound(name,id){GameAudio.effect(name,id)}

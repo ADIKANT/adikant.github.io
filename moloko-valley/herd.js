@@ -24,10 +24,13 @@ const DairyHerd=E=>{
    favorite:newFavorite(s,breed,id),temper:Math.floor(roll(s.seed,id,143)*4),litres:0,record:0,bought:s.day,lastMilk:0,lastFeed:0,lastCare:0,lastRest:0,
    meals:0,unfed:0,lastYield:0,quality:0}
  }
+ const atMax=(s,key)=>s.buildings[key]>=buildings[key].cost.length
+ const barnFull=s=>atMax(s,'barn')&&herd(s)>=beds(s)
+ const barnRoom=s=>barnFull(s)?'Все '+beds(s)+' мест заняты. Это самый большой коровник.':'Расширьте коровник'
  function purchaseInfo(s,b){
   const price=breeds[b]?.cost
   return {price,favorite:newFavorite(s,b),why:!breeds[b]?'Выберите породу':s.day===1&&!s.total.ship?'Сначала доставьте первый ящик':
-   herd(s)>=beds(s)?'Расширьте коровник':s.cash<price?'Не хватает денег':s.cash-price<360&&!E.boxes(s)&&!s.due.length?'Оставьте 360 ₽ на розлив':''}
+   herd(s)>=beds(s)?barnRoom(s):s.cash<price?'Не хватает денег':s.cash-price<360&&!E.boxes(s)&&!s.due.length?'Оставьте 360 ₽ на розлив':''}
  }
  function purchase(s,b,name,coat=0){
   if(!Number.isInteger(b)||!Number.isInteger(coat)||coat<0||coat>3||purchaseInfo(s,b).why)return false
@@ -94,7 +97,7 @@ const DairyHerd=E=>{
   if(!rest.length)return plan('done',null)
   if(shortage&&c?.lastFeed!==s.day){
    if(truck)return plan('wait','fast',{until:truck.end,qty:truck.qty})
-   if(!hay.why&&s.today.minutes+22<840)return plan('harvest','field',{hay})
+   if(!hay.why&&hay.today)return plan('harvest','field',{hay})
    if(!offer.why&&offer.day===s.day&&s.today.minutes+15<840)return plan('buy','buy:feed',{offer})
   }
   if(c)return plan('cow','cow:'+c.id)
@@ -172,6 +175,14 @@ const DairyHerd=E=>{
   const liters=volume(coefficient)+mastery
   const quality=clamp(Math.round(89+trust*30+care*24+food*27+score*.03+(c.lastCare===s.day?4:0)+c.skills[1]*3+comfort+(outing?.grade||0)),60,100)
   return {coefficient,liters,quality,capped,mastery,fat:Math.round((b.fat+(outing?.fat||0))*10)/10,trust,care,food,facility,climate,bonus}
+ }
+ // A new breakfast can raise the base yield before the milking bonus.
+ function afterBreakfast(s,id,score=100){
+  const c=cow(s,id)
+  if(!c)return null
+  const next={...s,today:{...s.today},cows:s.cows.map(x=>x===c?{...x}:x)}
+  if(!feedCow(next,id,score))return null
+  return milkInfo(next,id)
  }
  function milkInfo(s,id=null,score=0,gold=0){
   const list=unmilked(s).filter(c=>id==null||id===c.id)
@@ -335,7 +346,8 @@ const DairyHerd=E=>{
   const bonus=Math.round([0,30,50,80][m]*score/100)
   const free=2400-s.feed-E.reserved(s,'feed')
   const qty=Math.min(free,Math.round(max*rate*(E.mods(s).harvest||1))+bonus)
-  return {qty,bonus,cost,why:s.today.cut?'Сегодня уже собирали':free<10?'Сеновал заполнен':cost>s.cash?'Не хватает денег':''}
+  const travel=22,arrival=E.now(s)+travel
+  return {qty,bonus,cost,travel,arrival,today:arrival<s.day*840,why:s.today.cut?'Сегодня уже собирали':free<10?'Сеновал заполнен':cost>s.cash?'Не хватает денег':''}
  }
  // Estimate daily feed for this herd at today's prices, without consuming a batch.
  // Allow unused hay to carry forward. One harvest per day, then immediate supplier.
@@ -369,14 +381,19 @@ const DairyHerd=E=>{
     field:field<3?compare('field',evaluate(field,mill,0),evaluate(field+1,mill,0)):null,
     mill:mill<3?compare('mill',evaluate(Math.max(1,field),mill,100),evaluate(Math.max(1,field),mill+1,100)):null}
  }
+ function harvestBalance(s,score=0){
+  const a=harvestInfo(s,score),{need,inbound}=forageBudget(s)
+  const before=s.feed+inbound-need
+  return {...a,need,inbound,before,left:before+(!a.why&&a.today?a.qty:0)}
+ }
  function harvest(s,score=0,dry=false){
   if(!validScore(score)||typeof dry!=='boolean')return false
   const a=harvestInfo(s,score),sun=dry?E.dryHayInfo(s):null
   if(a.why||sun?.why)return false
   book(s,-a.cost,'Заготовка корма','stock');s.today.cut=true;s.today.harvested=a.qty;s.total.supply++;s.xp+=8+Math.round(score/20)
-  E.job(s,'feed',a.qty+(dry?' кг · сушка':' кг с поля'),sun?.time??22,{kind:'feed',qty:a.qty,cost:a.cost,quality:sun?.quality??94,origin:'field'})
+  E.job(s,'feed',a.qty+(dry?' кг · сушка':' кг с поля'),sun?.time??a.travel,{kind:'feed',qty:a.qty,cost:a.cost,quality:sun?.quality??94,origin:'field'})
   return true
  }
- return {arrangeCare,careStatus,carePlan,careNext,careMastery,personalYield,calibration,calibrate,treatToday,walkEffect,herdHelp,helpMilk,walkInfo,stroll,showCandidate,walkNames,herd,beds,cow,cowLevel,points,makeCow,purchaseInfo,purchase,skill,pet,rest,feedNeed,unmilked,feedCow,milkFactors,milkInfo,milk,herdNight,buildInfo,build,finishBuild,harvestInfo,forageEffect,forageBudget,harvest,validScore,validRhythm}
+ return {atMax,barnFull,barnRoom,arrangeCare,careStatus,carePlan,careNext,careMastery,personalYield,calibration,calibrate,treatToday,walkEffect,herdHelp,helpMilk,walkInfo,stroll,showCandidate,walkNames,herd,beds,cow,cowLevel,points,makeCow,purchaseInfo,purchase,skill,pet,rest,feedNeed,unmilked,feedCow,afterBreakfast,milkFactors,milkInfo,milk,herdNight,buildInfo,build,finishBuild,harvestInfo,harvestBalance,forageEffect,forageBudget,harvest,validScore,validRhythm}
 }
 if(typeof module!=='undefined')module.exports=DairyHerd

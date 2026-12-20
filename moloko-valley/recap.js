@@ -15,8 +15,11 @@ function DairyRecap(D){
   const {risk,steps,failed}=D.sharedPlan(next)
   const sequence=risk.length&&!failed.length?steps:[]
   const show=s.festival&&D.festivalWindow(s)
-  const missedShow=show?.possible&&!show.job&&!D.festivalWindow(next)?.possible?show.by:null
-  return {to:next.today.minutes,finish,risk,sequence,missedShow,cash:next.cash,made:next.today.made-s.today.made,
+  const future=show&&D.festivalWindow(next)
+  const missedShow=show?.possible&&!show.job&&!future?.possible&&!future?.earned?show.by:null
+  const club=s.club?.active==='early'&&D.clubPlan(s)
+  const missedClub=!!(club?.possible&&!club.won&&!club.today&&s.day>=club.start&&!D.clubPlan(next).possible)
+  return {to:next.today.minutes,finish,risk,sequence,missedShow,missedClub,cash:next.cash,made:next.today.made-s.today.made,
    arrived:next.today.done.slice(s.today.done.length).map(o=>o.id),remaining:next.jobs.length}
  }
  function skipPreview(s,to){

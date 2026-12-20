@@ -133,6 +133,9 @@
 .mini-delta{display:block;color:#44604c;font-weight:650;font-size:.88rem}
 .mini-play input.mini-bid[type=range]{width:100%;height:30px;cursor:pointer;margin:0;accent-color:#147b4e}
 .mini-quote{display:flex;flex-wrap:wrap;gap:3px 12px;align-items:baseline;justify-content:space-between;line-height:1.22;font-variant-numeric:tabular-nums}
+.mini-quote details{flex:1 0 100%;font-size:.89rem}
+.mini-quote details small{display:block;margin:4px 0}
+.mini-quote small.trade-risk{color:#814309;font-weight:700}
 .mini-quote small{flex:1 0 100%;font-size:.9rem;color:#516555}
 .mini-play .mini-counter{min-height:40px;padding:9px 12px}
 .mini-accepted{background:#f0f7e5;border-color:#d9ebc4;gap:4px}

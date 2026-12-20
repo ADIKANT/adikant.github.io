@@ -173,9 +173,14 @@ function act(action){
  case 'riddle':case 'solve':case 'nextPuzzle':case 'hearPuzzle':case 'showClue':case 'finishPuzzle':return puzzleAction(id,a)
  case 'askAnya':return askAnya()
  case 'milkStories':if(D.young(s))return show('milkStories');return
- case 'story':if(D.young(s)&&Object.hasOwn(momentList,a))return show('milkStory',{topic:a,friend:view.cowId??currentResult?.companion});return
- case 'tryStory':return tryStory()
- case 'storyFind':if(view.id==='milkStory'&&D.junior(s))return act('yardFind:'+storyCow().id);return
+ case 'story':
+  if(!D.young(s)||!Object.hasOwn(momentList,a))return
+  show('milkStory',{topic:a,friend:view.cowId??currentResult?.companion})
+  if(a==='Moo'&&s.booklet)sound('moo',storyCow()?.id)
+  return
+ case 'tryStory':return tryStory(a)
+ case 'againStory':return againStory()
+ case 'storyFind':if(view.id==='milkStory'&&view.topic==='Moo'&&view.done&&canFindCow())return act('yardFind:'+storyCow().id);return
  case 'helpBook':if(view.id==='book')return helpBook();return
  case 'sceneKid':if(view.id==='book'&&s.booklet?.page===a)return bookTouch(a,D.littleChoice(s));return
  case 'touch':return bookTouch(a,b)
@@ -484,7 +489,10 @@ function act(action){
   return success(D.harvest(s,0,true),'Сено сохнет. Привезем через '+info.time+' мин. Качество '+info.quality+' из 100.','hay','field','+'+s.today.harvested+' кг')
  }
  case 'power':case 'tariff':case 'gridTime':case 'gridSelect':case 'gridOffer':case 'waitGrid':case 'saveGrid':return powerAction(id,a)
- case 'harvest':return success(D.harvest(s),'Трактор везет сено в коровник.','hay','field','+'+s.today.harvested+' кг')
+ case 'harvest':{
+  const a=D.harvestInfo(s)
+  return success(D.harvest(s),a.today?'Трактор везет сено в коровник.':'Сено с поля привезут завтра.','hay','field','+'+s.today.harvested+' кг')
+ }
  case 'less':case 'more':case 'max':return changeQuantity(id==='max'?k:Math.max(1,n+(id==='less'?-1:1)))
  case 'makeChoice':if(s.recipes.includes(k))return update({p:k,n:1,select:false,forOrder:orderFor(view.forOrder)?.p===k?view.forOrder:undefined,fromStudy:undefined},false);return
  case 'premium':case 'ordinary':return update({select:id==='premium'})
@@ -637,7 +645,7 @@ root.addEventListener('input',e=>{
  changePrice(Number(e.target.value))
 })
 function changePrice(markup){
- if(view.id!=='spot'||!Number.isInteger(markup)||Math.abs(markup)>25)return
+ if(view.id!=='spot'||!Number.isInteger(markup)||Math.abs(markup)>25||!$('#markup'))return
  const p=view.p??0,a=D.spotInfo(s,p,markup,view.release)
  $('#markup').value=markup
  const marker=$('#priceMarker')

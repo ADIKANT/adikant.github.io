@@ -91,7 +91,7 @@ const DairyHome=D=>{
  }
  function returnWhy(s,id){
   const a=s.away?.find(x=>x.cow.id===id)
-  return !a?'Корова уже дома':s.pasture?'Сначала верните стадо под свой уход':s.cows.length>=D.beds(s)?'Сначала расширьте коровник':s.cash<a.back?'Нужно еще '+(a.back-s.cash)+' ₽':''
+  return !a?'Корова уже дома':s.pasture?'Сначала верните стадо под свой уход':s.cows.length>=D.beds(s)?D.barnRoom(s):s.cash<a.back?'Нужно еще '+(a.back-s.cash)+' ₽':''
  }
  function buyBack(s,id){
   if(returnWhy(s,id))return false

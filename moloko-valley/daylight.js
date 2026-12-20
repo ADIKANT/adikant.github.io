@@ -86,11 +86,13 @@ function powerAction(id,value){
  if(id==='waitGrid'&&view.wait&&!view.later){
   const {key,p,n,select,wait}=view
   if(!D.waitGrid(s,key,p,n,select,wait))return update({wait:undefined})
+  if(!s.tips.includes('firstGrid'))s.tips.push('firstGrid')
   persist();hud();sound('bell');back()
   toast('Уже '+formatTime(s.today.minutes)+'. Проверьте партию перед розливом.','sun')
   return
  }
  if(id==='saveGrid'&&D.setGrid(s,view.key,view.later)){
+  if(!s.tips.includes('firstGrid'))s.tips.push('firstGrid')
   const msg=(view.later?'Завтра':'Сегодня')+' · '+gridNames[view.key]
   persist();sound('bell');back()
   toast(msg,'sun')
@@ -113,6 +115,12 @@ function deadlineNote(w){
  return extra+note('<b>'+stores(w.store).name+', '+dayText(w.until).toLowerCase()+' до 22:00.</b> '+line+
   (w.trial?'Самовывоз. ':'Наемная машина по шоссе. ')+arrival+
   (w.why?' Расчет по времени. '+w.why:'')+(w.until>s.day?' На завтра это прогноз.':''),w.slack<0?'warn':'')
+}
+function gridWarning(q,title=''){
+ if(!q)return ''
+ const missing=q.missing?'После розлива на счете '+rub(q.free)+'. '+(q.joint?'На два адреса нужно ':'Доставка в магазин "'+stores(q.store).name+'" стоит ')+rub(q.freight)+'. Не хватает '+rub(q.missing)+'. '+(q.joint?'Начните с одного адреса.':'Сравните с обычной партией или уменьшите выпуск.'):''
+ const time=q.late?'Рейс прибудет в '+eta(q.arrival)+'. Для отметки клуба нужна поставка до 12:00.':q.club?'Уже не успеть к открытию. Привезите заказ до 12:00, чтобы получить отметку клуба.':q.show?'Показ на фестивале закончится до прибытия.':''
+ return note(title+[missing,time].filter(Boolean).join(' '),'warn')
 }
 function powerPage({later=false,key,p,n,select,wait,forOrder,example}){
  const day=s.day+Number(later),locked=!!s.today.made
@@ -137,6 +145,10 @@ function powerPage({later=false,key,p,n,select,wait,forOrder,example}){
  const cheap=compare?.later
  const saving=best&&cheap?best.fee-cheap.fee:null
  const label=q=>'"'+gridNames[q.key]+'"'
+ const issues=compare?.warnings||[]
+ const lowest=issues.filter(w=>w.fee<Math.min(best?.fee??Infinity,cheap?.fee??Infinity)).sort((a,b)=>a.fee-b.fee||a.minute-b.minute)[0]
+ const caution=issues.find(w=>w.now&&w.key===key)||lowest
+ const warning=caution&&!waiting?gridWarning(caution.risk,label(caution)+(caution.now?' сейчас':' в '+formatTime(caution.minute))+' за '+rub(caution.fee)+'. '):''
  const offer=later||waiting||!best&&!cheap?'':cheap&&(!best||saving>0)?
   line('sun',label(cheap)+' в '+formatTime(cheap.minute)+' за '+rub(cheap.fee),
    (best?'Сейчас '+label(best)+' за '+rub(best.fee)+'. Ожидание сэкономит '+rub(saving)+'. ':'')+'На складе к '+eta(cheap.finish)+'.'+(cheap.show?.onTime?(cheap.show.breakfast?' К завтраку':' К показу')+' приедем в '+eta(cheap.show.actual)+'.':''),
@@ -151,9 +163,9 @@ function powerPage({later=false,key,p,n,select,wait,forOrder,example}){
  const extra=waiting&&best?waiting.grid.fee-best.fee:0
  const preview=waiting?'<div class="card" id="time-quote">'+
   row('<b>Начать в '+formatTime(waiting.grid.minute)+'</b>',flag(rub(waiting.grid.fee)))+
-  (best&&(!waiting.window?.show||waiting.window.show.onTime)?small(label(best)+' сейчас за '+rub(best.fee)+'. '+(extra<0?'Ожидание сэкономит '+rub(-extra)+'.':extra?'Сейчас дешевле на '+rub(extra)+'.':'Цена та же.')):'')+
-  (waiting.why?note(waiting.why,'warn'):small('Партия будет на складе к '+eta(waiting.finish)+'.'+(waiting.finish>=s.day*840?' Сегодня отправить не успеете.':waiting.window?'':' До вечера останется '+(s.day*840-waiting.finish)+' мин. Проверьте, хватит ли на рейс.')))+
-  deadlineNote(waiting.window)+waitSummary(waiting.changes,true)+small('Нажмите "Дождаться", чтобы перевести часы. '+(waiting.pending?'Начатые дела продолжатся. ':'')+
+  (best&&!waiting.risk&&!waiting.changes.missedClub&&!waiting.changes.missedShow&&(!waiting.window?.show||waiting.window.show.onTime)?small(label(best)+' сейчас за '+rub(best.fee)+'. '+(extra<0?'Ожидание сэкономит '+rub(-extra)+'.':extra?'Сейчас дешевле на '+rub(extra)+'.':'Цена та же.')):'')+
+  (waiting.why?note(waiting.why,'warn'):small('Партия будет на складе к '+eta(waiting.finish)+'.'+(waiting.finish>=s.day*840?' Сегодня отправить не успеете.':waiting.window||waiting.risk?'':' До вечера останется '+(s.day*840-waiting.finish)+' мин. Проверьте, хватит ли на рейс.')))+
+  gridWarning(waiting.risk)+deadlineNote(waiting.window)+waitSummary(waiting.changes,true)+small('Нажмите "Дождаться", чтобы перевести часы. '+(waiting.pending?'Начатые дела продолжатся. ':'')+
     (waiting.auto?'Помощники запустят еще '+plural(waiting.auto)+'. ':'')+'Розлив этой партии подтвердите отдельно.')+'</div>':''
  const schedule=times.map(m=>{
   const z=D.tariffQuote(s,key,m,day),w=D.climate(s,m,day)
@@ -168,7 +180,7 @@ function powerPage({later=false,key,p,n,select,wait,forOrder,example}){
   (current?small('Первая партия закрепила тариф до вечера. Можно выбрать время или тариф на завтра.'):'')+
   (later?small('Пример для одного ящика в 08:00. После события погода и цены могут измениться.'):row('<b>'+plural(n)+' · '+pr(p).name+'</b>',flag(formatTime(morning))))+
   (current?row('<b>Тариф · '+gridNames[key]+'</b>',flag('До вечера')):'<div class="grid-choices">'+chooser+'</div>')+
-  (!later&&!waiting?deadlineNote(D.launchWindow(s,p,n,select,forOrder)):'')+offer+sameRate+details('Как считаем цену',small(explain[key]))+
+  (!later&&!waiting?deadlineNote(D.launchWindow({...s,today:{...s.today,grid:key}},p,n,select,forOrder)):'')+warning+offer+sameRate+details('Как считаем цену',small(explain[key]))+
   (!later?card(count('Базовый розлив',rub(a.regular)),count('С тарифом',rub(a.fee)),small('Включая ваши запасы сырья для цеха. Цена розлива не опустится ниже 35 ₽ за ящик.')):'')+
   (key==='flat'?'':'<h2>Разница в цене за ящик</h2>'+
    small((later?'':'Выберите время для сравнения. ')+ 'Минус означает скидку. Аренда в таблицу не входит.')+

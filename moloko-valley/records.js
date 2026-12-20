@@ -93,7 +93,8 @@ function waitSummary(q,compact=false){
  const changes=[rows.length?'Будет готово к этому часу. '+rows.join(', ')+'.':'',q.remaining?'Останется в работе '+q.remaining+'.':'',
   !compact&&q.made?'Помощники поставят на линию '+plural(q.made)+'.':'',q.cash!==s.cash?'На счету будет '+rub(q.cash)+'.':''].filter(Boolean)
  const show=q.missedShow?note('После перевода часов сегодняшнюю поставку на фестиваль уже не засчитают. Груз нужен до '+formatTime(q.missedShow)+'. Штрафа нет.','warn'):''
- return (changes.length?small(changes.join(' ')):'')+show+q.risk.map(a=>{
+ const club=q.missedClub?note('После ожидания уже не успеть к открытию. Для отметки привезите заказ до 12:00.','warn'):''
+ return (changes.length?small(changes.join(' ')):'')+show+club+q.risk.map(a=>{
   const first=a.first&&s.orders.find(o=>o.id===a.first.id)
   const pay=a.payment
   const income=pay?' Первый платеж за эти заказы '+rub(pay.value)+(pay.at>=s.day*840?' в день '+(Math.floor(pay.at/840)+1):' к '+formatTime(pay.at))+'.':''

@@ -148,7 +148,17 @@ function voiceHint(state=''){
  const target=root.open?panel.querySelector(choice):$('#task')
  target?.classList.add('silent-cue')
 }
+// A story may interrupt a delayed prompt before its sound reaches the mix.
+function rememberCue(target){
+ if(root.open&&s&&D.young(s)&&target.startsWith('speak:'))view.heardCue=target+'/'+voiceRevision(target)
+}
+function countCue(){
+ const a=s?.booklet
+ if(view.id!=='book'||!a?.n||!['milk','fill'].includes(a.page))return ''
+ return (a.page==='milk'?'count':a.p?'cup':'bottle')+(a.n===1?'Next':'Last')
+}
 function readForKids(k,target='speak:'+k,force=false){
+ if(view.id==='book'&&countCue()&&k===bookCard(s).voice)k=countCue()
  const current=view
  if(current.id==='workshop'){
   const waiting=!view.part&&!view.found||view.part===1&&view.done<3
@@ -209,19 +219,14 @@ function readForKids(k,target='speak:'+k,force=false){
 }
 function speakAgain(key){
  stopCompanion()
- if(view.id==='event'&&GameAudio.reading()==='juniorEvent')return GameAudio.stopVoice()
+ if(GameAudio.speakingTo('speak:'+key)){
+  rememberCue('speak:'+key)
+  panel.querySelector('.introducing')?.classList.remove('introducing')
+  panel.querySelector('.invite')?.classList.remove('invite')
+  return GameAudio.stopVoice()
+ }
  if(key==='startMenu'&&!home.hidden&&!root.open)return readForKids(newest()<0?'coverStart':'coverMore','speak:startMenu')
  if(view.id==='riddle'&&key==='soundGame')return playPuzzle(true)
- if(view.id==='book'&&GameAudio.reading()==='guessGo'){
-  GameAudio.stopVoice()
-  panel.querySelector('.puzzle-door')?.classList.remove('invite')
-  return
- }
- if(view.id==='styles'&&GameAudio.reading()==='pickJunior'){
-  GameAudio.stopVoice()
-  panel.querySelector('.introducing')?.classList.remove('introducing')
-  return
- }
  return readForKids(key)
 }
 function showPicture(kind,label,cls='kid-pic'){
@@ -352,7 +357,7 @@ function countToThree(page,id){
  const filled=panel.querySelectorAll('.toy-box .play-object')[+id.slice(-1)]
  filled?.classList.add('just-filled')
  if(!D.narrates(s)||!audioOn||s.day>1||a.n!==1)return
- const k=(page==='milk'?'count':a.p?'cup':'bottle')+(a.n===1?'Next':'Last')
+ const k=countCue()
  afterStory(()=>readForKids(k,'speak:'+bookCard(s).voice),4000)
 }
 function fruitFor(p){return ({1:'strawberry',10:'peach',11:'cherry'})[p]}
@@ -456,11 +461,10 @@ function juniorShop(breed,coat,name){
   '<div class="fair-list">'+cards+'</div>'+
   small(breedAdvice(breed)+' Больше всего любит '+treatCase(D.purchaseInfo(s,breed).favorite)+'.')+(selected.why?whyNote(selected.why):row('<b>'+r.name+'</b>','<b>Останется '+rub(left)+'</b>'))+
   metrics(['Молоко',r.yieldL+' л'],['Жирность',num(r.fat)+'%'],['Корм',r.feed+' кг'])+
-  small('Любимое угощение '+treatCase(selected.favorite)+'.')+
   (!selected.why?small('На все стадо нужно '+food+' кг корма. В запасе '+num(s.feed)+' кг.'):'')+
   nicknameInput(name)+row(btn('coat','Другой окрас'),link('fullDetails','Сравнить породы')),
   btn('close','К карте')+(space?mainBtn('purchase',icon('heart')+' Купить · '+rub(selected.price),!!selected.why):
-   mainBtn('build:barn',showPicture('shed','Расширить'))),
+   D.barnFull(s)?mainBtn('farm',showPicture('shed','К стаду')):mainBtn('build:barn',showPicture('shed','Расширить'))),
   'В кассе '+rub(s.cash))
 }
 

@@ -201,11 +201,12 @@ const DairyWorks=E=>{
   const fee=newItem?t.fee:1000+level*1100+t.lab*250
   const days=Math.max(1,(newItem?t.lab:level+1)-(mods(s).research||0))
   const litres=Math.max(3,Math.ceil(t.raw/3))
-  const why=s.research?'Лаборатория занята':s.buildings.lab<Math.max(1,t.lab,level+1)?'Улучшите лабораторию':
+  const capped=level>=3
+  const why=capped?'Максимальный уровень':s.research?'Лаборатория занята':s.buildings.lab<Math.max(1,t.lab,level+1)?'Улучшите лабораторию':
    newItem&&s.recipes.includes(p)?'Рецепт открыт':!newItem&&!s.recipes.includes(p)?'Сначала откройте продукт':
-   newItem&&!s.recipes.includes(t.prev)?'Сначала изучите «'+products[t.prev]?.name+'»':level>=3?'Максимальный уровень':
+   newItem&&!s.recipes.includes(t.prev)?'Сначала изучите «'+products[t.prev]?.name+'»':
    s.cash<fee?'Не хватает денег':raw(s)<litres?'Для образца нужно '+litres+' л молока':''
-  return {p,track,fee,days,litres,why}
+  return {p,track,fee,days,litres,why,capped}
  }
  // Pair a real production quote with an educational brief. If there is
  // insufficient milk, estimate missing litres from the local supplier,

@@ -36,6 +36,14 @@ function previewArt(id){
  if(previews.has(id)){previews.get(id)?.upgradeIfVisible?.();return}
  const key='--story-'+id
  const use=url=>document.body.style.setProperty(key,'url("'+url+'")')
+ if(id==='stickers'){
+  // One shared URL, including in the embedded build. Keep the sheet if
+  // the standalone bale has not loaded yet or a request fails.
+  const src=asset('hay')
+  const ready=()=>document.body.style.setProperty('--story-grass','url("'+src+'") center / contain no-repeat')
+  if(window.embedded||!window.Image)ready()
+  else{const grass=new Image();grass.onload=ready;grass.src=src}
+ }
  if(window.embedded||!window.Image){use(asset(id));previews.set(id,true);return}
  const quick=new Image(),painted=new Image()
  previews.set(id,painted)
@@ -251,6 +259,7 @@ function pageCue(){
   if(view.id==='shop'&&!view.full){
    const a=D.purchaseInfo(s,view.breed)
    const choose=D.breeds.findIndex((_,i)=>!D.purchaseInfo(s,i).why)
+   if(D.barnFull(s))return cue('juniorBack','[data-act="farm"]')
    if(a.why&&choose<0)return s.cows.length>=D.beds(s)?cue('juniorShed','[data-act="build:barn"]'):cue('weekReserve','[data-act="close"]')
    if(a.why)return cue(a.price>s.cash?'juniorBusy':'weekReserve','[data-act="selectCow:'+choose+'"]')
    return cue('juniorMarket')
@@ -359,7 +368,11 @@ function markSheet(keep){
  }
  const b=panel.querySelector('.head .voice-control')
  const key=b?.dataset.act?.split(':')[1]||openingVoice()
- if(view.quietReturn){delete view.quietReturn;return}
+ if(view.fromStory){
+  delete view.fromStory
+  const voice='speak:'+key
+  if(view.heardCue===voice+'/'+voiceRevision(voice))return
+ }
  if(!key||!audioOn)return
  // On the mode picker, the parent can ask for both descriptions.
  // The first automatic greeting belongs to the child's actual choice.
@@ -372,7 +385,7 @@ function markSheet(keep){
   ;(activity.cues??=new Set()).add(key)
  }
  // Repainting after a slider or a quantity change must not repeat speech.
- if(!auto||keep&&token===previousCue&&id!=='intro'||id==='milkStory'&&view.done&&!view.reply)return
+ if(!auto||keep&&token===previousCue&&id!=='intro')return
  previousCue=token
  if(id==='riddle'&&view.listen&&!view.done){playPuzzle(true);return}
  // Let a fast player pass through a transient card without the beginning

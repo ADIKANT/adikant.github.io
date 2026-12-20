@@ -24,7 +24,7 @@ function careSummary(a,team,quick){
    buy:'Можно купить '+a.offer?.qty+' кг за '+rub(a.offer?.cost||0)+'. Через 15 минут корм будет здесь. Подтвердите у поставщика.',
    wait:'В пути '+a.qty+' кг. Ждем к '+(a.until?eta(a.until):'вечеру')+'.',
    cow:animal?'Сейчас может позавтракать '+cowName(animal)+'. Остальных можно покормить позже.':'',
-   funds:'Денег на корм пока мало. Проверьте доходы и доступный аванс.',
+   funds:'Денег на корм пока мало. Проверьте поступления и условия займа.',
    late:'Машина уже не успеет сегодня.',harvest:'Соберите сено на поле.'
   }[a.kind]||''))
  }
@@ -59,7 +59,7 @@ function milkRoom(c,base){
  const herd=D.herdHelp(s),one=herd.rows.find(x=>x.id===c.id)
  const compare=D.adult(s)&&one&&!herd.why?'С помощником '+one.liters+' л. Вместе до '+best.qty+' л. ':''
  const reason=row?.capped?'Множитель достиг предела 1,58. ':baseline.qty===base.qty?'После округления число литров не меняется. ':''
- const mastery='За шестое попадание в центр корова получит еще один балл опыта.'
+ const mastery=D.cowLevel(c)<5?'За шестое попадание в центр корова получит еще один балл опыта.':''
  return best.excess?note(base.free===base.qty?'В танке место только для обычного удоя. Можно сначала разлить молоко.':'В танк войдет до '+best.qty+' л. Для полного бонуса нужно еще '+best.excess+' л.','warn')+small(mastery)+link('factory','К розливу'):small(compare+reason+'За ритм до '+baseline.qty+' л. '+(compare?'':'С шестью золотыми попаданиями до '+best.qty+' л. ')+mastery)
 }
 function walkRecap(c=s.cows.find(a=>a.nextMeal?.day===s.day)){

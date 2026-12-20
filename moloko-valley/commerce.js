@@ -211,10 +211,10 @@ function logistics(){
 }
 function garage(){
  if(!s.buildings.garage)return buildPage({key:'garage'})
- return sheet('Автопарк','van',strip('road')+metrics(['Машины',s.buildings.garage],['За рейс',plural(D.seats(s))],['Рейсы',s.today.used+' / '+D.trips(s)])+
+ return sheet('Автопарк','van',outdoorStrip('road')+metrics(['Машины',s.buildings.garage],['За рейс',plural(D.seats(s))],['Рейсы',s.today.used+' / '+D.trips(s)])+
   tourDoor(true)+jobLink()+line('truck','Все поставки','Что откуда едет и когда прибудет','logistics')+
-  line('journal','Нанять водителя','Кирилл развезет принятые заказы','staff')+
-  link('build:garage','Улучшить гараж'),mainBtn('orders','Выбрать заказ'))
+  line('journal',s.staff[2]?'Водитель Кирилл':'Нанять водителя',s.staff[2]?D.shift(s).pause?'Помощники на паузе.':'Посмотреть задания и условия смены.':'Кирилл развезет принятые заказы','staff')+
+  upgradeLink('garage','Улучшить гараж'),mainBtn('orders','Выбрать заказ'))
 }
 function moveTitle(m){
  const [x,k,n]=m.params
@@ -230,6 +230,15 @@ function moveTitle(m){
  case 'ship':return transport[k]+' рейс · '+D.paths[n][0]
  case 'fast':return 'Дождаться · '+eta(m.end)
  }
+}
+function dispatchLabel(m){
+ const o=m.action==='ship'?orderFor(m.params[0]):null
+ return o?eta(m.start)+' '+stores(o.store).name+', '+moveTitle(m):moveTitle(m)
+}
+function planDirections(moves){
+ const steps=moves.filter(m=>m.action!=='fast')
+ if(steps.filter(m=>m.action==='ship').length>1)return steps.map(m=>small(dispatchLabel(m))).join('')
+ return small(steps.map(moveTitle).join(' → ')||'Поручено команде')
 }
 function keepMark(plan,buy,only=0){
  const c=plan?.club
@@ -264,15 +273,18 @@ function compareShift(plan,buy){
 function planner({allowBuy=false}){
  const plan=routePlan(allowBuy),list=plan.orders
  const other=s.orders.filter(o=>!list.some(x=>x.o.id===o.id||x.other.some(d=>d.id===o.id)))
+ const accepted=plan.goal==='signed'?s.orders.filter(o=>o.accepted):[]
+ const count=accepted.length||s.orders.length
+ const covered=count-(accepted.length?other.filter(o=>o.accepted).length:other.length)
  const empty=!s.orders.length?'Все заявки разобрали. Следующие придут утром.':!allowBuy?'Проверьте вариант с закупками или продайте небольшую партию на рынке.':'Сейчас выполнить заявки с прибылью не получится. Можно изменить план или подождать.'
  const pending=s.jobs.length&&s.staff.some(Boolean)
  return sheet('План поставок','map',outlets('planner')+
   weeklyChoice(true)+tabs([['allow:0','Свои запасы'],['allow:1','С закупками']],'allow:'+Number(allowBuy))+
   compareShift(plan,allowBuy)+keepMark(plan,allowBuy)+
   (allowBuy&&!plan.buy&&list.length?small('По этой цели лучше обойтись своими запасами. Для закупки нужен более выгодный заказ.'):'')+
-  (list.length?card(row('<b>Прогноз дня</b>',priceText(plan.profit)),planShowText(plan.show),small('По плану прибыль изменится на '+signed(plan.delta)+', касса на '+signed(plan.cash)+'.'+(plan.milk?' Соберем '+plan.milk+' л.':'')),plan.due.length?small('За эти заказы позже поступит '+paymentDates(plan.due)+'.'):'',plan.tomorrow?small('Завтра за все поставки, включая прежние, поступит '+rub(plan.tomorrow)+'.'):'',small('К '+eta(plan.until)+' останется '+plan.raw+' л и '+plural(plan.stock)+'. Штрафы '+rub(plan.fines)+'.'+(s.league?' Кубок, место '+(plan.place||'пока нет')+'.':'')),small('По плану доставим заказов '+(s.orders.length-other.length)+' из '+s.orders.length)+track(100*(s.orders.length-other.length)/Math.max(1,s.orders.length))):
+  (list.length?card(row('<b>Прогноз дня</b>',priceText(plan.profit)),planShowText(plan.show),small('По плану прибыль изменится на '+signed(plan.delta)+', касса на '+signed(plan.cash)+'.'+(plan.milk?' Соберем '+plan.milk+' л.':'')),plan.due.length?small('За эти заказы позже поступит '+paymentDates(plan.due)+'.'):'',plan.tomorrow?small('Завтра за все поставки, включая прежние, поступит '+rub(plan.tomorrow)+'.'):'',small('К '+eta(plan.until)+' останется '+plan.raw+' л и '+plural(plan.stock)+'. Штрафы '+rub(plan.fines)+'.'+(s.league&&plan.place?' Место в кубке '+plan.place+'.':'')),small((accepted.length?'Выполним обещания ':'По плану доставим заказов ')+covered+' из '+count)+track(100*covered/Math.max(1,count))):
    tip(pending?'Сейчас у команды есть работа. '+empty:empty))+
-  list.map(({o,info,moves,other},i)=>card(line('p'+o.p,(i+1)+'. '+stores(o.store).name,plural(o.q)+' · '+pr(o.p).name,'order:'+o.id,priceText(info.net)),small(moves.filter(m=>m.action!=='fast').map(moveTitle).join(' → ')||'Поручено команде'),otherRoutes(other))).join('')+
+  list.map(({o,info,moves,other},i)=>card(line('p'+o.p,(i+1)+'. '+stores(o.store).name,plural(o.q)+' · '+pr(o.p).name,'order:'+o.id,priceText(info.net)),planDirections(moves),otherRoutes(other))).join('')+
   (plan.open.length?whyNote('Невыполненные обещания · '+plan.open.map(o=>stores(o.store).name).join(', ')):'')+
   (other.length?details('За пределами плана · '+other.length,...other.map(o=>{
    const a=previewDelivery(o.id,allowBuy)
@@ -361,10 +373,16 @@ function spotEstimate(p,markup){
  return metrics(['За ящик',rub(a.unit)],['Возьмут',plural(a.n)],['Прибыль',signed(a.net)])+
   (a.left?small('Если больше не продавать, вечером спишем '+plural(a.left)+' на '+rub(a.waste)+'.'):'')+
   (a.n?small('Качество отгрузки '+a.quality+' из 100. Сначала отдаем ящики с ближайшим сроком.'):'')+
-  small('Спрос при этой цене '+plural(a.demandQty)+'. Оплата в '+eta(a.end)+'.')+shopTrade(p,a)+whyNote(a.why)
+  (a.available&&!s.today.spot.includes(p)?small('Спрос при этой цене '+plural(a.demandQty)+'.'+(!a.why?' Оплата в '+eta(a.end)+'.':'')):'')+shopTrade(p,a)+whyNote(a.why)
 }
 function spot({p=0,markup=0}){
  const a=D.spotInfo(s,p,markup,view.release)
+ if(a.tooLate)return sheet('Оптовый рынок','market',markets('spot')+recipeList(p,'spot')+
+  line('p'+p,article(p),'Срок годности до конца дня')+
+  note('Машина приедет в '+eta(a.end)+'. К этому времени срок годности истечет.','warn')+
+  count('Спишем вечером',plural(a.left)+' на '+rub(a.waste))+
+  promiseReserve(p,view.release)+small('Проверьте другие товары или запланируйте свежую партию.'),
+  btn('warehouse','На склад')+mainBtn('factory:'+p,'В цех'))
  return sheet('Оптовый рынок','market',markets('spot')+recipeList(p,'spot')+
   line('p'+p,article(p),'На складе '+plural(D.stock(s,p)),'',flag(rub(D.quote(s,p))))+
   promiseReserve(p,view.release)+card(spotChart(p,markup),row('<label for="markup">Ваша наценка</label>','<b id="markupText">'+plusPct(markup/100)+'</b>'),
@@ -377,7 +395,7 @@ function spot({p=0,markup=0}){
 }
 function fair({p=0,n=1}){
  const a=D.fairInfo(s,p,n,view.release)
- return sheet('Ярмарка','market',markets('fair')+strip('fair')+recipeList(p,'fair')+
+ return sheet('Ярмарка','market',markets('fair')+outdoorStrip('fair')+recipeList(p,'fair')+
   line('p'+p,article(p),'Качество от 95 · есть '+plural(a.stockQty),'',flag(rub(a.unit)))+
   (a.arrival>s.day&&D.stock(s,p,95)>a.stockQty+a.held?small('Берем ящики, которые будут годны и завтра. Остальные не успеют на ярмарку.'):'')+
   promiseReserve(p,view.release,true)+card(row('<b>На продажу</b>',picker(n,Math.max(1,Math.min(a.max,a.stockQty)))),count('Готовы купить',plural(a.max)),count('За место',rub(a.fee)),!a.why?count('Прибыль',priceText(a.net)):whyNote(a.why))+
@@ -398,7 +416,7 @@ function contractPage({p=0}){
 }
 function bidPlanCard(z){
  const warning=z.previous.length?'Есть риск по прежним заказам. Сначала проверьте сроки и запасы.':
-   z.reserve?'До первого платежа может не хватить '+rub(z.reserve)+' на прошлые заказы, докупку и рейс.':''
+   z.reserve?'До оплаты заказа не хватает '+rub(z.reserve)+'. Попробуйте предложить меньшую партию.':''
  const advice=z.withBuy<z.qty?(z.withBuy?'Уменьшите заявку '+upToBoxes(z.withBuy)+' или перенесите торги.':'Отложите торги до пополнения запасов.'):
   z.extra?'Купите молоко без риска задержки на '+rub(z.extra)+'. Без покупки получится '+plural(z.possible)+'.':
   z.ready<z.qty?'Поставьте выпуск в очередь с учетом других заказов. Проверьте качество и время рейса.':'Проверьте качество и отправьте готовые ящики.'
@@ -408,6 +426,9 @@ function bidPlanCard(z){
   count('Еще выпустить',plural(z.make)),count('Качество от',z.grade),
   z.ready>z.tomorrow?whyNote('До завтра на складе сохранится только '+plural(z.tomorrow)+'.'):'',
   z.unconfirmed?small('Поставка '+z.unconfirmed+' л может опоздать. В прогнозе ее нет.'):'',
+  z.deposit?count('На прежние заказы',rub(z.deposit)):'',
+  z.overnight?count('Расходы за ночь',rub(z.overnight)):'',
+  z.processing?count('К оплате за розлив',rub(z.processing)):'',
   count('По шоссе сейчас',z.minutes+' мин, '+rub(z.freight)),
   z.lag?small('Если магазин получит партию завтра, деньги поступят утром дня '+z.payDay+'. До этого рейс и розлив нужно оплатить из кассы.'):small('Магазин платит при получении.'),
   warning?whyNote(warning):'',small(advice),btn('orders','Проверить прежние заказы','quiet'))
@@ -421,6 +442,7 @@ function negotiate({p=0,select=false}){
   hero('journal',b.name,result.won?'Заказ принят':!result.qty?'Без сделки':result.open?'Заявка отклонена':'Заказ у соседей',
    result.won?plural(result.qty)+' по '+rub(result.unit)+'. Срок до завтрашнего вечера.':!result.qty?'Новые торги завтра.':bidReason(result)),mainBtn('orders','К заказам'))
  const ok=s.total.ship>=2,q=D.bidQuote(s,p,a.q,select,a),f=q.forecast
+ const feasible=ok?D.largestBid(s,p,select,a,f):0,blocked=feasible<a.q
  const text='До завтрашнего вечера. За срыв удержат '+rub(q.fine)+' и 6 очков репутации.'
  const story='С учетом надоя и оплаченных поставок. Уже обещанные партии и сырье оставим другим магазинам.'
  const cost=(q.ready?'На складе '+plural(q.ready)+' за '+rub(q.stock)+'. ':'')+(q.queued?'Еще в работе '+plural(q.queued)+' за '+rub(q.waitingCost)+'. ':'')+
@@ -429,12 +451,12 @@ function negotiate({p=0,select=false}){
  return sheet('Переговоры','market',outlets('negotiate')+
   line('p'+p,b.name,article(p)+'. Важнее всего '+D.criteria[b.priority]+'.','',flag(rub(a.price)+' / ящ.'))+
   card(count('Успеем без докупки',f.possible+' из '+a.q+' ящ.'),f.extra?count('С закупкой на '+rub(f.extra),plural(f.withBuy)):'',
-   f.why?whyNote(f.why+'.'+(a.q>1?' Можно предложить меньше.':'')):small(story),
+   f.why?whyNote(f.why+'.'+(!ok?'':feasible?' На торгах предложите '+plural(feasible)+'.':' Пока ни одна партия не проходит. Проверьте запасы и кассу.')):small(story),
    q.risk?whyNote(safe(D.reserveText(q))):'',
    note(text))+
   (ok?bidPlanCard(D.bidPlan(s,p,a.q,select,a)):'')+
   (!ok?whyNote('Торг откроется после двух поставок.'):small('Одна заявка в день. Магазин сравнит итоговые условия. За участие в торге преимущества нет. При победе заказ станет обязательным.'))+
-  card(count('До расходов на рейс',signed(a.price*a.q-q.total)),small(cost),
+  card(details('Если выпускать сейчас',count('До расходов на рейс',signed(a.price*a.q-q.total)),small(cost)),
    q.missing?tabs([['ordinary','Обычный выпуск'],['premium','Отборный']],select?'premium':'ordinary'):'',
    small('Здесь только расчет. Закупку и розлив вы запускаете сами.'))+
   details('Как магазин сравнит заявки',
@@ -442,7 +464,7 @@ function negotiate({p=0,select=false}){
    count('Свободно на линии сегодня',plural(f.free)),count('Свободно завтра',plural(f.tomorrow)),
    small('Учитываем последние 40 поставок. Похожая партия составляет не меньше 80% заявки. Важны также цена, качество, репутация и запас конкурентов.'))+
   recipeList(p,'negotiate'),
-  btn('easy:trade','Подать заявку на '+plural(a.q),'quiet',!ok)+mainBtn('mini:trade','Торговаться',!ok))
+  btn('easy:trade','Подать заявку на '+plural(a.q),'quiet',!ok||blocked)+(ok&&!feasible?(f.deposit?mainBtn('planner','К прежним заказам'):mainBtn('warehouse','К запасам')):mainBtn('mini:trade',blocked&&feasible?'Обсудить '+plural(feasible):'Торговаться',!ok)))
 }
 
 function competition({p=0,span=7,all=false}){

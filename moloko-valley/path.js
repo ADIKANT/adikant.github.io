@@ -19,7 +19,7 @@ function development(){
  function grow(n,day,title,body){
   const cost=D.breeds[0].cost
   list.push({key:'cow'+n,done:cows>=n,title,body,pic:'cow',action:'shop',site:'farm',cost,
-   why:cows>=D.beds(s)?'Сначала расширьте коровник':s.day<day?'С '+day+' дня':'',reserve:n===2?1010:morning+600,day,from:true})
+   why:cows>=D.beds(s)?D.barnRoom(s):s.day<day?'С '+day+' дня':'',reserve:n===2?1010:morning+600,day,from:true})
  }
  const extra=feed.field?feed.field.after.qty-feed.field.before.qty:0
  grow(2,2,'Вторая буренка','На два ящика молока нужно 40 л. Вдвоем коровы обычно дают больше. Можно выбрать любую породу.')

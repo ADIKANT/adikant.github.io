@@ -144,7 +144,7 @@ function neighborsPage({confirm=false,cowId}){
   move&&confirm?whyNote('С завтрашнего дня вы будете получать меньше молока. Точно согласны?'):'',
   v.type==='trade'&&D.rawHold(s)>D.raw(s)-8?whyNote('После обмена может не хватить молока для заказов.'):'',
   whyNote(D.offerStatus(s)),mainBtn(move&&!confirm?'askMove':'visitYes',move&&!confirm?'Обсудить переезд':move?'Подтвердить переезд':'Согласиться',!!D.offerStatus(s))):''
- return sheet('Соседи','barn',strip('fair')+main+(v?.taken?note(s.movingCow?'Договорились о переезде. До конца дня можно передумать.':'Сделка заключена. Спасибо за помощь!'):'')+
+ return sheet('Соседи','barn',outdoorStrip('fair')+main+(v?.taken?note(s.movingCow?'Договорились о переезде. До конца дня можно передумать.':'Сделка заключена. Спасибо за помощь!'):'')+
   (s.movingCow?btn('cancelMove','Отменить переезд'):'')+(s.away||[]).map(x=>line('cow',cowName(x.cow),D.locals[x.who].farm+' · вернуть за '+rub(x.back),'bringHome:'+x.cow.id,flag('Заглянуть'))).join('')+rawDoor(),mainBtn('close','На карту'))
 }
 function investmentSummary(q){
@@ -176,7 +176,7 @@ function feedLesson(){
  const wait=need>s.feed&&inbound
  const title=shortage?'Сегодня не хватает '+shortage+' кг':wait?'Корм уже едет':full?'После завтрака хватит еще на '+days(full):'Завтра понадобится корм'
  const cut=D.harvestInfo(s)
- const can=!cut.why&&D.now(s)+22<s.day*840
+ const can=!cut.why&&cut.today
  const tip=shortage?(can?(cut.qty>=shortage?'Сегодня достаточно одного покоса.':'После обычного покоса останется докупить '+(shortage-cut.qty)+' кг.'):'Проверьте поставку на сегодня. Привоз завтра не поможет с ужином.'):
   wait?'Дождитесь разгрузки перед кормлением.':full?'Пока покупать корм не нужно.':'Можно заготовить сено заранее.'
  return card('<b>'+title+'</b>',small('Стадо съедает '+daily+' кг в день. '+(inbound?'К '+eta(arrival)+' привезут '+inbound+' кг. ':'')+tip),
@@ -224,11 +224,12 @@ function productionCoach({p=0,n=1,select=false,forOrder}){
 // Show a small explanation once per topic. Closing it only changes this farm's tutorial state.
 function saleHint(p,mark){
  const {all,best,volume}=D.priceOptions(s,p,view.release),a=all[(mark??0)+25]
+ if(a?.tooLate)return 'Если срок истекает сегодня, последний выезд на оптовый рынок в '+formatTime(839-(a.end-D.now(s)))+'.'
  if(!best||!a)return 'Сравните доступный остаток с заказами магазинов.'
  if(a.n<volume.n&&volume.markup<a.markup)return 'Если снизить цену, можно продать еще '+plural(volume.n-a.n)+'. Сравните прибыль.'
  if(best.markup>a.markup&&best.n===a.n)return all.some(b=>b.markup>best.markup&&b.n<a.n)?
   'Эту партию купят и дороже. Где начнет падать спрос?':'Покупателей хватит и при более высокой цене.'
- if(best.markup===a.markup)return 'Сравните оплату сегодня с выгодой от доставки в магазин.'
+ if(best.markup===a.markup)return 'Сравните оплату на оптовом рынке с выгодой от доставки в магазин.'
  return 'Больше проданных ящиков не всегда дают больше прибыли. Сравните два предложения.'
 }
 function coachCard(id){

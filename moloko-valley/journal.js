@@ -81,7 +81,7 @@ function guideStep(){
  const left=s.recipes.find(p=>D.stock(s,p)>0&&!D.spotInfo(s,p,-25).why)
  if(left!==undefined)return step('Продать остатки','spot:'+left,'warehouse',4)
  if(c&&s.feed<D.feedNeed(s)&&s.cash>=D.buyInfo(s,0,'feed').cost)return step('Заказать корм','buy:feed','field')
- if(c&&s.cash<420&&!s.today.sent&&!D.boxes(s))return step('Взять аванс','loan')
+ if(c&&s.cash<420&&!s.today.sent&&!D.boxes(s)&&D.creditQuote(s).amount)return step('Условия займа','loan')
  if(s.guide&&(s.startGoal!=='cream'||s.day>5)&&s.day>2&&s.total.ship>=1&&s.cows.length===1&&s.cash>=2820&&!s.tips.includes('shop'))return step('Вторая буренка','shop','farm')
  if(s.guide&&s.total.ship>=5&&!s.buildings.lab&&!D.buildInfo(s,'lab').why&&s.cash>=5400&&!s.tips.includes('lab'))return step('Открыть лабораторию','build:lab','lab')
  if(!first&&s.cash<D.overhead(s)+360&&!s.tips.includes('reserve:'+s.day))return step('Оставить на завтра','finance')
@@ -160,9 +160,12 @@ function roadView(target){
   return '<div id="travelView" data-route="'+target.info.route+'" data-store="'+target.o.store+'"></div>'
  }
  if(canDrawScenes()&&view.id==='logistics'&&s.jobs.some(j=>j.type!=='make'&&j.start<=D.now(s)))return travelHost()
+ return outdoorStrip('road')
+}
+function outdoorStrip(key){
  const c=D.climate(s)
  const sky=c.snow?'snow':c.rain?'rain':c.night>.4?'dark':c.fog?'frost':c.temp>=29?'heat':''
- return sky?'<div class="event-art '+sky+'">'+strip('road')+'<i></i><i></i></div>':strip('road')
+ return sky?'<div class="event-art '+sky+'">'+strip(key)+'<i></i><i></i></div>':strip(key)
 }
 function eventArt(e){
  const pic=[2,4,5].includes(e.id)?'road':['field','pasture','road','fair','shop','lab'][Math.floor(e.id/6)]
@@ -260,7 +263,7 @@ function finance(){
  const {summary,end}=closingPreview(),a=summary.f
  return sheet('Финансы','coin',hero('coin','Доступно сейчас',rub(s.cash),small('Прибыль закрытых дней · '+signed(s.total.profit)))+
   row('<b>Прогноз до вечера</b>',priceText(a.profit))+
-  (a.cash<360?whyNote('К утру после расходов останется '+rub(a.cash)+'. До 360 ₽ на новый розлив не хватает '+rub(360-a.cash)+'. Проверьте товары для продажи или аванс.')+link('warehouse','На склад'):'')+
+  (summary.expected<summary.firstFee?whyNote('К 08:00 на розлив ящика молока нужно '+rub(summary.firstFee)+'. Не хватает '+rub(summary.firstFee-summary.expected)+'.')+link('warehouse','На склад'):'')+
   moneyStrip(summary,true)+shiftDoor()+breakdown(a,end)+
   details('Движение денег',...s.log.slice(0,40).map(r=>count(safe(r.name)+' · '+r.day,priceText(r.amount))),!s.log.length?small('Пока операций нет.'):'')+
   details('Последние 30 дней',...s.history.map(y=>count('День '+y.day+' · '+plural(y.sent||0),priceText(y.profit))),!s.history.length?small('Итоги появятся вечером.'):'')+

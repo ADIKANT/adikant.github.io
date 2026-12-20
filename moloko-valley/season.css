@@ -20,9 +20,9 @@ button.locate svg{width:17px;height:17px}
 .herd-choice .breed{min-width:94px;flex:1;white-space:nowrap;font-size:.84rem}
 .herd-choice canvas{height:51px;width:82px}
 .strip .champion{height:94%;width:52%;position:absolute;bottom:1%;left:23%;filter:drop-shadow(0 3px 2px #50301525)}
-.money-days{display:grid;gap:4px;grid-template-columns:repeat(4,minmax(0,1fr))}
+.money-days{display:grid;gap:4px;grid-template-columns:repeat(3,minmax(0,1fr))}
 .money-days>div{display:flex;flex-direction:column;justify-content:space-between;text-align:center;background:#f0f3e9;border-radius:13px;padding:10px 1px;color:#245a44;gap:7px;overflow-wrap:anywhere;line-height:1.17;font-size:clamp(.75rem,3vw,1rem)}
-.money-days .today{background:#dff3d0}.money-days .low{background:#ffeed6;color:#943e0c}
+
 #modal[data-view=team] .tabs{overflow-x:auto;max-width:100%}
 #modal[data-view=team] .tab{font-size:.88rem;padding-inline:6px;flex-shrink:0;min-width:max-content}
 #modal[data-view=team] .herd-choice .thumb{height:51px}
@@ -45,7 +45,7 @@ button.locate svg{width:17px;height:17px}
  .herd-choice .breed{min-width:84px}
  .herd-choice canvas{width:78px}
 }
-@media(max-width:360px){.money-days{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:360px){.money-days{grid-template-columns:1fr}.money-days>div{flex-direction:row;align-items:center;padding:6px 10px}}
 
 /* Little retail stage. Merchandise is always the actual product art. */
 .partners,.tier-groups,.delivery-tickets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}

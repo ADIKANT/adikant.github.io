@@ -167,23 +167,25 @@ function outing({cowId,place=0}){
 
 // The forecast uses the very same copy as the nightly settlement, including
 // caught-up staff, expenses and payments. A receivable is not cash on hand.
-function morningBalance(summary){
+function morningBalance(summary,includeClose=true,includeOpening=true){
  const {f,expected,debt,advance,later}=summary
- return note('После закрытия '+rub(f.cash)+'. Завтра утром в кассе к 08:00 будет '+rub(expected)+', долг '+rub(debt)+'.'+
-  (advance?' Учтен возвратный аванс '+rub(advance)+'. Он не входит в выручку.':'')+
-  (later.length?' Позже поступит '+later.map(a=>rub(a.value)+' в '+formatTime(a.minute)).join(', ')+'.':'')+
-  (s.staff.some(Boolean)&&!D.shift(s).pause?' Учтены утренние поручения.':''))
+ const text=(includeClose?'После закрытия '+rub(f.cash)+'. ':'')+
+  (includeOpening?'Завтра утром в кассе к 08:00 будет '+rub(expected)+'. ':'')+
+  (debt?'Долг '+rub(debt)+'. ':'')+
+  (advance?'Учтен возвратный аванс '+rub(advance)+'. Он не входит в выручку. ':'')+
+  (later.length?'После 08:00 поступит '+later.map(a=>rub(a.value)+' в '+formatTime(a.minute)).join(', ')+'. ':'')+
+  (s.staff.some(Boolean)&&!D.shift(s).pause?'Учтены утренние поручения.':'')
+ return text?note(text):''
 }
 function moneyStrip(summary=D.calendar(s),full=false){
- const {f,dates,payments,expected}=summary
- return card(row('<b>Деньги по дням</b>',flag(f.cash<0?'Касса в минусе':'Вечером '+rub(f.cash),f.cash<0?'yellow':'')),
-  '<div class="money-days">'+[0,1,2,3].map((n,i)=>{
-    const day=dates[i-1],value=i?day.receipts:f.cash
-    return '<div class="'+(!i?'today ':'')+(value<0?'low':'')+'">'+small(i?(i===1?'Завтра':'День '+day.day):'Вечер')+'<b>'+(!i?rub(value):value?signed(value):'—')+'</b></div>'
-  }).join('')+'</div>',
-  morningBalance(summary),small('Справа указаны все платежи за отправленные партии за день.'),
-  full?details('Кто заплатит · '+rub(D.sum(payments,a=>a.value)),...payments.map(d=>count(safe(d.name)+' · день '+d.day,rub(d.value))),!payments.length?small('Отсрочек нет.'):''):'',
-  f.cash<0?line('coin',expected>=0?'К закрытию не хватает '+rub(-f.cash):'На вечер не хватает '+rub(-f.cash),'Можно продать остаток с оплатой при получении или взять заем.',D.boxes(s)?'spot':'loan',flag(D.boxes(s)?'Продать':'Заем','yellow')):'')
+ const {f,dates,payments}=summary
+ const offer=D.boxes(s)?'spot':D.creditQuote(s).amount?'loan':'warehouse'
+ return card(row('<b>В кассе вечером</b>',flag(rub(f.cash),f.cash<0?'yellow':'')),
+  morningBalance(summary,false,full),
+  dates.some(day=>day.receipts)?small('Платежи за поставки по дням')+'<div class="money-days">'+dates.map((day,i)=>
+   '<div>'+(i?'День '+day.day:'Завтра')+'<b>'+(day.receipts?signed(day.receipts):'нет')+'</b></div>').join('')+'</div>':'',
+  full&&payments.length?details('Кто заплатит',...payments.map(d=>count(safe(d.name)+', день '+d.day,rub(d.value)))):'',
+  f.cash<0?line('coin','К закрытию не хватает '+rub(-f.cash),offer==='spot'?'Проверьте, что можно продать сегодня.':offer==='loan'?'Проверьте условия займа.':'Проверьте, можно ли сдать молоко.',offer,flag(offer==='spot'?'Продать':offer==='loan'?'Заем':'Склад','yellow')):'')
 }
 function projectCash(key){
  const q=D.workingCapital(s,key)
@@ -251,8 +253,9 @@ function prepareRoute(buy,only=0){
  const a=Routes.attempt(s,only,buy,!!orderFor(only)?.accepted&&s.today.minutes>730)
  return a.item?[a.item]:[]
 }
-function stepRows(m){
- if(m.action!=='fast')return count(moveTitle(m),m.cost?rub(-m.cost):'✓')
+function stepRows(m,index,all){
+ const separate=m.action==='ship'&&all?.filter(x=>x.action==='ship').length>1
+ if(m.action!=='fast')return count(separate?dispatchLabel(m):moveTitle(m),m.cost?rub(-m.cost):'✓')
  return m.entries.map(e=>count(safe(e.name)+' · '+eta(m.end),priceText(e.amount))).join('')
 }
 function paymentDates(list){
@@ -474,8 +477,9 @@ const priceX=markup=>5+(markup+25)*7
 function spotChart(p,markup){
  if(!D.stock(s,p)||s.today.spot.includes(p))return ''
  const {all,best,volume}=D.priceOptions(s,p,view.release),{quality,ceiling,days,deal}=all[25]
+ if(all[25].tooLate)return ''
  if(!best&&all[25].held&&!all[25].available)return small('После поставок можно будет продать остаток.')
- if(!best)return note(days===0&&s.today.minutes>=825?'Отправить товар с сегодняшним сроком годности уже не успеем.':'Сейчас у оптовиков нет заказов. Можно сравнить предложения магазинов.','warn')+link('orders','К заказам')
+ if(!best)return note('Сейчас у оптовиков нет заказов. Можно сравнить предложения магазинов.','warn')+link('orders','К заказам')
  const max=Math.max(...all.map(a=>a.after),1),min=Math.min(...all.map(a=>a.after),0)
  const y=v=>Math.round(5+66*(max-v)/(max-min))
  const high=Math.max(...all.map(a=>a.n),1)

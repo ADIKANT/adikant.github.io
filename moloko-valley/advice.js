@@ -115,6 +115,7 @@ function gridExample(id){
  if(!D.expert(s)||!s.buildings.works||s.tips.includes('firstGrid'))return
  s.tips.push('firstGrid');persist();hud()
  if(!o)return render(true)
- const n=D.cover(s,o).missing||1
- return show('power',{key:s.today.grid||'flat',p:o.p,n,forOrder:id,select:D.plan(s,o.p,n).quality<D.standard(o),example:!root.open})
+ const batch=view.id==='factory'&&view.p===o.p&&(!view.forOrder||view.forOrder===id)
+ const n=batch&&view.n||D.cover(s,o).missing||1
+ return show('power',{key:s.today.grid||'flat',p:o.p,n,forOrder:id,select:batch?!!view.select:D.plan(s,o.p,n).quality<D.standard(o),example:!root.open})
 }

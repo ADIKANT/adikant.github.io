@@ -211,24 +211,24 @@ function DairyInquiry(D){
  function jointOffer(s,p,track,[a,b],aim,want){
   const count=sampleCount(s,p),diff=(b.cost-a.cost)*count
   if(diff<=0)return null
-  // If both grades are capped, choose constraints the samples can
-  // actually differ on. Never reduce the player's milk quality for a quiz.
-  if(a.quality===b.quality&&aim==='limit'){
+  // The offer type determines the calculation at every quality level.
+  // Only the grade exercise itself needs two distinct quality scores.
+  if(aim==='limit'){
    const raw=D.products[p].raw,litres=raw*count+Math.floor(draw(s,p,94)*(raw-1))
    const budget=b.cost*count+(want?1:-1)*(1+Math.floor(draw(s,p,95)*Math.min(50,diff)))
    const price=Math.max(D.quote(s,p),b.cost+200),extra=b.cost-a.cost+20
    const units=[a,b].map(x=>Math.min(Math.floor(litres/raw),Math.floor(budget/x.cost)))
    const values=[units[0]*(price-a.cost),units[1]*(price+extra-b.cost)]
    const expected=Number(values[1]>values[0])
-   const brief='Есть '+litres+' л и '+budget+' ₽. На ящик уйдет '+raw+' л. Лавка платит за обычный '+price+' ₽, за отборный '+(price+extra)+' ₽. Какой один сорт даст больше прибыли?'
+   const brief='Есть '+litres+' л и '+budget+' ₽. На ящик уйдет '+raw+' л. Лавка платит за обычный '+price+' ₽, за отборный '+(price+extra)+' ₽. Можно выбрать один вариант. Какой принесет больше прибыли?'
    const reason='Обычных ящиков можно сделать '+units[0]+', отборных '+units[1]+'. Прибыль за обычные '+values[0]+' ₽, за отборные '+values[1]+' ₽. Учитываем и деньги, и молоко.'
    return {aim,brief,reason,expected,rule:{measure:'budget',raw,litres,budget,price,extra,units,values,count}}
   }
-  if(a.quality===b.quality&&aim==='margin'){
+  if(aim==='margin'){
    const paid=count-1,threshold=Math.ceil(diff/paid)
-   const unit=Math.max(0,threshold+(want?5:-5)),premium=unit*paid
+   const unit=Math.max(1,threshold+(want?5:-5)),premium=unit*paid
    const expected=Number(premium>diff)
-   const brief='Кафе берет '+crateCount(count)+' по общей цене за ящик. За каждый отборный доплатит '+unit+' ₽, кроме одного пробного. Что выгоднее?'
+   const brief='Кафе берет '+crateCount(count)+'. Базовая цена одинакова. За каждый отборный ящик, кроме одного пробного, доплатят '+unit+' ₽. Что выгоднее?'
    const reason='Доплата за '+crateCount(paid)+' составит '+premium+' ₽. Все отборные обойдутся на '+diff+' ₽ дороже. Для прибыли выше обычной нужна доплата от '+(Math.floor(diff/paid)+1)+' ₽ за каждый оплачиваемый ящик.'
    return {aim,brief,reason,expected,rule:{measure:'premium',count,paid,unit,premium,diff}}
   }
@@ -276,7 +276,7 @@ function DairyInquiry(D){
    const count=sampleCount(s,p)
    const fee=diff*count
    if(fee>0){
-    const extra=Math.min(fee,50+Math.floor(draw(s,p,47)*4)*50),bonus=fee+(strict?extra:-extra)
+    const extra=Math.min(Math.max(1,fee-1),50+Math.floor(draw(s,p,47)*4)*50),bonus=fee+(strict?extra:-extra)
     add('margin',Number(bonus>fee),'Сегодня магазин заберет '+crateCount(count)+'. За всю отборную партию он доплатит '+bonus+' ₽. Какой вариант принесет больше прибыли при одинаковой доставке?',
      'Отборный вариант дороже на '+diff+' ₽ за ящик, всего '+fee+' ₽. Покупатель доплатит '+bonus+' ₽. '+(bonus>fee?'Отборная':'Обычная')+' партия принесет на '+extra+' ₽ больше.')
    }
@@ -290,24 +290,42 @@ function DairyInquiry(D){
    }
    if(diff>0&&b.quality>a.quality){
     const goal=strict?b.quality:a.quality
-    add('grade',Number(a.quality<goal),'Кафе примет качество от '+goal+' баллов. Срока достаточно у обоих. Какой подходящий вариант дешевле?',
-     'У обычного '+a.quality+' из 100, у отборного '+b.quality+'. Нужно от '+goal+'. Разница затрат составляет '+diff+' ₽.')
-   }else if(diff>0){
-    const gain=[10,20,25,45,50][Math.floor(draw(s,p,89)*5)],paid=strict?diff+gain:Math.max(0,diff-gain)
+    add('grade',Number(a.quality<goal),'Кафе просит оценку не ниже '+goal+' из 100. Срок подходит у обоих. Какой вариант дешевле с учетом требований?',
+     'У обычного '+a.quality+' из 100, у отборного '+b.quality+'. Нужно от '+goal+'. '+(a.quality<goal?'Подойдет только отборный.':'Подойдут оба. Обычный дешевле на '+diff+' ₽.'))
+   }
+   if(diff>0&&(hard||a.quality===b.quality)){
+    const gain=[10,20,25,45,50][Math.floor(draw(s,p,89)*5)],paid=strict?diff+gain:Math.max(1,diff-gain)
     add('limit',Number(paid>diff),'Оценки равны. За весь дополнительный срок магазин добавит '+paid+' ₽ за ящик. Что выгоднее?',
-     'Качество у обоих '+a.quality+'. Разница затрат составляет '+diff+' ₽. Доплата '+paid+' ₽.')
+     'Отборный обойдется на '+diff+' ₽ дороже. Магазин доплатит '+paid+' ₽. '+(paid>diff?'Отборный':'Обычный')+' принесет на '+Math.abs(paid-diff)+' ₽ больше.')
    }
   }
   if(!options.length)add('life',Number(b.life>a.life),'Какой ящик хранится дольше?','У обычного '+a.life+' дн., у отборного '+b.life+' дн.')
+  // The two recorded topic ids also work for older farms. Exclude a
+  // repeated operation BEFORE filtering repeated wordings.
   let pool=options
+  if(hard){
+   const skill={storage:'life',distance:'life',margin:'premium',grade:'quality',limit:'budget'}
+   for(const id of [...recent].reverse()){
+    const fresh=pool.filter(q=>q.rule?.measure!==(skill[id]||id))
+    if(fresh.length)pool=fresh
+   }
+  }
   for(const id of [...recent].reverse()){
    const next=pool.filter(x=>x.aim!==id)
    if(next.length)pool=next
   }
-  if(hard&&a.quality===b.quality&&recent.length){
-   const bySkill=id=>['storage','distance'].includes(id)?'life':id
-   const fresh=pool.filter(x=>bySkill(x.aim)!==bySkill(recent.at(-1)))
-   if(fresh.length)pool=fresh
+  if(!simple){
+   // A run of visits to the same product covers every feasible skill.
+   // Switching products still respects the last two completed questions.
+   const measure=q=>q.rule?.measure||q.aim
+   const skills=[...new Set(options.map(measure))]
+   const order=skills.map((key,i)=>({key,n:D.roll(s.seed,p,i,481)})).sort((a,b)=>a.n-b.n)
+   const visit=attempts(s,p)
+   for(let i=0;i<order.length;i++){
+    const key=order[(visit+i)%order.length].key
+    const match=pool.filter(q=>measure(q)===key)
+    if(match.length){pool=match;break}
+   }
   }
   const pick=options.find(q=>q.aim===requested)||pool[Math.floor(draw(s,p,52+track)*pool.length)]
   const first=streak(k=>k&1)?pick.expected^(1-(keys.at(-1)&1)):Number(draw(s,p,48+track)>=.5)
