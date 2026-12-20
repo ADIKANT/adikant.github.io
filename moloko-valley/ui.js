@@ -337,7 +337,8 @@ function applyNumbers(current,next){
  }
  if(current.nodeType===3){current.data=next.data;return}
  if(current.nodeType!==1)return
- if(current.matches('.head,canvas'))return
+ // The live factory canvas is owned by LineArt, not by the empty template host.
+ if(current.matches('.head,canvas')||current.id==='liveLine'&&next.id==='liveLine')return
  for(const name of current.getAttributeNames()){
   if(name==='open'&&current.tagName==='DETAILS'||name.startsWith('data-stage'))continue
   if(!next.hasAttribute(name))current.removeAttribute(name)
@@ -366,6 +367,7 @@ function changeQuantity(n){
   applyNumbers(a,b)
  }
  panel.querySelector('.content').scrollTop=scroll
+ if(view.id==='factory'&&canDrawScenes())syncLineScene()
  if(focused&&(!panel.contains(document.activeElement)||document.activeElement.disabled))restoreControl(focused)
  if(D.junior(s))markSheet(true)
 }

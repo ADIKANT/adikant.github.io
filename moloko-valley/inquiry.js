@@ -125,7 +125,7 @@ function DairyInquiry(D){
    const ask='Какие две пробы покажут влияние только '+(sugar?'сахара':'количества клубники')+' на вкус?'
    return {id,prompt:[caption,...rows,ask].join(' '),comparison:{caption,ask,rows:cups.map((name,i)=>[name,...amounts[i]])},
     choices:[name(match),...pairs.filter(x=>x!==match).map(name)],
-    hint:'Найдите пару, в которой меняется только один ингредиент.',
+    hint:sugar?'Ищите две пробы, где ягод поровну, а сахара в одной больше.':'Ищите две пробы, где сахара поровну, а ягод в одной больше.',
     explain:sugar?'В обеих пробах по 5 г ягод, а сахара 2 и 5 г.':'В обеих пробах по 2 г сахара, а ягод 5 и 10 г.'}
   }
   if(!n&&D.difficulty(s,'questions')==='hard')return application(s,p,id)

@@ -38,18 +38,32 @@ function batchBudget(p,n,select,id,prices){
  if(!q)return ''
  const risk=q.missing||q.joint?.missing
  const low=risk&&select&&!prices.standard.why?D.batchTrip(s,p,n,false,target):null
+ const covered=trip=>trip&&trip.id===q.id&&!trip.missing&&(!q.joint||trip.joint&&!trip.joint.missing&&q.joint.ids.every(id=>trip.joint.ids.includes(id)))
+ let alternative=''
+ if(covered(low))alternative=btn('ordinary','Выбрать обычный')
+ else if(risk&&!s.buildings.works&&n>1&&n<=3){
+  // The cooperative has three slots. Keep the same destinations and tariff.
+  // An alert changes only the selection; it never commits the batch.
+  for(let count=n-1;count>0;count--){
+   const smaller=D.batchTrip(s,p,count,select,q.id)
+   if(covered(smaller)&&D.protects(s,p,count,select)){
+    alternative=btn('max:'+count,'Выбрать '+plural(count)+' и оставить деньги на рейс')
+    break
+   }
+  }
+ }
  const text='После розлива '+rub(q.left)+'. '+(q.left===q.free?'':'К рейсу '+rub(q.free)+'. ')+
   stores(q.store).name+' за '+rub(q.freight)+(q.missing?', не хватает '+rub(q.missing):'')+'.'+
   (q.joint?' Два адреса за '+rub(q.joint.fee)+(q.joint.missing?', не хватает '+rub(q.joint.missing):'')+'.':'')
  return '<div class="next-trip'+(risk?' tight':'')+'" role="status">'+text+
-  (low&&!low.missing&&(!q.joint||low.joint&&!low.joint.missing)?btn('ordinary','Выбрать обычный'):'')+'</div>'
+  alternative+'</div>'
 }
 function premiumLine(p,n,select,fromStudy,a=D.compareBatch(s,p,n)){
  const q=a.standard
  const source=fromStudy===p?'Из лаборатории перенесен выбор образца. Стоимость пересчитана на эту партию. ':''
  const quality=q.after<0?'Для точной оценки пока мало молока.':a.quality?'Качество вырастет с '+q.quality+' до '+a.special.quality+'.':'Качество уже '+q.quality+' из 100.'
  const trial=s.orders.some(o=>o.trial&&o.p===p&&D.standard(o)<=q.quality)
- if(q.after>=0&&!a.quality&&a.life>0)return small(source+'Качество одинаковое, '+q.quality+' из 100. Доплата '+rub(a.extra)+' продлит хранение до '+days(a.special.life)+' вместо '+days(q.life)+'. Для продажи сегодня подойдет обычный вариант.')
+ if(q.after>=0&&!a.quality&&a.life>0)return small(source+'Качество одинаковое, '+q.quality+' из 100. Обычная партия хранится '+days(q.life)+', отборная хранится '+days(a.special.life)+'. Доплата за партию '+rub(a.extra)+'. Для продажи сегодня подойдет обычный вариант.')
  return small(source+'Отборный вариант дороже на '+rub(a.extra)+' за '+plural(n)+'. '+quality+' Срок хранения '+days(q.life)+' или '+days(a.special.life)+' с проверкой.'+
   (trial&&q.after>=0?' Для самовывоза сегодня хватит обычного ящика. Для золота нужно качество от 92.':''))
 }

@@ -3711,7 +3711,7 @@ function DairyInquiry(D){
    const ask='Какие две пробы покажут влияние только '+(sugar?'сахара':'количества клубники')+' на вкус?'
    return {id,prompt:[caption,...rows,ask].join(' '),comparison:{caption,ask,rows:cups.map((name,i)=>[name,...amounts[i]])},
     choices:[name(match),...pairs.filter(x=>x!==match).map(name)],
-    hint:'Найдите пару, в которой меняется только один ингредиент.',
+    hint:sugar?'Ищите две пробы, где ягод поровну, а сахара в одной больше.':'Ищите две пробы, где сахара поровну, а ягод в одной больше.',
     explain:sugar?'В обеих пробах по 5 г ягод, а сахара 2 и 5 г.':'В обеих пробах по 2 г сахара, а ягод 5 и 10 г.'}
   }
   if(!n&&D.difficulty(s,'questions')==='hard')return application(s,p,id)
@@ -19255,18 +19255,19 @@ function drivePanel(m){
  row(speedNames.map((speed,i)=>button('pick'+i,paceSign(i)+speed,'mini-pace')))+
  note(m,'Выберите темп по знаку у дороги.')
 }
+function degrees(n){return n+(n===2?' градуса':' градусов')}
 function loadPanel(m){
  const filled=m.picks.length,check=loadCheck(m)
  const order=row(m.crates.map((crate,i)=>{
   const used=m.picks.findIndex(q=>q.i===i)
   if(m.c.tour)return button('pick'+i,'<b>'+text(crate.buyer)+'</b><small>'+text(crate.product)+', '+crate.qty+' ящ.</small><b>+'+crate.temp+' °C</b>',
-   'mini-crate delivery-group'+(used>=0&&check.errors?.includes(used)?' mini-misplaced':''),used!==-1,crate.buyer+', плюс '+crate.temp+' градусов',m.selected===i)
+   'mini-crate delivery-group'+(used>=0&&check.errors?.includes(used)?' mini-misplaced':''),used!==-1,crate.buyer+', плюс '+degrees(crate.temp),m.selected===i)
   return button('pick'+i,(used!==-1&&!check.errors?.includes(used)?icon('tick'):icon('box'))+(m.c.helper?'<em>'+icon(crate.temp===2?'drop':'bloom')+'</em>':'')+'<b>№ '+crate.stop+'</b><small>+'+crate.temp+' °C</small>',
-   'mini-crate'+(m.c.helper?' store-'+crate.temp:'')+(used>=0&&check.errors?.includes(used)?' mini-misplaced':''),used!==-1,((m.pool?'Ящик для остановки ':'Груз номер ')+crate.stop)+', плюс '+crate.temp+' градусов',m.selected===i)
+   'mini-crate'+(m.c.helper?' store-'+crate.temp:'')+(used>=0&&check.errors?.includes(used)?' mini-misplaced':''),used!==-1,((m.pool?'Ящик для остановки ':'Груз номер ')+crate.stop)+', плюс '+degrees(crate.temp),m.selected===i)
  }))
  const chambers=row([2,5].map((temp,i)=>{
   const content=m.picks.filter(x=>x.temp===temp),capacity=rounds.chamberSize(m,temp)
-  return button('pick'+(i+4),(m.c.helper?icon(temp===2?'drop':'bloom'):'')+'<b>+'+temp+' °C</b><span>'+Array.from({length:capacity},(_,k)=>content[k]?'№ '+m.crates[content[k].i].stop:'·').join(' / ')+'</span>','mini-zone mini-zone'+i,m.selected<0||content.length>=capacity,'Отсек плюс '+temp+' градусов, занято '+content.length+' из '+capacity)
+  return button('pick'+(i+4),(m.c.helper?icon(temp===2?'drop':'bloom'):'')+'<b>+'+temp+' °C</b><span>'+Array.from({length:capacity},(_,k)=>content[k]?'№ '+m.crates[content[k].i].stop:'·').join(' / ')+'</span>','mini-zone mini-zone'+i,m.selected<0||content.length>=capacity,'Отсек плюс '+degrees(temp)+', занято '+content.length+' из '+capacity)
  }))
  const size=m.crates.length
  const next=size-filled,box=m.crates[m.selected]
@@ -20297,7 +20298,7 @@ function mount(host,kind,context={},finish,ending=null){
    kind==='milk'&&m.manual&&!m.training&&!m.paused&&!m.hands?'Цель от '+(milkGoal(m)-milkWidth(m))+' до '+(milkGoal(m)+milkWidth(m)):
    kind==='drive'&&m.started&&m.road[m.scores.length][3]?m.road[m.scores.length][1]:
    kind==='drive'&&m.started?m.road[m.scores.length][0]+'. '+m.road[m.scores.length][1]+' Знак «'+paceWords[m.road[m.scores.length][2]]+'». Темп «'+speedNames[m.road[m.scores.length][2]]+'».':
-   kind==='load'&&m.selected>=0?'Ящик № '+m.crates[m.selected].stop+', плюс '+m.crates[m.selected].temp+' градусов':''
+   kind==='load'&&m.selected>=0?'Ящик № '+m.crates[m.selected].stop+', плюс '+degrees(m.crates[m.selected].temp):''
   get('.mini-reader').textContent=kind==='trade'?tradeSpeech(m):
    [get('.mini-line')?.textContent,noteEl?.textContent,detail].filter(Boolean).map(t=>/[.!?]$/.test(t)?t:t+'.').join(' ')
   if(exact||context.adult){
@@ -22201,7 +22202,8 @@ function applyNumbers(current,next){
  }
  if(current.nodeType===3){current.data=next.data;return}
  if(current.nodeType!==1)return
- if(current.matches('.head,canvas'))return
+ // The live factory canvas is owned by LineArt, not by the empty template host.
+ if(current.matches('.head,canvas')||current.id==='liveLine'&&next.id==='liveLine')return
  for(const name of current.getAttributeNames()){
   if(name==='open'&&current.tagName==='DETAILS'||name.startsWith('data-stage'))continue
   if(!next.hasAttribute(name))current.removeAttribute(name)
@@ -22230,6 +22232,7 @@ function changeQuantity(n){
   applyNumbers(a,b)
  }
  panel.querySelector('.content').scrollTop=scroll
+ if(view.id==='factory'&&canDrawScenes())syncLineScene()
  if(focused&&(!panel.contains(document.activeElement)||document.activeElement.disabled))restoreControl(focused)
  if(D.junior(s))markSheet(true)
 }
@@ -22271,7 +22274,7 @@ const vault=FarmStore.create(window,demo,message=>{
  if(changingFarm&&['changeMode','restore'].includes(view.id))view.saveProblem=message
  else toast(message,'journal',true)
 },i=>updateSaveIndicator(i))
-const versionLabel='Версия 3.10.3'
+const versionLabel='Версия 3.10.4'
 let lastOpened=-1
 let audioOn=true,ambienceOn=true,coverOverride=null
 const newest=()=>vault.records[lastOpened]?.state?lastOpened:vault.records.map((v,i)=>[i,v?.at||0]).filter(([i])=>vault.records[i]?.state).sort((a,b)=>b[1]-a[1])[0]?.[0]??-1
@@ -23046,7 +23049,8 @@ function tripCard(o,a,expanded){
  const savesTime=load===undefined&&a.loadPerk.faster>0&&a.end>=by&&a.loadPerk.end<by&&!a.loadPerk.why
  const protects=!drive&&a.drivePerk.gain>0
  const important=savesTime||protects||!!a.why&&(!a.loadPerk.why||!a.drivePerk.why)
- const practiced=D.adult(s)&&(s.minis?.load!==undefined||s.minis?.drive!==undefined||s.total.ship>=2)
+ // After the first activity, keep the second in sight on the return trip.
+ const practiced=D.adult(s)&&load===undefined&&!drive&&(s.total.ship>=2||s.minis?.load!==undefined&&s.minis?.drive!==undefined)
  const brief=savesTime?'Быстрая погрузка даст '+a.loadPerk.faster+' мин. Приедем в '+eta(a.loadPerk.end)+' вместо '+eta(a.end)+' и успеем '+(o.festival?'на показ.':by===noon?'до полудня.':'до закрытия.'):
   protects?'Плавная езда сохранит качество. В магазине будет '+a.drivePerk.quality+' вместо '+a.quality+'.':
   a.mode==='pool'&&o.q===1?'В фургоне четыре груза, наш ящик один. Можно сразу отправить машину.':'Водитель готов выехать. За погрузку и вождение можно получить скидку.'
@@ -24284,10 +24288,14 @@ function startScenes(){
   const cow=D.cow(s,v?.id??view.cowId)
   if(cow&&$('#travelView'))TripArt.mount($('#travelView'),{asset:asset('journey'),weather:D.sky(s),cow,finished:!!v,place:v?.place??view.place,variant:0,progress:0,reduce:reduced()})
  }
- if(view.id==='factory'||view.id==='lineView'){
-  const host=$('#liveLine'),live=currentLine(),j=view.id==='lineView'?view.job:live?.lot.p===view.p?live:null
-  if(host)LineArt.mount(host,lineParams(j,view.p))
- }
+ if(view.id==='factory'||view.id==='lineView')syncLineScene()
+}
+function syncLineScene(){
+ const host=$('#liveLine'),live=currentLine(),j=view.id==='lineView'?view.job:live?.lot.p===view.p?live:null
+ if(!host)return
+ const options=lineParams(j,view.p)
+ if(host.querySelector('canvas'))LineArt.update(options)
+ else LineArt.mount(host,options)
 }
 const liveView=()=>view.id==='lineView'||view.id==='ride'
 const lineClock=()=>liveView()&&view.job&&D.now(s)<view.job.end&&!view.hold&&s.today.minutes<839
@@ -29785,18 +29793,32 @@ function batchBudget(p,n,select,id,prices){
  if(!q)return ''
  const risk=q.missing||q.joint?.missing
  const low=risk&&select&&!prices.standard.why?D.batchTrip(s,p,n,false,target):null
+ const covered=trip=>trip&&trip.id===q.id&&!trip.missing&&(!q.joint||trip.joint&&!trip.joint.missing&&q.joint.ids.every(id=>trip.joint.ids.includes(id)))
+ let alternative=''
+ if(covered(low))alternative=btn('ordinary','Выбрать обычный')
+ else if(risk&&!s.buildings.works&&n>1&&n<=3){
+  // The cooperative has three slots. Keep the same destinations and tariff.
+  // An alert changes only the selection; it never commits the batch.
+  for(let count=n-1;count>0;count--){
+   const smaller=D.batchTrip(s,p,count,select,q.id)
+   if(covered(smaller)&&D.protects(s,p,count,select)){
+    alternative=btn('max:'+count,'Выбрать '+plural(count)+' и оставить деньги на рейс')
+    break
+   }
+  }
+ }
  const text='После розлива '+rub(q.left)+'. '+(q.left===q.free?'':'К рейсу '+rub(q.free)+'. ')+
   stores(q.store).name+' за '+rub(q.freight)+(q.missing?', не хватает '+rub(q.missing):'')+'.'+
   (q.joint?' Два адреса за '+rub(q.joint.fee)+(q.joint.missing?', не хватает '+rub(q.joint.missing):'')+'.':'')
  return '<div class="next-trip'+(risk?' tight':'')+'" role="status">'+text+
-  (low&&!low.missing&&(!q.joint||low.joint&&!low.joint.missing)?btn('ordinary','Выбрать обычный'):'')+'</div>'
+  alternative+'</div>'
 }
 function premiumLine(p,n,select,fromStudy,a=D.compareBatch(s,p,n)){
  const q=a.standard
  const source=fromStudy===p?'Из лаборатории перенесен выбор образца. Стоимость пересчитана на эту партию. ':''
  const quality=q.after<0?'Для точной оценки пока мало молока.':a.quality?'Качество вырастет с '+q.quality+' до '+a.special.quality+'.':'Качество уже '+q.quality+' из 100.'
  const trial=s.orders.some(o=>o.trial&&o.p===p&&D.standard(o)<=q.quality)
- if(q.after>=0&&!a.quality&&a.life>0)return small(source+'Качество одинаковое, '+q.quality+' из 100. Доплата '+rub(a.extra)+' продлит хранение до '+days(a.special.life)+' вместо '+days(q.life)+'. Для продажи сегодня подойдет обычный вариант.')
+ if(q.after>=0&&!a.quality&&a.life>0)return small(source+'Качество одинаковое, '+q.quality+' из 100. Обычная партия хранится '+days(q.life)+', отборная хранится '+days(a.special.life)+'. Доплата за партию '+rub(a.extra)+'. Для продажи сегодня подойдет обычный вариант.')
  return small(source+'Отборный вариант дороже на '+rub(a.extra)+' за '+plural(n)+'. '+quality+' Срок хранения '+days(q.life)+' или '+days(a.special.life)+' с проверкой.'+
   (trial&&q.after>=0?' Для самовывоза сегодня хватит обычного ящика. Для золота нужно качество от 92.':''))
 }
@@ -30300,6 +30322,7 @@ const pages={milkStory,milkStories,planPaused,receipt,sharedCare,clubPage,season
  mini:miniPage,result:resultPage,weather:weatherPage,event:eventPage,end:endPage,morning,finance,loan,profile,journal,manual,settings,map:directory}
 const clockBadge=$('#clock')
 const siteActions=['farm','field','mill','factory','warehouse','orders','garage','lab']
+function statusLabel(caption,detail){return caption+(/[.!?…]$/.test(caption)?' ':'. ')+detail}
 function updateClock(){
  const c=D.climate(s),m=s.today.minutes
  const running=D.mapClock(s)&&!mapPeek
@@ -30321,7 +30344,7 @@ function updateClock(){
   if(el.dataset.flight!==j.id+':'+j.start){
    el.dataset.flight=j.id+':'+j.start
    const caption=j.type==='boxes'?j.qty+' ящ. на склад':!j.type?D.buildings[j.id].name:j.title
-   el.innerHTML=btn(j.type==='make'?'seeLine:'+j.id:j.type?'seeRide:'+j.id:'logistics',img(j.pic,'')+'<span><b>'+safe(caption)+'</b>'+(j.end>=s.day*840?small(time):'')+track(percent)+'</span>','eta',false,caption+'. '+time)+btn('fast',j.end>=s.day*840?'К вечеру':'К '+time,'rush',false,'До следующего события. '+time)
+   el.innerHTML=btn(j.type==='make'?'seeLine:'+j.id:j.type?'seeRide:'+j.id:'logistics',img(j.pic,'')+'<span><b>'+safe(caption)+'</b>'+(j.end>=s.day*840?small(time):'')+track(percent)+'</span>','eta',false,statusLabel(caption,time))+btn('fast',j.end>=s.day*840?'К вечеру':'К '+time,'rush',false,'До следующего события. '+time)
   }
   el.querySelector('.track i').style.width=percent+'%'
  }else{delete el.dataset.flight;el.replaceChildren()}
@@ -30345,7 +30368,7 @@ function hud(){
  const advice=s.guide||s.story?.chosen===null||!!g.focus||!!(!g.training&&s.orders.some(o=>o.accepted&&o.until===s.day))
  const title=!advice?'День '+s.day:g.training?g.i===6?'Обучение пройдено':(g.i+1)+' из 6. '+['Коровник','Завтрак','Дойка','Розлив','Отправка','Доставка'][g.i]:s.story?.chosen===null?'Новости долины':g.focus||'Совет Ани'
  const actionTitle=advice?g.title:'Дневник фермы'
- if(!audioOn||!advice||$('#task').getAttribute('aria-label')!==actionTitle+'. '+title){
+ if(!audioOn||!advice||$('#task').getAttribute('aria-label')!==statusLabel(actionTitle,title)){
   $('#task').classList.remove('silent-cue');$('#taskAudio').title='Послушать Аню'
   if(!GameAudio.reading())$('#mapVoice').hidden=true
  }
@@ -30354,7 +30377,7 @@ function hud(){
  $('#task').dataset.act=advice?'guide':'journal'
  $('#task').innerHTML='<span class="portrait">'+img(advice?'guide':'journal','')+'</span><span class="mission">'+small(title)+'<strong>'+safe(actionTitle)+'</strong>'+
   (g.training?'<span class="steps">'+Array.from({length:6},(_,i)=>'<i class="'+(i<g.i?'done':i===g.i?'current':'')+'"></i>').join('')+'</span>':'')+'</span>'
- $('#task').setAttribute('aria-label',actionTitle+'. '+title)
+ $('#task').setAttribute('aria-label',statusLabel(actionTitle,title))
  $('#speed').innerHTML=icon(s.speed?'pause':'play')
  $('#speed').setAttribute('aria-label',s.speed?'Пауза. Скорость ×'+s.speed:'Продолжить. Скорость ×'+(s.resumeSpeed||1))
  if(journey)journeyBadge()
@@ -30364,6 +30387,7 @@ function hud(){
 function followTime(minutes,manual=false){
  if(!s)return
  const d=s.today.minutes,seq=s.seq,moment=D.nextAt(s),last=s.total.ship,completed=s.jobs[0],now=D.now(s)
+ const arriving=completed?.type==='milk'&&completed.end<=now+minutes?s.jobs.filter(j=>j.type==='milk'&&j.end<=now+minutes):[]
  const ok=D.advance(s,minutes)
  if(!ok){if(manual)show('end');return}
  const changed=moment<=D.now(s)||s.seq!==seq,slot=D.climate(s).slot!==D.climate(s,d).slot
@@ -30377,7 +30401,9 @@ function followTime(minutes,manual=false){
    if(!journey)toast(msg,'coin')
    if(!reduced()&&completed?.value)Valley.burst('orders',completed.lag?'Доставлено':'+'+rub(completed.value),'coin')
   }else if(!journey&&entry?.id>=seq){
-   toast(entry.text,entry.pic);sound('tick')
+   const milkOnly=arriving.length>1&&s.journal.filter(item=>item.id>=seq).length===arriving.length
+   const message=milkOnly?'Получено '+arriving.reduce((sum,j)=>sum+j.qty,0)+' л. В танке '+D.raw(s)+' л.':entry.text
+   toast(message,entry.pic);sound('tick')
   }else if(!journey&&completed?.type==='make'&&moment<=now+minutes)sound('tick')
   else if(s.today.minutes===839)toast('Вечер. Можно подвести итоги дня.','sun')
  }else{

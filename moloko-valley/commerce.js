@@ -126,7 +126,8 @@ function tripCard(o,a,expanded){
  const savesTime=load===undefined&&a.loadPerk.faster>0&&a.end>=by&&a.loadPerk.end<by&&!a.loadPerk.why
  const protects=!drive&&a.drivePerk.gain>0
  const important=savesTime||protects||!!a.why&&(!a.loadPerk.why||!a.drivePerk.why)
- const practiced=D.adult(s)&&(s.minis?.load!==undefined||s.minis?.drive!==undefined||s.total.ship>=2)
+ // After the first activity, keep the second in sight on the return trip.
+ const practiced=D.adult(s)&&load===undefined&&!drive&&(s.total.ship>=2||s.minis?.load!==undefined&&s.minis?.drive!==undefined)
  const brief=savesTime?'Быстрая погрузка даст '+a.loadPerk.faster+' мин. Приедем в '+eta(a.loadPerk.end)+' вместо '+eta(a.end)+' и успеем '+(o.festival?'на показ.':by===noon?'до полудня.':'до закрытия.'):
   protects?'Плавная езда сохранит качество. В магазине будет '+a.drivePerk.quality+' вместо '+a.quality+'.':
   a.mode==='pool'&&o.q===1?'В фургоне четыре груза, наш ящик один. Можно сразу отправить машину.':'Водитель готов выехать. За погрузку и вождение можно получить скидку.'

@@ -249,18 +249,19 @@ function drivePanel(m){
  row(speedNames.map((speed,i)=>button('pick'+i,paceSign(i)+speed,'mini-pace')))+
  note(m,'Выберите темп по знаку у дороги.')
 }
+function degrees(n){return n+(n===2?' градуса':' градусов')}
 function loadPanel(m){
  const filled=m.picks.length,check=loadCheck(m)
  const order=row(m.crates.map((crate,i)=>{
   const used=m.picks.findIndex(q=>q.i===i)
   if(m.c.tour)return button('pick'+i,'<b>'+text(crate.buyer)+'</b><small>'+text(crate.product)+', '+crate.qty+' ящ.</small><b>+'+crate.temp+' °C</b>',
-   'mini-crate delivery-group'+(used>=0&&check.errors?.includes(used)?' mini-misplaced':''),used!==-1,crate.buyer+', плюс '+crate.temp+' градусов',m.selected===i)
+   'mini-crate delivery-group'+(used>=0&&check.errors?.includes(used)?' mini-misplaced':''),used!==-1,crate.buyer+', плюс '+degrees(crate.temp),m.selected===i)
   return button('pick'+i,(used!==-1&&!check.errors?.includes(used)?icon('tick'):icon('box'))+(m.c.helper?'<em>'+icon(crate.temp===2?'drop':'bloom')+'</em>':'')+'<b>№ '+crate.stop+'</b><small>+'+crate.temp+' °C</small>',
-   'mini-crate'+(m.c.helper?' store-'+crate.temp:'')+(used>=0&&check.errors?.includes(used)?' mini-misplaced':''),used!==-1,((m.pool?'Ящик для остановки ':'Груз номер ')+crate.stop)+', плюс '+crate.temp+' градусов',m.selected===i)
+   'mini-crate'+(m.c.helper?' store-'+crate.temp:'')+(used>=0&&check.errors?.includes(used)?' mini-misplaced':''),used!==-1,((m.pool?'Ящик для остановки ':'Груз номер ')+crate.stop)+', плюс '+degrees(crate.temp),m.selected===i)
  }))
  const chambers=row([2,5].map((temp,i)=>{
   const content=m.picks.filter(x=>x.temp===temp),capacity=rounds.chamberSize(m,temp)
-  return button('pick'+(i+4),(m.c.helper?icon(temp===2?'drop':'bloom'):'')+'<b>+'+temp+' °C</b><span>'+Array.from({length:capacity},(_,k)=>content[k]?'№ '+m.crates[content[k].i].stop:'·').join(' / ')+'</span>','mini-zone mini-zone'+i,m.selected<0||content.length>=capacity,'Отсек плюс '+temp+' градусов, занято '+content.length+' из '+capacity)
+  return button('pick'+(i+4),(m.c.helper?icon(temp===2?'drop':'bloom'):'')+'<b>+'+temp+' °C</b><span>'+Array.from({length:capacity},(_,k)=>content[k]?'№ '+m.crates[content[k].i].stop:'·').join(' / ')+'</span>','mini-zone mini-zone'+i,m.selected<0||content.length>=capacity,'Отсек плюс '+degrees(temp)+', занято '+content.length+' из '+capacity)
  }))
  const size=m.crates.length
  const next=size-filled,box=m.crates[m.selected]
@@ -1291,7 +1292,7 @@ function mount(host,kind,context={},finish,ending=null){
    kind==='milk'&&m.manual&&!m.training&&!m.paused&&!m.hands?'Цель от '+(milkGoal(m)-milkWidth(m))+' до '+(milkGoal(m)+milkWidth(m)):
    kind==='drive'&&m.started&&m.road[m.scores.length][3]?m.road[m.scores.length][1]:
    kind==='drive'&&m.started?m.road[m.scores.length][0]+'. '+m.road[m.scores.length][1]+' Знак «'+paceWords[m.road[m.scores.length][2]]+'». Темп «'+speedNames[m.road[m.scores.length][2]]+'».':
-   kind==='load'&&m.selected>=0?'Ящик № '+m.crates[m.selected].stop+', плюс '+m.crates[m.selected].temp+' градусов':''
+   kind==='load'&&m.selected>=0?'Ящик № '+m.crates[m.selected].stop+', плюс '+degrees(m.crates[m.selected].temp):''
   get('.mini-reader').textContent=kind==='trade'?tradeSpeech(m):
    [get('.mini-line')?.textContent,noteEl?.textContent,detail].filter(Boolean).map(t=>/[.!?]$/.test(t)?t:t+'.').join(' ')
   if(exact||context.adult){

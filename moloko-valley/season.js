@@ -75,10 +75,14 @@ function startScenes(){
   const cow=D.cow(s,v?.id??view.cowId)
   if(cow&&$('#travelView'))TripArt.mount($('#travelView'),{asset:asset('journey'),weather:D.sky(s),cow,finished:!!v,place:v?.place??view.place,variant:0,progress:0,reduce:reduced()})
  }
- if(view.id==='factory'||view.id==='lineView'){
-  const host=$('#liveLine'),live=currentLine(),j=view.id==='lineView'?view.job:live?.lot.p===view.p?live:null
-  if(host)LineArt.mount(host,lineParams(j,view.p))
- }
+ if(view.id==='factory'||view.id==='lineView')syncLineScene()
+}
+function syncLineScene(){
+ const host=$('#liveLine'),live=currentLine(),j=view.id==='lineView'?view.job:live?.lot.p===view.p?live:null
+ if(!host)return
+ const options=lineParams(j,view.p)
+ if(host.querySelector('canvas'))LineArt.update(options)
+ else LineArt.mount(host,options)
 }
 const liveView=()=>view.id==='lineView'||view.id==='ride'
 const lineClock=()=>liveView()&&view.job&&D.now(s)<view.job.end&&!view.hold&&s.today.minutes<839

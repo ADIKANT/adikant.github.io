@@ -4,7 +4,7 @@ const vault=FarmStore.create(window,demo,message=>{
  if(changingFarm&&['changeMode','restore'].includes(view.id))view.saveProblem=message
  else toast(message,'journal',true)
 },i=>updateSaveIndicator(i))
-const versionLabel='Версия 3.10.3'
+const versionLabel='Версия 3.10.4'
 let lastOpened=-1
 let audioOn=true,ambienceOn=true,coverOverride=null
 const newest=()=>vault.records[lastOpened]?.state?lastOpened:vault.records.map((v,i)=>[i,v?.at||0]).filter(([i])=>vault.records[i]?.state).sort((a,b)=>b[1]-a[1])[0]?.[0]??-1

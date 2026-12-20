@@ -6,6 +6,7 @@ const pages={milkStory,milkStories,planPaused,receipt,sharedCare,clubPage,season
  mini:miniPage,result:resultPage,weather:weatherPage,event:eventPage,end:endPage,morning,finance,loan,profile,journal,manual,settings,map:directory}
 const clockBadge=$('#clock')
 const siteActions=['farm','field','mill','factory','warehouse','orders','garage','lab']
+function statusLabel(caption,detail){return caption+(/[.!?…]$/.test(caption)?' ':'. ')+detail}
 function updateClock(){
  const c=D.climate(s),m=s.today.minutes
  const running=D.mapClock(s)&&!mapPeek
@@ -27,7 +28,7 @@ function updateClock(){
   if(el.dataset.flight!==j.id+':'+j.start){
    el.dataset.flight=j.id+':'+j.start
    const caption=j.type==='boxes'?j.qty+' ящ. на склад':!j.type?D.buildings[j.id].name:j.title
-   el.innerHTML=btn(j.type==='make'?'seeLine:'+j.id:j.type?'seeRide:'+j.id:'logistics',img(j.pic,'')+'<span><b>'+safe(caption)+'</b>'+(j.end>=s.day*840?small(time):'')+track(percent)+'</span>','eta',false,caption+'. '+time)+btn('fast',j.end>=s.day*840?'К вечеру':'К '+time,'rush',false,'До следующего события. '+time)
+   el.innerHTML=btn(j.type==='make'?'seeLine:'+j.id:j.type?'seeRide:'+j.id:'logistics',img(j.pic,'')+'<span><b>'+safe(caption)+'</b>'+(j.end>=s.day*840?small(time):'')+track(percent)+'</span>','eta',false,statusLabel(caption,time))+btn('fast',j.end>=s.day*840?'К вечеру':'К '+time,'rush',false,'До следующего события. '+time)
   }
   el.querySelector('.track i').style.width=percent+'%'
  }else{delete el.dataset.flight;el.replaceChildren()}
@@ -51,7 +52,7 @@ function hud(){
  const advice=s.guide||s.story?.chosen===null||!!g.focus||!!(!g.training&&s.orders.some(o=>o.accepted&&o.until===s.day))
  const title=!advice?'День '+s.day:g.training?g.i===6?'Обучение пройдено':(g.i+1)+' из 6. '+['Коровник','Завтрак','Дойка','Розлив','Отправка','Доставка'][g.i]:s.story?.chosen===null?'Новости долины':g.focus||'Совет Ани'
  const actionTitle=advice?g.title:'Дневник фермы'
- if(!audioOn||!advice||$('#task').getAttribute('aria-label')!==actionTitle+'. '+title){
+ if(!audioOn||!advice||$('#task').getAttribute('aria-label')!==statusLabel(actionTitle,title)){
   $('#task').classList.remove('silent-cue');$('#taskAudio').title='Послушать Аню'
   if(!GameAudio.reading())$('#mapVoice').hidden=true
  }
@@ -60,7 +61,7 @@ function hud(){
  $('#task').dataset.act=advice?'guide':'journal'
  $('#task').innerHTML='<span class="portrait">'+img(advice?'guide':'journal','')+'</span><span class="mission">'+small(title)+'<strong>'+safe(actionTitle)+'</strong>'+
   (g.training?'<span class="steps">'+Array.from({length:6},(_,i)=>'<i class="'+(i<g.i?'done':i===g.i?'current':'')+'"></i>').join('')+'</span>':'')+'</span>'
- $('#task').setAttribute('aria-label',actionTitle+'. '+title)
+ $('#task').setAttribute('aria-label',statusLabel(actionTitle,title))
  $('#speed').innerHTML=icon(s.speed?'pause':'play')
  $('#speed').setAttribute('aria-label',s.speed?'Пауза. Скорость ×'+s.speed:'Продолжить. Скорость ×'+(s.resumeSpeed||1))
  if(journey)journeyBadge()
@@ -70,6 +71,7 @@ function hud(){
 function followTime(minutes,manual=false){
  if(!s)return
  const d=s.today.minutes,seq=s.seq,moment=D.nextAt(s),last=s.total.ship,completed=s.jobs[0],now=D.now(s)
+ const arriving=completed?.type==='milk'&&completed.end<=now+minutes?s.jobs.filter(j=>j.type==='milk'&&j.end<=now+minutes):[]
  const ok=D.advance(s,minutes)
  if(!ok){if(manual)show('end');return}
  const changed=moment<=D.now(s)||s.seq!==seq,slot=D.climate(s).slot!==D.climate(s,d).slot
@@ -83,7 +85,9 @@ function followTime(minutes,manual=false){
    if(!journey)toast(msg,'coin')
    if(!reduced()&&completed?.value)Valley.burst('orders',completed.lag?'Доставлено':'+'+rub(completed.value),'coin')
   }else if(!journey&&entry?.id>=seq){
-   toast(entry.text,entry.pic);sound('tick')
+   const milkOnly=arriving.length>1&&s.journal.filter(item=>item.id>=seq).length===arriving.length
+   const message=milkOnly?'Получено '+arriving.reduce((sum,j)=>sum+j.qty,0)+' л. В танке '+D.raw(s)+' л.':entry.text
+   toast(message,entry.pic);sound('tick')
   }else if(!journey&&completed?.type==='make'&&moment<=now+minutes)sound('tick')
   else if(s.today.minutes===839)toast('Вечер. Можно подвести итоги дня.','sun')
  }else{
