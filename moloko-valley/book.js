@@ -75,7 +75,7 @@ function book(){
   stage=D.littleWish(s)===null?'<div class="tale-frame tale-1"><div class="tale-art"></div></div>':littleRequest(D.littleWish(s))
   play=D.tinyRecipes(s).map(p=>choose(p,pr(p).name,p===0?sticker('bottle'):sticker(({1:'strawberry',10:'peach',11:'cherry'})[p]),'fruit-choice')).join('')
  }else if(page==='treat'||page==='berry'){
-  const items=page==='berry'?['strawberry','peach','cherry']:s.day<5?['apple','carrot','hay']:[key,'hay',({pear:'apple',apple:'pumpkin',pumpkin:'carrot',carrot:'pear'})[key]]
+  const items=page==='berry'?['strawberry','peach','cherry']:['apple','carrot','hay']
   play=D.littleDeck(s,items,page==='berry'?301:303).map(id=>choose(id)).join('')
  }else if(page==='milk'||page==='fill'){
   const milk=page==='milk'

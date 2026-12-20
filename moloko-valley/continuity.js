@@ -153,16 +153,17 @@ async function applyMode(where,mode){
  }
 }
 function sessionSummary(v){
- const promise=v.orders.filter(o=>o.accepted).sort((a,b)=>a.until-b.until)[0]
+ const promises=v.orders.filter(o=>o.accepted).sort((a,b)=>a.until-b.until)
  const job=v.jobs[0],research=v.research,c=v.contract
- const what=o=>plural(o.q,'ящик','ящика','ящиков')+' продукта "'+pr(o.p).name+'" в магазин "'+stores(o.store).name+'"'
- const due=promise&&promise.until<=v.day,from=c&&Math.max(v.day+1,c.start)
+ const what=o=>plural(o.q,'ящик','ящика','ящиков')+' продукта "'+pr(o.p).name+'". Получатель '+stores(o.store).name
+ const due=promises.filter(o=>o.until<=v.day),from=c&&Math.max(v.day+1,c.start)
  const delivery=v.jobs.find(j=>j.type==='order'&&j.order?.accepted)
  const future=[]
  if(c&&from<=c.end)future.push([from,'По договору нужно доставить '+what(c)+'.'])
- if(promise&&!due)future.push([promise.until,'Заказ до 22:00. Доставьте '+what(promise)+'.'])
+ for(const promise of promises)if(promise.until>v.day)future.push([promise.until,'Заказ до 22:00. Доставьте '+what(promise)+'.'])
  future.sort((a,b)=>a[0]-b[0])
- return (due?'Сегодня до 22:00 доставьте '+what(promise)+'. ':delivery?'Обязательная поставка в пути. ':'На сегодня обязательных заказов не осталось. ')+
+ return (due.length?due.map(o=>'Сегодня до 22:00 доставьте '+what(o)+'. ').join(''):delivery?'':'На сегодня обязательных заказов не осталось. ')+
+  (delivery?'Обязательная поставка в пути. ':'')+
   future.map(([day,desc])=>'День '+day+'. '+desc+' ').join('')+
   (job?safe(job.title)+' к '+formatTime(job.end)+', день '+(1+Math.floor(job.end/840))+'. ':v.building?'Идет стройка. ':'')+
   (research?'Рецепт '+pr(research.p).name+(research.ready<=v.day?' готов к запуску.':' будет готов на '+research.ready+'-й день.'):'')

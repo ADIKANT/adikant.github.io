@@ -538,7 +538,9 @@ function read(text){
   // A snapshot from the middle of the first day would include opening
   // transactions twice in profit, but omit them from the number of cases.
   if(start!==state.day||state.today.minutes!==0||prior.open?.day===state.day)return old?.weeks
-  if(!old&&(state.today.done?.length||state.today.sent||state.today.made||state.today.milked))return
+  // Imported 08:00 states can already contain production or partial milking.
+  // Changing a preference or resaving that day must not make them eligible.
+  if((!old||old.state?.day===state.day)&&(state.today.done?.length||state.today.sent||state.today.made||state.today.milked||state.today.litres))return old?.weeks
   const weeks={open:state}
   if(prior.open?.day===state.day-7&&prior.open.today.minutes===0&&prior.open.seed===state.seed){
    weeks.last={state:prior.open,score:D.weekStats(D.weekBase(prior.open),state)}

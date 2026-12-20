@@ -79,7 +79,14 @@ function DairyModes(D){
  }
  function littleDeck(s,values,salt){
   // Rotate the correct answer to a different position from yesterday.
-  const key=littleChoice(s),rest=values.filter(v=>v!==key)
+  const key=littleChoice(s)
+  // Preserve three slots even if an old apple/carrot deck meets a new wish.
+  // After the first four days, the same pair can hide either answer.
+  let rest=values.filter(v=>v!==key)
+  if(s.booklet.page==='treat'&&s.day>=5){
+   const other=['apple','carrot','pear','pumpkin'].filter(v=>v!==key)
+   rest=['hay',other[Math.floor(D.roll(s.seed,s.day,salt,498)*other.length)]]
+  }
   if(D.roll(s.seed,s.day,salt,497)>.5)rest.reverse()
   const pos=d=>(Math.floor(D.roll(s.seed,salt)*values.length)+d)%values.length
   const slot=s.day>=6?D.friendCycle(s,values.map((_,i)=>i),salt+490,6,pos(5)):pos(s.day)

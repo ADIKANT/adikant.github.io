@@ -169,10 +169,10 @@ function orderPage({orderId,mode,route,expanded}){
  const watch=soon&&c.job?.start<=D.now(s)?(c.job.type==='make'?'seeLine:':'seeRide:')+c.job.id:'logistics'
  if(simpleVisit()&&!need&&!a.why&&!expanded&&!s.today.drive[o.id]&&!o.trial&&!a.lag)return firstTripPage(o,a,b)
  const window=D.promiseWindow(s,o)
- if(window.late){
-  const consequence=o.accepted?'Заказ уже принят. В конце дня удержат '+rub(D.penalty(o))+' и 6 пунктов репутации.':'Магазин закроется до приезда машины. Штрафа нет.'
+ if(window.late||window.blocked&&need&&missing){
+  const consequence=o.accepted?'Заказ уже принят. В конце дня удержат '+rub(D.penalty(o))+' и 6 пунктов репутации.':'Заказ свободный. Штрафа нет.'
   return sheet(b.name,'truck',line('p'+o.p,article(o.p),plural(o.q)+' по '+rub(o.unit),'',flag(rub(a.value)))+
-   note(window.why,'warn')+small(consequence)+small('Готовый товар можно предложить другому покупателю.'),
+   note(window.reason||window.why,'warn')+small(consequence)+(need?'':small('Готовый товар можно предложить другому покупателю.')),
    btn('orders','Все заказы')+mainBtn('market','На рынок'),'Приемка до 21:59 включительно')
  }
  const choices=need?'':tripCard(o,a,expanded)

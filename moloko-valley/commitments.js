@@ -147,7 +147,7 @@ function DairyCommitments(D){
      level++
     }
     upgrade=level-s.buildings.works
-    if(plan.line<c.missing||from>=last)reason='Линия занята до завтра. Не хватит мест для выпуска еще '+c.missing+' ящ. Покупка молока не поможет.'
+    if(plan.line<c.missing||from>=last)reason='Линия не успеет выпустить всю партию до закрытия магазина. Покупка молока не поможет.'
    }
    ready=Math.max(ready,Math.max(from,plan.busyUntil)+plan.minutes+10)
   }

@@ -2737,7 +2737,14 @@ function DairyModes(D){
  }
  function littleDeck(s,values,salt){
   // Rotate the correct answer to a different position from yesterday.
-  const key=littleChoice(s),rest=values.filter(v=>v!==key)
+  const key=littleChoice(s)
+  // Preserve three slots even if an old apple/carrot deck meets a new wish.
+  // After the first four days, the same pair can hide either answer.
+  let rest=values.filter(v=>v!==key)
+  if(s.booklet.page==='treat'&&s.day>=5){
+   const other=['apple','carrot','pear','pumpkin'].filter(v=>v!==key)
+   rest=['hay',other[Math.floor(D.roll(s.seed,s.day,salt,498)*other.length)]]
+  }
   if(D.roll(s.seed,s.day,salt,497)>.5)rest.reverse()
   const pos=d=>(Math.floor(D.roll(s.seed,salt)*values.length)+d)%values.length
   const slot=s.day>=6?D.friendCycle(s,values.map((_,i)=>i),salt+490,6,pos(5)):pos(s.day)
@@ -4220,7 +4227,7 @@ function DairyCommitments(D){
      level++
     }
     upgrade=level-s.buildings.works
-    if(plan.line<c.missing||from>=last)reason='Линия занята до завтра. Не хватит мест для выпуска еще '+c.missing+' ящ. Покупка молока не поможет.'
+    if(plan.line<c.missing||from>=last)reason='Линия не успеет выпустить всю партию до закрытия магазина. Покупка молока не поможет.'
    }
    ready=Math.max(ready,Math.max(from,plan.busyUntil)+plan.minutes+10)
   }
@@ -6184,7 +6191,9 @@ function read(text){
   // A snapshot from the middle of the first day would include opening
   // transactions twice in profit, but omit them from the number of cases.
   if(start!==state.day||state.today.minutes!==0||prior.open?.day===state.day)return old?.weeks
-  if(!old&&(state.today.done?.length||state.today.sent||state.today.made||state.today.milked))return
+  // Imported 08:00 states can already contain production or partial milking.
+  // Changing a preference or resaving that day must not make them eligible.
+  if((!old||old.state?.day===state.day)&&(state.today.done?.length||state.today.sent||state.today.made||state.today.milked||state.today.litres))return old?.weeks
   const weeks={open:state}
   if(prior.open?.day===state.day-7&&prior.open.today.minutes===0&&prior.open.seed===state.seed){
    weeks.last={state:prior.open,score:D.weekStats(D.weekBase(prior.open),state)}
@@ -18472,7 +18481,9 @@ function breakfast(m,c,rng){
   const foods=shuffle(basket,rng),tasks=shuffle(['heart','wish','missing'],rng)
   // A remembered request may be any of the three foods. The visible tray
   // never tells which one was on the card. Only a deduction has a missing kind.
-  const rare=foods.sort((a,b)=>lastSeen(a)-lastSeen(b))[0]
+  // A deduction about the favourite could give the same answer as both
+  // memory questions tomorrow. Reserve it for the heart and wish cards.
+  const rare=foods.filter(n=>n!==fav).sort((a,b)=>lastSeen(a)-lastSeen(b))[0]
   const memory=history.filter(a=>a.task==='wish')
   const fresh=!memory.slice(-2).some(v=>v.answer===m.requested)
   const overdue=history.length>=5&&lastSeen(rare)<history.length-5
@@ -22466,7 +22477,7 @@ const vault=FarmStore.create(window,demo,message=>{
  if(changingFarm&&['changeMode','restore'].includes(view.id))view.saveProblem=message
  else toast(message,'journal',true)
 },i=>updateSaveIndicator(i))
-const versionLabel='Версия 3.11.0'
+const versionLabel='Версия 3.11.1'
 let lastOpened=-1
 let audioOn=true,ambienceOn=true,coverOverride=null
 const newest=()=>vault.records[lastOpened]?.state?lastOpened:vault.records.map((v,i)=>[i,v?.at||0]).filter(([i])=>vault.records[i]?.state).sort((a,b)=>b[1]-a[1])[0]?.[0]??-1
@@ -23301,10 +23312,10 @@ function orderPage({orderId,mode,route,expanded}){
  const watch=soon&&c.job?.start<=D.now(s)?(c.job.type==='make'?'seeLine:':'seeRide:')+c.job.id:'logistics'
  if(simpleVisit()&&!need&&!a.why&&!expanded&&!s.today.drive[o.id]&&!o.trial&&!a.lag)return firstTripPage(o,a,b)
  const window=D.promiseWindow(s,o)
- if(window.late){
-  const consequence=o.accepted?'Заказ уже принят. В конце дня удержат '+rub(D.penalty(o))+' и 6 пунктов репутации.':'Магазин закроется до приезда машины. Штрафа нет.'
+ if(window.late||window.blocked&&need&&missing){
+  const consequence=o.accepted?'Заказ уже принят. В конце дня удержат '+rub(D.penalty(o))+' и 6 пунктов репутации.':'Заказ свободный. Штрафа нет.'
   return sheet(b.name,'truck',line('p'+o.p,article(o.p),plural(o.q)+' по '+rub(o.unit),'',flag(rub(a.value)))+
-   note(window.why,'warn')+small(consequence)+small('Готовый товар можно предложить другому покупателю.'),
+   note(window.reason||window.why,'warn')+small(consequence)+(need?'':small('Готовый товар можно предложить другому покупателю.')),
    btn('orders','Все заказы')+mainBtn('market','На рынок'),'Приемка до 21:59 включительно')
  }
  const choices=need?'':tripCard(o,a,expanded)
@@ -27073,7 +27084,7 @@ function book(){
   stage=D.littleWish(s)===null?'<div class="tale-frame tale-1"><div class="tale-art"></div></div>':littleRequest(D.littleWish(s))
   play=D.tinyRecipes(s).map(p=>choose(p,pr(p).name,p===0?sticker('bottle'):sticker(({1:'strawberry',10:'peach',11:'cherry'})[p]),'fruit-choice')).join('')
  }else if(page==='treat'||page==='berry'){
-  const items=page==='berry'?['strawberry','peach','cherry']:s.day<5?['apple','carrot','hay']:[key,'hay',({pear:'apple',apple:'pumpkin',pumpkin:'carrot',carrot:'pear'})[key]]
+  const items=page==='berry'?['strawberry','peach','cherry']:['apple','carrot','hay']
   play=D.littleDeck(s,items,page==='berry'?301:303).map(id=>choose(id)).join('')
  }else if(page==='milk'||page==='fill'){
   const milk=page==='milk'
@@ -29880,16 +29891,17 @@ async function applyMode(where,mode){
  }
 }
 function sessionSummary(v){
- const promise=v.orders.filter(o=>o.accepted).sort((a,b)=>a.until-b.until)[0]
+ const promises=v.orders.filter(o=>o.accepted).sort((a,b)=>a.until-b.until)
  const job=v.jobs[0],research=v.research,c=v.contract
- const what=o=>plural(o.q,'ящик','ящика','ящиков')+' продукта "'+pr(o.p).name+'" в магазин "'+stores(o.store).name+'"'
- const due=promise&&promise.until<=v.day,from=c&&Math.max(v.day+1,c.start)
+ const what=o=>plural(o.q,'ящик','ящика','ящиков')+' продукта "'+pr(o.p).name+'". Получатель '+stores(o.store).name
+ const due=promises.filter(o=>o.until<=v.day),from=c&&Math.max(v.day+1,c.start)
  const delivery=v.jobs.find(j=>j.type==='order'&&j.order?.accepted)
  const future=[]
  if(c&&from<=c.end)future.push([from,'По договору нужно доставить '+what(c)+'.'])
- if(promise&&!due)future.push([promise.until,'Заказ до 22:00. Доставьте '+what(promise)+'.'])
+ for(const promise of promises)if(promise.until>v.day)future.push([promise.until,'Заказ до 22:00. Доставьте '+what(promise)+'.'])
  future.sort((a,b)=>a[0]-b[0])
- return (due?'Сегодня до 22:00 доставьте '+what(promise)+'. ':delivery?'Обязательная поставка в пути. ':'На сегодня обязательных заказов не осталось. ')+
+ return (due.length?due.map(o=>'Сегодня до 22:00 доставьте '+what(o)+'. ').join(''):delivery?'':'На сегодня обязательных заказов не осталось. ')+
+  (delivery?'Обязательная поставка в пути. ':'')+
   future.map(([day,desc])=>'День '+day+'. '+desc+' ').join('')+
   (job?safe(job.title)+' к '+formatTime(job.end)+', день '+(1+Math.floor(job.end/840))+'. ':v.building?'Идет стройка. ':'')+
   (research?'Рецепт '+pr(research.p).name+(research.ready<=v.day?' готов к запуску.':' будет готов на '+research.ready+'-й день.'):'')

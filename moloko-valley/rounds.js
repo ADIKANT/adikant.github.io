@@ -315,7 +315,9 @@ function breakfast(m,c,rng){
   const foods=shuffle(basket,rng),tasks=shuffle(['heart','wish','missing'],rng)
   // A remembered request may be any of the three foods. The visible tray
   // never tells which one was on the card. Only a deduction has a missing kind.
-  const rare=foods.sort((a,b)=>lastSeen(a)-lastSeen(b))[0]
+  // A deduction about the favourite could give the same answer as both
+  // memory questions tomorrow. Reserve it for the heart and wish cards.
+  const rare=foods.filter(n=>n!==fav).sort((a,b)=>lastSeen(a)-lastSeen(b))[0]
   const memory=history.filter(a=>a.task==='wish')
   const fresh=!memory.slice(-2).some(v=>v.answer===m.requested)
   const overdue=history.length>=5&&lastSeen(rare)<history.length-5
