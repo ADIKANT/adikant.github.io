@@ -5,12 +5,11 @@ function friendLine(id,caption){
  if(!c)return ''
  return btn('cow:'+c.id,pictureCow(c)+'<span class="flex"><b>'+cowName(c)+'</b>'+small(caption)+'</span>'+flag('К корове'),'cow-line line action')
 }
-function lastCowLine(){
- if(s.cows.length<2)return ''
+function careReminder(c){
+ if(s.cows.length<2||s.pasture)return ''
  const a=s.familiar
- if(a&&a.day>=s.day-1)return friendLine(a.id,a.day===s.day?'Сегодня вы ухаживали за ней':'Вчера вы ухаживали за ней')
- const c=s.cows.find(c=>c.lastCare===s.day-1&&c.lastCare>0)
- return c?friendLine(c.id,'Вчера вы гладили ее'):''
+ if(a&&a.day>=s.day-1)return c.id===a.id?a.day===s.day?'Сегодня вы ухаживали за ней':'Вчера вы ухаживали за ней':''
+ return c.lastCare===s.day-1&&c.lastCare>0?'Вчера вы гладили ее':''
 }
 const recordFor=id=>s.receipts?.find(r=>r.id===id)
 const receiptAction=id=>recordFor(id)?'receipt:'+id:null

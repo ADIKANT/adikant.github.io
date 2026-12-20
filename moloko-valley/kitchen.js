@@ -129,7 +129,7 @@ function DairyKitchen(D){
  }
  function addEdition(s,p,pilot){
   ;(s.editions??={})[p]={...pilot,first:s.day,enabled:true,made:0}
-  D.note(s,'Новая серия · '+D.products[p].name+'. Четыре дня можно выпускать по своему рецепту.','p'+p)
+  D.note(s,'Новая серия, '+D.products[p].name+'. Четыре дня можно выпускать по своему рецепту.','p'+p)
  }
  function fundBlend(s,p,code,release=false,argument){
   const a=seriesOffer(s,p,code,release,argument)
@@ -140,7 +140,7 @@ function DairyKitchen(D){
    s.research.pilot=pilot
   }else{
    const cost=D.take(s,-1,a.litres,true).cost
-   D.book(s,-a.fee,'Пробная кухня · '+D.products[p].name)
+   D.book(s,-a.fee,'Пробная кухня, '+D.products[p].name)
    s.today.extra+=cost+a.fee
    addEdition(s,p,pilot)
   }
@@ -157,7 +157,7 @@ function DairyKitchen(D){
   s.taste[p]=Math.min(1.35,old+gain/100)
   const boost=Math.round((s.taste[p]-old)*100)
   e.review={day:s.day,quality,boost}
-  D.note(s,'Пробная кухня · '+D.products[p].name+'. '+(a.exact?'Вкус точно по заказу! ':'Удачная проба. ')+(boost?'Интерес +'+boost+' п.':'Интерес уже на высоте.'),'p'+p)
+  D.note(s,'Пробная кухня, '+D.products[p].name+'. '+(a.exact?'Вкус точно по заказу! ':'Удачная проба. ')+(boost?'Интерес +'+boost+' п.':'Интерес уже на высоте.'),'p'+p)
  }
  return {briefShops,briefPrice,validBlend,blendParts,mixPart,shopBrief,blendStats,recipeNotes,saveSample,edition,activeBlend,chooseSeries,blendPlan,kitchenPair,seriesOffer,addEdition,fundBlend,tasteSeries}
 }

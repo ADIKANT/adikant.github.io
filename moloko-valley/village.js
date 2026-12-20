@@ -18,7 +18,7 @@ const DairyVillage=E=>{
   const [b,need]=x.needs
   const why=level>=3?'Все этапы завершены':current?'Работа уже идет':running?'Сначала завершите текущий проект':
     s.day<15||s.total.ship<14?'С 15-го дня после 14 поставок':
-    s.buildings[b]<need?'Требуется «'+E.buildings[b].name+'» уровня '+need:
+    s.buildings[b]<need?'Требуется "'+E.buildings[b].name+'" уровня '+need:
     id===1&&!s.recipes.some(i=>E.products[i].needs.includes('fruit'))?'Откройте рецепт с фруктами':
     s.cash<cost?'Не хватает денег':''
   return {cost,target,level,current,done:current?running.done:0,why}
@@ -30,7 +30,7 @@ const DairyVillage=E=>{
   E.book(s,-a.cost,title,'asset')
   s.village??={levels:[0,0,0,0],active:null}
   s.village.active={id,done:0,day:s.day,last:0}
-  E.note(s,'Начали проект «'+title+'»',projects[id].pic,{project:id})
+  E.note(s,'Начали проект "'+title+'"',projects[id].pic,{project:id})
   return true
  }
  function milestone(s,j){
@@ -45,7 +45,7 @@ const DairyVillage=E=>{
    a.id===3&&j.mode==='stall'?1:0
   if(!step)return
   a.done=Math.min(limit,a.done+step);a.last=s.day
-  if(a.done===limit)E.note(s,'«'+x.name+'» откроется завтра.','trophy',{project:a.id})
+  if(a.done===limit)E.note(s,'"'+x.name+'" откроется завтра.','trophy',{project:a.id})
  }
  function villageMorning(s){
   const a=s.village?.active
@@ -55,7 +55,7 @@ const DairyVillage=E=>{
     s.village.levels[a.id]++;s.village.active=null
     s.xp+=85
     E.inviteMaster(s)
-    E.note(s,'Открытие · '+x.name+'. '+x.benefit(l+1),'trophy',{project:a.id})
+    E.note(s,'Открытие, '+x.name+'. '+x.benefit(l+1),'trophy',{project:a.id})
    }
   }
   const fruit=s.supplies.fruit

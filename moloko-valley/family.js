@@ -3,16 +3,16 @@ const ingredient=(i,label='')=>'<i class="food-portrait" style="background-image
 const randSeed=()=>globalThis.crypto?.getRandomValues?.(new Uint32Array(1))[0]??Date.now()
 const nicknameInput=name=>'<div class="pet-name">'+fieldInput('nickname','Кличка коровы',name,18)+btn('renameRandom',icon('shuffle'),'square',false,'Предложить другую кличку')+'</div>'
 const breedStories=[
- 'Порода родом из Нидерландов и северной Германии. Ее ценят за большой объем молока. В игре это удачный выбор для розлива.',
- 'Родина породы — остров Джерси. Эти небольшие коровы знамениты жирным молоком. Из него удобно делать сливки и сметану.',
- 'Порода из шотландского графства Эйр. Хорошо использует пастбища. В долине меньше теряет в удое в непогоду.',
- 'Порода из долины реки Симме в Швейцарии. Симменталов разводят ради молока и мяса. Здесь они быстрее осваивают навыки.',
- 'Порода появилась на Русском Севере, в районе Холмогор. В игре эти коровы легче переносят морозы.',
- 'Выведена в Ярославской области. У коров этой породы часто белая голова с темными кругами вокруг глаз. В игре они экономно расходуют корм.'
+ 'Порода родом из Нидерландов и северной Германии. Ее ценят за большой объем молока.',
+ 'На острове Джерси вывели небольших коров. Из их жирного молока получаются густые сливки.',
+ 'Порода из шотландского графства Эйр. Коровы этой породы хорошо приспособлены к пастбищам.',
+ 'Порода из долины реки Симме в Швейцарии. Симменталов разводят ради молока и мяса.',
+ 'Порода появилась на Русском Севере, в районе Холмогор. Эти коровы легче переносят морозы.',
+ 'Выведена в Ярославской области. У коров этой породы часто белая голова с темными кругами вокруг глаз.'
 ]
 function speakerOptions(){
  return details('Громкость и голос Ани',
-  small('Динамик включает запись Ани. Нажмите еще раз, чтобы остановить голос. Системное чтение запускается отдельно и только на один раз.'),
+  small('Нажмите кнопку озвучки, чтобы послушать Аню. Нажмите еще раз, чтобы остановить запись.'),
   ...Object.entries({music:'Музыка',nature:'Природа',fx:'Действия',voice:'Голос Ани'}).map(([k,title])=>{
    const val=s.mix?.[k]??GameAudio.presets[k]
    return '<label class="volume-row"><span>'+title+'</span><input type="range" min="0" max="100" data-volume="'+k+'" value="'+val+'"><output>'+val+'%</output></label>'
@@ -32,15 +32,14 @@ function compareCows(b,coat){
  const fields=[['Удой','yieldL',27,' л'],['Жир','fat',5.4,'%'],['Корм','feed',22,' кг']]
  return '<div class="compare-breeds"><div class="breed-grid breed-keys"><span>Порода</span>'+fields.map(([k])=>'<span>'+k+'</span>').join('')+'<span>Цена</span></div>'+
  D.breeds.map((r,i)=>btn('selectCow:'+i,'<span>'+pictureCow(makePortrait(i,coat))+'<b>'+r.name+'</b></span>'+
-  fields.map(([,key,max,u])=>'<span>'+num(r[key])+u+'<i style="--v:'+Math.round(r[key]/max*100)+'%"></i></span>').join('')+
+  fields.map(([title,key,max,u])=>'<span><small class="breed-stat">'+title+'</small>'+num(r[key])+u+'<i style="--v:'+Math.round(r[key]/max*100)+'%"></i></span>').join('')+
   '<strong>'+rub(r.cost)+'</strong>','breed-grid'+(b===i?' picked':''),false,r.name+', '+r.yieldL+' л, жирность '+num(r.fat)+'%, корм '+r.feed+' кг, '+rub(r.cost))).join('')+'</div>'+
-  small('Показатели за один день в игре. Выберите строку, чтобы познакомиться с породой.')+
-  '<div class="choice-portrait">'+pictureCow(makePortrait(b,coat),'happy')+'<div><b>'+D.breeds[b].name+'</b>'+small(D.breeds[b].about+' '+breedAdvice(b))+small('Больше всего любит '+treatCase(D.purchaseInfo(s,b).favorite)+'.')+btn('coat','Сменить окрас','link')+'</div></div>'+
-  details('Откуда эта порода?',breedStories[b],small('Удой зависит от ухода, здоровья, питания и погоды. Цифры в таблице относятся к игре.'))
+  '<div class="choice-portrait">'+pictureCow(makePortrait(b,coat),'happy')+'<div><b>'+D.breeds[b].name+'</b>'+small(breedAdvice(b))+candidateTaste(b)+btn('coat','Сменить окрас','link')+'</div></div>'+
+  details('Откуда эта порода?',breedStories[b])
 }
 function yardDoor(){
  const litter=D.litter(s),left=litter.filter(a=>!a.found).length
- return line('shed','В загоне '+plural(D.beds(s),'место','места','мест'),left?'После ветра остался мусор. Поможем стаду?':'Погладить коров, заглянуть во двор','yard',flag(left?'Убрать · '+left:'Осмотреть',left?'yellow':''))
+ return line('shed','В загоне '+plural(D.beds(s),'место','места','мест'),left?'После ветра остался мусор. Поможем стаду?':'Погладить коров, заглянуть во двор','yard',flag(left?'Убрать '+left:'Осмотреть',left?'yellow':''))
 }
 function cleanItem(a){
  const shape=[
@@ -51,7 +50,7 @@ function cleanItem(a){
  const slot=(a.i+Math.floor(D.roll(s.seed,s.day,853)*3))%3
  const x=12+slot*33+10*D.roll(s.seed,s.day,a.i,379),y=43+12*D.roll(s.seed,s.day,a.i,395)
  if(a.found)return '<span class="yard-taken" aria-hidden="true" style="left:'+x+'%;top:'+y+'%">'+icon('check')+'</span>'
- return '<button type="button" class="pick-waste" data-act="tidy:'+a.i+'" style="left:'+x+'%;top:'+y+'%;animation-delay:-'+slot+'s" aria-label="Убрать · '+a.name+'"><svg aria-hidden="true" viewBox="0 0 52 52">'+shape+'</svg></button>'
+ return '<button type="button" class="pick-waste" data-act="tidy:'+a.i+'" style="left:'+x+'%;top:'+y+'%;animation-delay:-'+slot+'s" aria-label="Убрать '+a.name+'"><svg aria-hidden="true" viewBox="0 0 52 52">'+shape+'</svg></button>'
 }
 // Focus belongs to this visit. It never changes the order in the save.
 let locatedCow=null
@@ -78,15 +77,15 @@ function yard(){
   row('<b>'+(names[l]||'Двор у фермы')+'</b>',flag(s.cows.length+' из '+D.beds(s)))+
   '<div class="yard-hint">'+icon('heart')+'<div>'+small('Проведите пальцем по спинке или нажмите на корову, чтобы подойти поближе.')+'<b id="yardCare" aria-live="polite">Сегодня погладили '+n+' из '+s.cows.length+'</b></div></div>'+
   (left.length?card(row('<b>Наведем порядок</b>',flag((3-left.length)+' / 3')),small('Нажмите на находки в траве. За чистый двор все стадо получит +5 к настроению.'),group(...left.map(a=>btn('tidy:'+a.i,a.name)))):items.length?note('Спасибо! Во дворе чисто. Коровы довольны.'):'')+
-  (l<3?line('tools','Следующее улучшение',names[l+1]+'. Мест для коров — '+[0,2,5,12][l+1]+'. Больше комфорта и защита от непогоды.','build:barn',flag(rub(next.cost))):''),
+  (l<3?line('tools','Следующее улучшение',names[l+1]+'. Мест в коровнике будет '+[0,2,5,12][l+1]+'. Больше комфорта и защита от непогоды.','build:barn',flag(rub(next.cost))):''),
   btn('farm','К стаду')+(l<3?mainBtn('build:barn','Расширить загон'):mainBtn('shop','К породам')),
-  D.seasons[weather.season]+' · '+weather.name+' · '+weather.temp+'°C')
+  D.seasons[weather.season]+', '+weather.name+', '+weather.temp+'°C')
 }
 function careFor(id,play=false){
  const c=D.cow(s,id),before=c?.trust
  if(!D.pet(s,id))return
  if(play)sound('moo',id)
- refresh(c.name+' · '+(c.trust>before?'доверие +'+(c.trust-before):'полное доверие!'),'cow')
+ refresh(c.name+', '+(c.trust>before?'доверие +'+(c.trust-before):'полное доверие!'),'cow')
 }
 function strokeYard(id){
  if(view.id!=='yard')return
@@ -111,7 +110,7 @@ function surplus({n=0,release=false}){
   (a.hold?note(release?'Включили молоко для заказов. Перед продажей проверим остаток.':'Заказам нужно '+a.hold+' л с учетом готовых ящиков и партий в цехе.')+link('freeStock',release?'Сохранить резерв':'Включить резерв в продажу'):'')+
   (a.why?whyNote(a.why):card(control,'<input id="rawVolume" aria-label="Сколько литров продать" type="range" min="1" max="'+cap+'" value="'+qty+'">',count('После сделки останется',(a.total-qty)+' л'),count('Вы получите',rub(a.value)),count('После вычета затрат',priceText(a.value-a.cost))))+
   small('Сыроварня сегодня берет до '+a.daily+' л. Уже продали '+a.sold+' л. Завтра цена и объем могут измениться.'),
-  btn('factory','В цех')+mainBtn(a.why?'warehouse':'sellMilk:'+qty,a.why?'На склад':kidAction('bottle','Продать '+qty+' л · '+rub(a.value))))
+  btn('factory','В цех')+mainBtn(a.why?'warehouse':'sellMilk:'+qty,a.why?'На склад':kidAction('bottle','Продать '+qty+' л за '+rub(a.value))))
 }
 function visitSummary(v){
  const person=D.locals[v.who],c=D.cow(s,v.id)
@@ -131,21 +130,21 @@ function visitDoor(){
  const v=s.visit
  if(v&&!v.taken){
   const a=visitSummary(v)
-  return line(a.pic,a.person.name+' · '+a.title,'Только сегодня. Можно отказаться без штрафа.','neighborsPage',flag('В гости','yellow'))
+  return line(a.pic,a.person.name+', '+a.title,'Только сегодня. Можно отказаться без штрафа.','neighborsPage',flag('В гости','yellow'))
  }
  return (s.away?.length||s.movingCow||v)?line('barn','Соседние дворы',s.movingCow?'Переезд после закрытия дня':s.away?.length?'Можно вернуть корову домой':'Предложение принято','neighborsPage',flag('Открыть')):''
 }
 function neighborsPage({confirm=false,cowId}){
  const v=s.visit,a=v&&visitSummary(v),who=s.away?.find(x=>x.cow.id===cowId)
- if(who)return sheet('Вернуть домой','cow',card(pictureCow({...who.cow,id:-1},'happy'),'<h2>'+cowName(who.cow)+'</h2>',small('Доверие '+who.cow.trust+' · уровень '+D.cowLevel(who.cow)+'. Навыки и характер сохранились.'),whyNote(D.returnWhy(s,cowId))),btn('back','Отмена')+mainBtn('buyBack:'+cowId,'Вернуть · '+rub(who.back),!!D.returnWhy(s,cowId)))
+ if(who)return sheet('Вернуть домой','cow',card(pictureCow({...who.cow,id:-1},'happy'),'<h2>'+cowName(who.cow)+'</h2>',small('Доверие '+who.cow.trust+', уровень '+D.cowLevel(who.cow)+'. Навыки и характер сохранились.'),whyNote(D.returnWhy(s,cowId))),btn('back','Отмена')+mainBtn('buyBack:'+cowId,'Вернуть за '+rub(who.back),!!D.returnWhy(s,cowId)))
  const move=D.moveOffer(s)
- const main=v&&!v.taken?card(row('<b>'+a.person.name+' · '+a.person.farm+'</b>',flag('До вечера','yellow')),line(a.pic,a.title,a.text),
+ const main=v&&!v.taken?card(row('<b>'+a.person.name+', '+a.person.farm+'</b>',flag('До вечера','yellow')),line(a.pic,a.title,a.text),
   move?note('Переезд состоится после смены, когда молоковоз заберет молоко. Для возвращения нужны свободное место и '+rub(move.back)+'.'):'',
   move&&confirm?whyNote('С завтрашнего дня вы будете получать меньше молока. Точно согласны?'):'',
   v.type==='trade'&&D.rawHold(s)>D.raw(s)-8?whyNote('После обмена может не хватить молока для заказов.'):'',
   whyNote(D.offerStatus(s)),mainBtn(move&&!confirm?'askMove':'visitYes',move&&!confirm?'Обсудить переезд':move?'Подтвердить переезд':'Согласиться',!!D.offerStatus(s))):''
  return sheet('Соседи','barn',outdoorStrip('fair')+main+(v?.taken?note(s.movingCow?'Договорились о переезде. До конца дня можно передумать.':'Сделка заключена. Спасибо за помощь!'):'')+
-  (s.movingCow?btn('cancelMove','Отменить переезд'):'')+(s.away||[]).map(x=>line('cow',cowName(x.cow),D.locals[x.who].farm+' · вернуть за '+rub(x.back),'bringHome:'+x.cow.id,flag('Заглянуть'))).join('')+rawDoor(),mainBtn('close','На карту'))
+  (s.movingCow?btn('cancelMove','Отменить переезд'):'')+(s.away||[]).map(x=>line('cow',cowName(x.cow),D.locals[x.who].farm+', вернуть за '+rub(x.back),'bringHome:'+x.cow.id,flag('Заглянуть'))).join('')+rawDoor(),mainBtn('close','На карту'))
 }
 function investmentSummary(q){
  if(!q.payback)return 'С нынешним стадом пока можно сэкономить на стройке.'
@@ -159,30 +158,42 @@ function investmentLesson(key){
   small('На день нужно '+plan.daily+' кг. '+(mill?'При точном помоле':'За обычный покос')+' получим '+b.qty+' кг вместо '+a.qty+' кг. '+
   (b.bought?'Если в запасе пусто, останется докупить '+b.bought+' кг.':'Одного сбора хватит на день.')),
   small(investmentSummary(q)),
-  details('Как посчитали?',small('Берем сегодняшний урожай. Излишек оставляем на следующие дни. Если корма мало, считаем недостающие килограммы по цене соседей — '+rub(plan.unit)+' за кг. Они продают по 40 кг. Сезон, цены и размер стада изменят срок.'+(mill?' Учитываем еще 10 ₽ в день на содержание. Для максимальной прибавки нужен точный помол.':''))))
+  details('Как посчитали?',small('Берем сегодняшний урожай. Излишек оставляем на следующие дни. Если сена мало, докупаем у соседей по '+rub(plan.unit)+' за кг. В тюке 40 кг. Сезон, цены и размер стада изменят срок.'+(mill?' Учитываем еще 10 ₽ в день на содержание. Для максимальной прибавки нужен точный помол.':''))))
 }
-function forageExplanation(){
- const a=D.forageEffect(s)
- const rule='За каждый балл выше 92 к множителю базового удоя добавляется 0,003. За каждый балл ниже 92 вычитается столько же. При качестве 100 прибавка равна 0,024.'
- if(!s.feed||!a.cows)return rule+(a.cows?'':' Сегодня все уже поели или отдали молоко.')
- const actual=a.capped&&a.grade>92&&!a.delta?'Удой уже на пределе.':!a.delta?'После округления литров столько же.':
-  'При качестве '+num(a.grade)+' получится '+a.total+' л, при 92 было бы '+a.base+' л.'
- return rule+' Прогноз обычной дойки для тех, кто еще не ел. '+actual
+function hayName(grade){
+ return grade>=97?'Отборное сено':grade>=94?'Хорошее сено':grade>=90?'Обычное сено':'Грубое сено'
+}
+function forageExplanation(qty=0,grade=94,today=true,delay=0){
+ if(!today||s.pasture)return 'Это сено подойдет для следующих завтраков.'
+ const a=D.foragePlan(s,qty,grade,delay)
+ if(!a.need)return 'Сегодня все сыты. Сено останется на завтра.'
+ if(a.waiting)return 'До этого сена прибудет другая доставка. Удой уточним после нее.'
+ const prefix=qty&&s.feed?'После смешивания получится '+hayName(a.mixed).toLowerCase()+'. ':''
+ if(a.short)return prefix+'До полного завтрака не хватает '+a.short+' кг.'
+ if(a.total===null)return prefix+'Для дойки освободите место в танке.'
+ const how=a.nina?'Нина соберет':a.group?'Если поручить все стадо, получим':'С помощником получим'
+ const text=how+' около '+a.total+' л.'
+ if(a.before===null)return prefix+text
+ if(a.total===a.before){
+  if(a.prior)return prefix+how+' столько же, около '+a.total+' л.'
+  return prefix+text
+ }
+ return prefix+text+' '+(a.prior?'С нынешним кормом':'С обычным сеном')+' было бы '+a.before+' л.'
 }
 function feedLesson(){
  const {daily,need,inbound,arrival,shortage,field,mill}=D.forageBudget(s)
  const grade=s.feedGrade??92,full=Math.floor(Math.max(0,s.feed+inbound-need)/daily)
- const rough=!s.feed?'Как выбрать сено':grade>=95?'Отборное сено':grade>=90?'Хорошее сено':'Обычное сено'
+ const rough=s.feed?hayName(grade):'Запас сена закончился'
  const wait=need>s.feed&&inbound
  const title=shortage?'Сегодня не хватает '+shortage+' кг':wait?'Корм уже едет':full?'После завтрака хватит еще на '+days(full):'Завтра понадобится корм'
  const cut=D.harvestInfo(s)
  const can=!cut.why&&cut.today
- const tip=shortage?(can?(cut.qty>=shortage?'Сегодня достаточно одного покоса.':'После обычного покоса останется докупить '+(shortage-cut.qty)+' кг.'):'Проверьте поставку на сегодня. Привоз завтра не поможет с ужином.'):
+ const tip=shortage?(can?(cut.qty>=shortage?'Сегодня достаточно одного покоса.':'После обычного покоса останется докупить '+(shortage-cut.qty)+' кг.'):'Проверьте поставку на сегодня. Нужен корм на сегодня.'):
   wait?'Дождитесь разгрузки перед кормлением.':full?'Пока покупать корм не нужно.':'Можно заготовить сено заранее.'
  return card('<b>'+title+'</b>',small('Стадо съедает '+daily+' кг в день. '+(inbound?'К '+eta(arrival)+' привезут '+inbound+' кг. ':'')+tip),
   wait?link('fast','К ближайшему событию'):'',
-  details(rough+' · как это влияет на молоко?',small('Качество смеси зависит от веса каждой порции. После обычного покоса у сена 94 балла.'+(s.feed?' В запасе '+num(grade)+' из 100.':'')+' '+forageExplanation())))+
-  (field?line('hay',s.buildings.field?'Улучшить поле':'Зачем свое поле?',field.before.qty+' кг за '+rub(field.before.cost)+' сейчас. После покупки — '+field.after.qty+' кг за '+rub(field.after.cost)+' за сбор. '+investmentSummary(field),'build:field',flag(rub(field.invest))):'')+
+  details(rough,small(cut.why?forageExplanation():'После покоса добавится '+cut.qty+' кг. '+forageExplanation(cut.qty,94,cut.today,cut.travel))))+
+  (field?line('hay',s.buildings.field?'Улучшить поле':'Зачем свое поле?',field.before.qty+' кг за '+rub(field.before.cost)+' сейчас. После покупки соберем '+field.after.qty+' кг за '+rub(field.after.cost)+'. '+investmentSummary(field),'build:field',flag(rub(field.invest))):'')+
   (!s.buildings.field?small('Свой участок открывает мельницу. За точный помол можно собрать больше корма.'):'')+
   (mill&&s.buildings.field?line('mill',s.buildings.mill?'Улучшить мельницу':'Зачем мельница?','При точном помоле получим еще '+(mill.after.qty-mill.before.qty)+' кг к одному сбору. '+investmentSummary(mill),'build:mill',flag(rub(mill.invest))):'')
 }
@@ -193,11 +204,11 @@ function productionCoach({p=0,n=1,select=false,forOrder}){
  const a=D.plan(s,p,n,select),t=pr(p),unit='На ящик нужно '+t.raw+' л. '
  if(a.reason==='recipe')return 'Сначала откройте этот рецепт в лаборатории. До оплаты можно бесплатно смешать пробу.'
  const offer=!forOrder&&s.editions?.[p]&&D.pickupInfo(s,p)
- if(offer&&!offer.why)return 'Есть готовый ящик по письму. «'+offer.name+'» заплатит '+rub(offer.value)+'. Нажмите «Самовывоз» внизу.'
+ if(offer&&!offer.why)return 'Есть готовый ящик по письму. "'+offer.name+'" заплатит '+rub(offer.value)+'. Нажмите "Самовывоз" внизу.'
  if(a.queue){
   const making=s.jobs.some(j=>j.type==='make'&&j.lot?.p===p)
   const next=!a.line?'Новые места появятся утром.':a.max?'Можно добавить еще '+plural(a.max)+'.':'Повторять заказ не нужно.'
-  return (making?'В работе':'По дороге на склад')+' · '+plural(a.queue)+'. На складе к '+eta(a.readyAt)+'. '+next
+  return (making?'В работе':'По дороге на склад')+' '+plural(a.queue)+'. На складе к '+eta(a.readyAt)+'. '+next
  }
  if(!a.line)return 'Дневной лимит исчерпан. Новая партия будет доступна утром. А сейчас проверьте заказы.'
  if(a.max&&n>a.max)return 'Сейчас можно выпустить '+plural(a.max)+'. Выберите меньшую партию.'

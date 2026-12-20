@@ -34,7 +34,7 @@ function pathLetter(s,detail=false){
  const done=s.pathsBook?.lastDay===s.day,i=D.pathToday(s)
  const talk=done?'Играть еще':'Письмо дня'
  return btn(done?'pathsAlbum':'pathOpen:'+i+':morning',
-  pathPortrait(i)+'<span><b>'+D.pathNames[i]+'</b>'+small(done?'Открытка в альбоме':pathFriends[i]+' · '+talk)+'</span>'+
+  pathPortrait(i)+'<span><b>'+D.pathNames[i]+'</b>'+small(done?'Открытка в альбоме':pathFriends[i]+', '+talk)+'</span>'+
    (done?img('journal','paper'):pathToy('mail')),'today-letter'+(done?' done':''))+(detail?'':reunionDoor())
 }
 function pathSideDoor(i,origin,title,detail){
@@ -178,8 +178,8 @@ function spokenTrail(key,target,force){
  next()
 }
 function pathHeadTag(p,r){
- return r.stage==='done'?'Открытка · '+D.seasons[p.weather.season]:
-  r.stage==='intro'?'Письмо · '+pathFriends[r.id]:
+ return r.stage==='done'?'Открытка, '+D.seasons[p.weather.season]:
+  r.stage==='intro'?'Письмо, '+pathFriends[r.id]:
   r.stage==='roads'?'Выбери дорогу':['deliver','roadside'].includes(p.steps[r.i].type)?
   'Лавка '+(p.steps[r.i].stop+1)+' из '+p.stops.length:'Шаг '+(r.i+1)+' из '+p.steps.length
 }
@@ -226,7 +226,7 @@ function excursion(){
  const intro=r.stage==='intro'
  const transcript=AnyaLines[key]||''
  const alongside=trip?stores(trip.o.store).name+'. До 22:00, '+dayText(trip.o.until).toLowerCase()+'. Экономия '+rub(trip.saved)+'. '+(trip.q.why||'Приедем к '+eta(trip.q.end)+'.'):
-  more&&r.id===12&&r.origin==='free'?'Это тренировка. Заказы на ферме остались на месте.':more&&view.outside?'Игра без экрана':intro&&r.origin==='order'?'Тренировка · скидка за погрузку':''
+  more&&r.id===12&&r.origin==='free'?'Это тренировка. Заказы на ферме остались на месте.':more&&view.outside?'Игра без экрана':intro&&r.origin==='order'?'Тренировка, скидка за погрузку':''
  return pathHeader(caption,key,stepText)+
   '<div class="content path-scene mode-'+r.stage+' game-'+type+'">'+
    '<div class="path-theatre">'+photo+
@@ -508,7 +508,7 @@ function startPathScenes(){
   const wheel=move?rideControl(el):null
   const steer=TripArt.mount(el,{...basic,route:p.route,kind:'order',progress:until,preview:move,from,until,seconds,onDrive:wheel?.update,
    halt:!move,stopAhead:q.type==='roadside',lightsOut:!move&&q.event==='night',
-   label:['Через сад','По мосту','Через город'][r.route]+' · лавка '+(q.stop+1)})
+   label:['Через сад','По мосту','Через город'][r.route]+', лавка '+(q.stop+1)})
   if(wheel&&steer)wheel.connect(steer)
   if(move&&!reduce){
    sound('drive')
@@ -599,7 +599,7 @@ function postcards(){
  const ids=book.seasons.map((v,i)=>v&1<<season?i:-1).filter(i=>i>=0)
  const tabs=D.seasons.map((name,i)=>{
   const n=book.seasons.filter(v=>v&1<<i).length
-  return btn('pathsSeason:'+i,pathToy(['ruby-heart','star','leaf','snow'][i])+'<b>'+name+'</b>','post-season'+(i===season?' chosen':''),!n,name+' · '+n+' открыток')
+  return btn('pathsSeason:'+i,pathToy(['ruby-heart','star','leaf','snow'][i])+'<b>'+name+'</b>','post-season'+(i===season?' chosen':''),!n,name+', '+n+' открыток')
  }).join('')
  return pathHeader('Мои открытки','pathBuddyShelf',D.seasons[season]+'. '+ids.length+' из 13. За все сезоны '+D.cardCounts(s,season).total+' из 52')+
   '<div class="content post-wall"><div class="post-periods">'+tabs+'</div>'+
@@ -612,7 +612,7 @@ function archivedPath(){
  const kept=D.pastCard(s,i,period)
  const outside=i===8&&kept?kept.sign==='yogurt'?'pathWorkMilk':'pathOutFood':p.outside
  const key=view.reverse?outside:'pathTurnCard'
- const tag=D.seasons[period]+' · '+(kept?'День '+kept.day:pathFriends[i])
+ const tag=D.seasons[period]+', '+(kept?'День '+kept.day:pathFriends[i])
  return pathHeader(D.pathNames[i],key,tag)+
   '<div class="content path-scene archived-print"><div class="path-theatre">'+
   btn('pathsTurn',view.reverse?'<span class="print-back">'+pathPortrait(i)+'<b>'+AnyaLines[key]+'</b></span>':albumPrint(i,period),

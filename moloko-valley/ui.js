@@ -8,7 +8,10 @@ const num=n=>fmt.format(n===0?0:n)
 const rub=n=>num(n)+'\u00a0₽'
 const signed=n=>(n>0?'+':'')+rub(n)
 const escapeValue=str=>String(str??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;")
-const safe=str=>escapeValue(str).replaceAll('\u0451','е').replaceAll('\u0401','Е')
+// Old ledgers keep their original wording in storage. Format them only for display.
+const readable=str=>String(str??'').replaceAll('\u0451','е').replaceAll('\u0401','Е')
+ .replace(/\s*[\u00b7\u2022]\s*/g,', ').replace(/[\u00ab\u00bb\u201c\u201d]/g,'"').replace(/\s*\u2014\s*/g,', ')
+const safe=str=>escapeValue(readable(str))
 const plural=(n,a='ящик',b='ящика',c='ящиков')=>num(n)+' '+(n%10===1&&n%100!==11?a:n%10>1&&n%10<5&&(n%100<12||n%100>14)?b:c)
 // High-DPI thumbnails for the HUD. Large scene paintings use their own file.
 const smallIcons=new Set('guide coin milk hay sun star map cow tools market plant truck case mill shed'.split(' '))
@@ -72,7 +75,7 @@ const paths={
 }
 function icon(name){return '<svg aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">'+paths[name]+'</svg>'}
 function btn(action,label,cls='quiet',disabled=false,title='',pressed){
- return '<button type="button" data-act="'+action+'" class="'+cls+'" '+(disabled?'disabled ':'')+(title?'aria-label="'+escapeValue(title)+'"':'')+(typeof pressed==='boolean'?' aria-pressed="'+pressed+'"':'')+'>'+label+'</button>'
+ return '<button type="button" data-act="'+action+'" class="'+cls+'" '+(disabled?'disabled ':'')+(title?'aria-label="'+safe(title)+'"':'')+(typeof pressed==='boolean'?' aria-pressed="'+pressed+'"':'')+'>'+label+'</button>'
 }
 const mainBtn=(a,t,d=false)=>btn(a,t,'primary',d)
 const link=(a,t)=>btn(a,t,'link')
@@ -108,7 +111,8 @@ Object.assign(paths,{
 const card=(...x)=>'<div class="card">'+x.join('')+'</div>'
 const row=(a,b='')=>'<div class="row">'+a+b+'</div>'
 const tip=t=>'<div class="tip">'+friendPortrait()+'<span>'+t+'</span></div>'
-const details=(name,...body)=>'<details><summary>'+name+'</summary>'+body.join('')+'</details>'
+const disclosure=(open,name,...body)=>'<details'+(open?' open':'')+'><summary>'+name+'</summary>'+body.join('')+'</details>'
+const details=(name,...body)=>disclosure(false,name,...body)
 const group=(...x)=>'<div class="group">'+x.join('')+'</div>'
 const hero=(pic,caption,title,body,cls='')=>`<div class="hero ${cls}">${img(pic,'showcase')}<div>${small(caption)}<h2>${title}</h2>${body}</div></div>`
 const cameo=i=>`<i class="cameo" style="background-image:url('${asset('villagers')}');background-position:${(i%4)*100/3}% ${i>=4?100:0}%"></i>`
@@ -132,7 +136,7 @@ function picker(n,max=30,unit='ящ.'){
 const shelfNames=['Молоко','Клубника','Актимуно','Десерт','Сливки','Кефир','Сметана','Творог','Ряженка','Актуаль','Персик','Вишня']
 const shelfPack=i=>img('p'+i,'')+'<strong class="pack-name">'+safe(shelfNames[i]||pr(i).name)+'</strong>'
 function shelf(ids,p,action,locked=false){
- return '<div class="shelf inventory">'+ids.map(i=>btn(action+':'+i,shelfPack(i)+(locked&&!s.recipes.includes(i)?'<span>'+icon('lock')+'</span>':D.stock(s,i)?'<span>'+D.stock(s,i)+'</span>':''),'product '+(p===i?'selected ':'')+(!s.recipes.includes(i)?'closed':''),false,pr(i).name+' · '+pr(i).brand)).join('')+'</div>'
+ return '<div class="shelf inventory">'+ids.map(i=>btn(action+':'+i,shelfPack(i)+(locked&&!s.recipes.includes(i)?'<span>'+icon('lock')+'</span>':D.stock(s,i)?'<span>'+D.stock(s,i)+'</span>':''),'product '+(p===i?'selected ':'')+(!s.recipes.includes(i)?'closed':''),false,pr(i).name+', '+pr(i).brand)).join('')+'</div>'
 }
 const fieldInput=(id,label,value,len=28)=>`<label>${label}<input type="text" autocomplete="off" id="${id}" value="${escapeValue(value)}" data-name-limit="${len}" maxlength="256" placeholder="${safe(value)}"></label>`
 const pictureCow=(c,state='idle',className='')=>`<canvas class="portrait-cow ${className}" data-cow="${c.id}" data-breed="${c.breed}" data-coat="${c.coat}" data-state="${state}" aria-hidden="true"></canvas>`
@@ -234,7 +238,7 @@ function speechButton(){
  return Object.hasOwn(AnyaLines,key)?btn('speak:'+key,icon('sound'),'voice-control',false,D.adult(s)&&['mini','workshop','kitchen'].includes(view.id)?'Послушать инструкцию Ани':'Послушать Аню'):''
 }
 function sheet(title,pic,body,buttons='',caption=''){
- return `<div class="head">${historyStack.length?btn('back',icon('back'),'plain',false,'Назад'):''}${pic?img(pic,'headpic'):''}<div class="flex"><h1 id="title">${title}</h1>${caption?small(caption):''}<small id="voiceStatus" role="status" hidden></small></div>${speechButton()}${closeSign()}</div><div class="content">${coachCard(view.id)}${body}${voiceDetails()}</div>${buttons?'<div class="bar">'+buttons+'</div>':''}`
+ return `<div class="head">${historyStack.length?btn('back',icon('back'),'plain',false,'Назад'):''}${pic?img(pic,'headpic'):''}<div class="flex"><h1 id="title">${title}</h1>${caption?small(caption):''}<small id="voiceStatus" role="status" hidden></small></div>${speechButton()}${closeSign()}</div><div class="content">${voiceDetails()}${coachCard(view.id)}${body}</div>${buttons?'<div class="bar">'+buttons+'</div>':''}`
 }
 let focusReturn=null
 function render(keep=false){
@@ -316,7 +320,7 @@ function success(ok,message,pic='star',where='',floating=''){
 function jobLink(){
  const target=s.jobs[0],build=s.building
  if(!target&&!build)return ''
- const j=build&&(!target||target.end>build.end)?{title:'Строим · '+D.buildings[build.id].name,...build}:target
+ const j=build&&(!target||target.end>build.end)?{title:'Строим '+D.buildings[build.id].name,...build}:target
  return line(j.type?'truck':'tools',safe(j.title),j.type?'В пути или на линии':'Стройка','logistics',flag(eta(j.end)))
 }
 

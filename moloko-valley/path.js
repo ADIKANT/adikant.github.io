@@ -70,7 +70,7 @@ function growthTip(){
 function nextChapter(){
  if(s.day<2)return ''
  const steps=development(),q=steps.find(x=>x.ready)||steps.find(x=>!x.done)
- return line(q?.pic||'trophy','Планы фермы',q?q.title+' · '+(q.ready?'можно начать':q.why||'осталось накопить '+rub(q.gap)):'Вы освоили все основные постройки','roadmap',flag('Цели'))
+ return line(q?.pic||'trophy','Планы фермы',q?q.title+', '+(q.ready?'можно начать':q.why||'осталось накопить '+rub(q.gap)):'Вы освоили все основные постройки','roadmap',flag('Цели'))
 }
 function roadmap(){
  const list=development()
@@ -83,7 +83,7 @@ function roadmap(){
    small('Я бы оставила около '+rub(target.reserve)+' на корм, содержание фермы и следующие заказы. Решение за вами.')):
    rest.length?tip('Пока можно заняться заказами. Деньги за них помогут расширить хозяйство.'):hero('trophy','Мастера долины','Основные цели достигнуты!',small('Пора побороться за кубок или помочь соседям с общей стройкой.')))+
   (rest.length?'<h3>Следующие цели</h3>'+rest.filter(q=>q!==target).slice(0,4).map(rowItem).join(''):'')+
-  (done.length?details('Уже получилось · '+done.length,...done.map(q=>line(q.pic,q.title,'Готово','',icon('check')))):'')+
+  (done.length?details('Уже получилось, '+done.length,...done.map(q=>line(q.pic,q.title,'Готово','',icon('check')))):'')+
   (s.day>=15?villageDoor():'')+tastingDoor()+line('lab','Рецепты и технологии','Открыто '+s.recipes.length+' из '+D.products.length,'lab'),
   btn('upgrades','Стройка')+mainBtn(target?.action||(!rest.length&&s.league?'cup':'orders'),target?(target.from?'К породам':'Посмотреть цену'):!rest.length&&s.league?'К кубку':'К заказам'),
   'Выбирайте, что интересно вам')
@@ -115,12 +115,12 @@ function followed(){
 function orderTask(o){
  const c=D.cover(s,o),title=stores(o.store).name,a=D.delivery(s,o)
  const go=(text,action,site='orders')=>({title:text,action,site,i:4,training:false,focus:title})
- if(!a.why)return go('Отправить · '+plural(o.q),'orderRoute:'+o.id+':'+a.route)
+ if(!a.why)return go('Отправить '+plural(o.q),'orderRoute:'+o.id+':'+a.route)
  if(!a.short)return go('Проверить дорогу','order:'+o.id)
- if(!c.missing)return c.at>=s.day*840?go('Ждем до утра','end'):go('Ждем ящики · '+eta(c.at),'fast','factory')
+ if(!c.missing)return c.at>=s.day*840?go('Ждем до утра','end'):go('Ждем ящики, '+eta(c.at),'fast','factory')
  const q=D.plan(s,o.p,c.missing),grade=D.standard(o)
  const best=q.quality<grade?D.plan(s,o.p,c.missing,true):q
- if(!best.why&&best.quality>=grade)return go('Выпустить · '+plural(c.missing),'cookFor:'+o.id,'factory')
+ if(!best.why&&best.quality>=grade)return go('Выпустить '+plural(c.missing),'cookFor:'+o.id,'factory')
  if(best.reason==='raw'){
   if(milkReady()&&D.nextAt(s)<s.day*840)return go('Молоко в пути','fast','farm')
   const cow=D.unmilked(s)[0]
@@ -144,7 +144,7 @@ function promiseReserve(p,release=false,fair=false){
  if(!held)return ''
  const claims=D.promises(s,p).filter(q=>q.ready)
  const names=[...new Set(claims.map(r=>stores(r.o.store).name))].join(', ')
- return '<aside class="keep-stock'+(release?' warning':'')+'">'+row('<b>'+(release?'В продаже и резерв':'Отложено · '+plural(held))+'</b>',link('orders','К заказам'))+
+ return '<aside class="keep-stock'+(release?' warning':'')+'">'+row('<b>'+(release?'В продаже и резерв':'Отложено, '+plural(held))+'</b>',link('orders','К заказам'))+
   small((release?'Если продать обещанные ящики, их придется выпустить снова. Возможен штраф. ':'Эти ящики оставим для поставок. ')+names+'.')+
   (release?'<div data-reserve-warning>'+riskText(D.previewUse(s,fair?'fair':'spot',fair?[p,view.n||1,true]:[p,view.markup||0,true])?.risks||[])+'</div>':'')+
   btn('freeStock',release?'Снова отложить':'Включить резерв в продажу','quiet')+'</aside>'
@@ -154,7 +154,7 @@ function promisedDoor(){
  if(!promises.length)return ''
  const placed=D.sum(promises,r=>r.ready),working=D.sum(promises,r=>r.queued),left=D.sum(promises,r=>r.left)
  const caption=(placed?'На складе '+placed+'. ':'')+(working?'В работе '+working+'. ':'')+(left?'Осталось сделать '+plural(left)+' из '+D.rawHold(s)+' л молока.':'Все обещанные ящики учтены.')
- return line('truck','Для магазинов · '+plural(placed+working+left),caption,'orders',flag('Проверить'))
+ return line('truck','Для магазинов, '+plural(placed+working+left),caption,'orders',flag('Проверить'))
 }
 function orderCover(o,c,a){
  const ready=Math.min(c.ready,o.q),wait=Math.min(o.q-ready,c.waiting),need=Math.max(0,c.litres-D.raw(s))
@@ -210,14 +210,14 @@ function cupTip(){
     s.orders.some(o=>o.accepted)||s.today.minutes>680||s.today.spot.includes(l.p)||D.unmilked(s).length)return
  if(!playingCup()&&![2,5].includes(s.day-l.start))return
  if(!D.stock(s,l.p)&&(D.raw(s)<Math.max(D.shift(s).milk,D.rawHold(s))+pr(l.p).raw||!D.plan(s,l.p).max))return
- return optionalStep('Кубок · '+pr(l.p).name,'cupPlan','orders','cup')
+ return optionalStep('Кубок, '+pr(l.p).name,'cupPlan','orders','cup')
 }
 function cupChase(){
  const board=D.standings(s,true),leader=Math.max(...board.sold.slice(1))
  const rival=D.rivals[board.sold.indexOf(leader,1)-1]
  const ours=board.sold[0]
  const gap=ours>leader?'Впереди на '+plural(ours-leader):ours===leader?'Равный счет':'До обгона '+plural(board.need)
- return card(row('<b>Сейчас · '+gap+'</b>',flag('До дня '+s.league.until,'yellow')),
+ return card(row('<b>Сейчас, '+gap+'</b>',flag('До дня '+s.league.until,'yellow')),
   '<div class="chase">'+[[ours,img('barn','cameo'),'Моя ферма'],[leader,cameo(rival.id+4),rival.name]].map(([n,art,t])=>
   '<div>'+art+'<div><b>'+t+'</b>'+track(100*n/Math.max(1,ours,leader))+'</div><b>'+n+'</b></div>').join('')+'</div>',
   small('На счет идут доставленные ящики. Соседи закончат продажи вечером.'))
@@ -225,7 +225,7 @@ function cupChase(){
 function cupDoor(){
  const l=s.league
  if(!l||s.replay?.week===l.start)return ''
- return line('market','Куда отвезти товар недели?',pr(l.p).name+' · сравните опт и ярмарку, пока идут торги.','cupPlan',flag('Сравнить'))
+ return line('market','Куда отвезти товар недели?',pr(l.p).name+', сравните опт и ярмарку, пока идут торги.','cupPlan',flag('Сравнить'))
 }
 function cupPlan({pick=0,instant=false,receipt}){
  const l=s.league
@@ -234,17 +234,17 @@ function cupPlan({pick=0,instant=false,receipt}){
  const label=a=>a.key==='fair'?'Ярмарка':a.key==='spot'?'Опт':'Ярмарка и опт'
  const title='Продажи на кубок',pic='p'+p
  const remind=playingCup()
- const reminder=btn('watchCup',icon(remind?'check':'star')+(remind?'Напоминать до финала · да':'Напоминать до финала'),'quiet cup-watch'+(remind?' selected':''))
- const header=(receipt?'<div class="delivery-receipt" role="status">'+img('truck')+'<span><b>'+safe(receipt.title)+'</b>'+small(safe(receipt.detail))+'</span></div>':'')+line(pic,article(p),plural(D.stock(s,p))+' на складе · '+D.raw(s)+' л в танке','market:'+p,flag('Цены'))
+ const reminder=btn('watchCup',icon(remind?'check':'star')+(remind?'Напоминать до финала, да':'Напоминать до финала'),'quiet cup-watch'+(remind?' selected':''))
+ const header=(receipt?'<div class="delivery-receipt" role="status">'+img('truck')+'<span><b>'+safe(receipt.title)+'</b>'+small(safe(receipt.detail))+'</span></div>':'')+line(pic,article(p),plural(D.stock(s,p))+' на складе, '+D.raw(s)+' л в танке','market:'+p,flag('Цены'))
  const a=choices[pick]||choices[0]
  view.cupTicket=JSON.stringify(a||null)
  if(offer.delivery){
   const {o,until,out,moves}=offer.delivery
   const discl=moves.some(m=>m.action==='buy')?'С закупками':'Свои запасы'
   return sheet(title,pic,header+
-   card(row('<b>Сначала в магазин</b>',flag('На сегодня · '+offer.count,'yellow')),
-    line('p'+o.p,stores(o.store).name+' · '+plural(o.q),pr(o.p).name,'order:'+o.id,flag(eta(until))),
-    count(discl+' · расходы',rub(out)),
+   card(row('<b>Сначала в магазин</b>',flag('На сегодня, '+offer.count,'yellow')),
+    line('p'+o.p,stores(o.store).name+', '+plural(o.q),pr(o.p).name,'order:'+o.id,flag(eta(until))),
+    count(discl+', расходы',rub(out)),
     small('Проверим один обязательный заказ. После рейса вернемся к кубку и пересчитаем остатки.'))+
    pursuitNotice(p)+cupChase()+reminder,
    btn('planner','Все заявки')+mainBtn('reviewPlan:1:'+o.id,'Проверить рейс'))
@@ -253,7 +253,7 @@ function cupPlan({pick=0,instant=false,receipt}){
  const max=Math.max(...choices.map(x=>x.sold))
  const cards=choices.map((q,i)=>{
   const name=label(q),lead=choices.length>1?(i===0?'Больше прибыли':q.sold===max&&choices[0].sold<max?'Больше очков':q.litres<choices[0].litres?'Меньше молока':''):''
-  const body='<span><b>'+name+'</b>'+small((lead?lead+' · ':'')+(q.n?q.litres+' л':'со склада'))+'</span><span><b>'+plural(q.sold)+'</b>'+small('+'+rub(q.net))+'</span>'
+  const body='<span><b>'+name+'</b>'+small((lead?lead+', ':'')+(q.n?q.litres+' л':'со склада'))+'</span><span><b>'+plural(q.sold)+'</b>'+small('+'+rub(q.net))+'</span>'
   return btn('cupRoute:'+i,body,'chase-option'+(a===q?' chosen':''),false,(a===q?'Выбрано. ':'')+name+', '+plural(q.sold)+', прибыль '+rub(q.net))
  }).join('')
  const q=a.pace[0],leader=Math.max(...a.pace.slice(1)),rank=1+a.pace.filter(x=>x>q).length
@@ -265,13 +265,13 @@ function cupPlan({pick=0,instant=false,receipt}){
   card(row('<b>'+label(a)+'</b>',flag(eta(a.until))),
    a.n?small('Выпустим '+plural(a.n)+(a.select?' отборного качества':'')+' из '+a.litres+' л. В танке останется '+(D.raw(s)-a.litres)+' л.'):small('Все уже на складе. Розлив не понадобится.'),
    a.held?small('Из этой партии отложим для магазинов '+plural(a.held)+'. Остальное продадим сегодня.'):'',
-   a.fair?count('Ярмарка · '+plural(a.fair),rub(a.fairUnit)+' за ящик'):'',
-   a.wholesale?count('Опт · '+plural(a.wholesale),rub(a.unit)+' за ящик'):'',
+   a.fair?count('Ярмарка, '+plural(a.fair),rub(a.fairUnit)+' за ящик'):'',
+   a.wholesale?count('Опт, '+plural(a.wholesale),rub(a.unit)+' за ящик'):'',
    count('Потратим на розлив и место',rub(a.price+a.fee)),
    count('Получим от покупателей',rub(a.value)),
    count('В кассе после продажи',rub(a.cash)),
    count('Прогноз к вечеру',rank+' место'),
-   small('У нас будет '+plural(q)+', у фермы «'+rival.name+'» — '+leader+'. '+next+', если больше ничего не продавать.'),
+   small('У нас будет '+plural(q)+', у фермы "'+rival.name+'" будет '+leader+'. '+next+', если больше ничего не продавать.'),
    tabs([['pace:0','На карте'],['pace:1','Сразу к итогу']],'pace:'+Number(instant)),
    small(instant?'Розлив и торги пройдут сразу после подтверждения.':'За работой можно следить на карте. Нажмите на грузовик у задания, чтобы остановить план.'))+
   pursuitNotice(p)+cupChase()+reminder+
@@ -281,7 +281,7 @@ function cupPlan({pick=0,instant=false,receipt}){
     small('Для расчета прибыли вычитаем из выручки себестоимость проданных ящиков и плату за место. Деньги за часть сырья вы уже отдали раньше.'),
     small('Ящики и молоко для принятых заказов оставляем. Без новых закупок.'),
     ...a.moves.map(stepRows)),
-  btn('cup','В лигу')+mainBtn('sellCup','Продать · '+plural(a.sold)),pr(p).name+' · до дня '+l.until)
+  btn('cup','В лигу')+mainBtn('sellCup','Продать '+plural(a.sold)),pr(p).name+' до дня '+l.until)
 }
 function runCup(){
  if(view.id!=='cupPlan'||journey)return
@@ -297,6 +297,6 @@ function pursuitNotice(p){
  if(!push||p!==push.p)return ''
  const a=s.rivals[push.foe],name=D.rivals[push.foe].name
  const stock=a.stock[p]?'Предлагают '+plural(a.stock[p])+' по '+rub(Math.round(a.rates[p]*D.quote(s,p)))+'.':'Сегодня все распродано.'
- return card(person(4+a.id,name,'Борьба за кубок · до дня '+push.until,flag('Акция','yellow')),
+ return card(person(4+a.id,name,'Борьба за кубок до дня '+push.until,flag('Акция','yellow')),
   small('После вашего успеха в лиге соседи отвели больше места на линии под товар недели и дали скидку до '+push.discount+'%. '+stock))
 }

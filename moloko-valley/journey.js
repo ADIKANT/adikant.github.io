@@ -535,7 +535,7 @@ function mount(host,o){
  const doc=host.ownerDocument,win=doc.defaultView
  const canvas=doc.createElement('canvas'),g=canvas.getContext('2d')
  canvas.setAttribute('role','img')
- canvas.setAttribute('aria-label',o.label||(o.cow?'Прогулка · '+o.cow.name:o.origin+' → '+o.destination))
+ canvas.setAttribute('aria-label',o.label||(o.cow?'На прогулке '+o.cow.name:o.origin+' → '+o.destination))
  host.append(canvas)
  const v=session={doc,win,canvas,image:new win.Image(),ready:false,frame:0,time:0,stamp:0,
   wheel:null,driven:0,start:o.progress,from:o.progress,display:o.preview&&!o.reduce&&!o.hold?o.from??0:o.progress,lerp:1,opts:o,onscreen:true}

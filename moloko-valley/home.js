@@ -4,7 +4,7 @@ const vault=FarmStore.create(window,demo,message=>{
  if(changingFarm&&['changeMode','restore'].includes(view.id))view.saveProblem=message
  else toast(message,'journal',true)
 },i=>updateSaveIndicator(i))
-const versionLabel='Версия 3.10.4'
+const versionLabel='Версия 3.11.0'
 let lastOpened=-1
 let audioOn=true,ambienceOn=true,coverOverride=null
 const newest=()=>vault.records[lastOpened]?.state?lastOpened:vault.records.map((v,i)=>[i,v?.at||0]).filter(([i])=>vault.records[i]?.state).sort((a,b)=>b[1]-a[1])[0]?.[0]??-1
@@ -15,7 +15,7 @@ function cover(){
  const greeting=audioOn?btn('speak:startMenu',img('guide','friend')+'<i>'+icon('sound')+'</i>','glass greet',false,'Послушать Аню'):''
  $('#coverVoice').hidden=true
  $('#coverTools').innerHTML=greeting+btn('audio',icon(audioOn?'sound':'muted'),'glass',false,audioOn?'Выключить звук':'Включить звук')+btn('about',icon('info'),'glass',false,'Об игре')
- $('#startButtons').innerHTML=(farm?btn('enter:'+last,icon('play')+'<span class="resume-label">Продолжить'+small('<span>'+safe(farm.name)+'</span> · День '+farm.day)+'</span>','sun-btn',false,'Продолжить · '+safe(farm.name)+' · День '+farm.day):'')+
+ $('#startButtons').innerHTML=(farm?btn('enter:'+last,icon('play')+'<span class="resume-label">Продолжить'+small('<span>'+safe(farm.name)+'</span>, день '+farm.day)+'</span>','sun-btn',false,'Продолжить. '+safe(farm.name)+', день '+farm.day):'')+
  btn('newgame',icon(farm?'plus':'play')+'Новая ферма',farm?'cream-btn':'sun-btn')+
  btn('slots',icon('save')+'Мои хозяйства'+(storeWarning?'<strong class="storage-alert" aria-label="Есть сообщение о сохранении">!</strong>':''),farm?'under-btn':'cream-btn')
  $('#coverInfo').innerHTML=btn('about','Об игре','info-foot')+(demo?'<span>Демоверсия</span>':'')
@@ -65,7 +65,7 @@ function about(){
   strip('pasture')+'<h2>От первой коровы до своего завода</h2><p>Ухаживайте за стадом, создавайте новые вкусы и везите свежие продукты в магазины. У каждого покупателя свои привычки, а у каждой коровы свой характер.</p>'+
   tip('Я Аня, ваша соседка. Помогу обустроить ферму и выполнить первый заказ.')+
   btn('replayIntro',icon('play')+' Путь молока')+small('Неофициальная игра по мотивам брендов "Логики молока". Персонажи, цены, поставщики и условия договоров вымышлены. Хозяйства хранятся в этом браузере. '+versionLabel+'.'),
-  btn('river','Испытание «Ливень»')+mainBtn('close','Понятно'))
+  btn('river','Испытание "Ливень"')+mainBtn('close','Понятно'))
 }
 function slots({replaceMode}){
  const mode=replaceMode||''
@@ -75,16 +75,16 @@ function slots({replaceMode}){
   if(item?.diverged)return branchList(i)
   if(item?.broken)return card(note('Хозяйство № '+(i+1)+' не удалось прочитать. Исходные данные защищены от замены.','warn'),vault.damaged[i]?btn('salvage:'+i,'Скачать исходные данные'):'')
   if(!v)return line('shed','Здесь будет ваша ферма','Хозяйство '+(i+1),mode==='import'?'restore:'+i:'newgame:'+i,flag(mode==='import'?'Выбрать':'Создать'))
-  const desc=(vault.status(i).dirty&&vault.blocked(i)?'Только в памяти вкладки · ':'')+playName(v)+' · День '+v.day+' · '+(v.booklet?plural(D.sum(v.booklet.delivered,n=>n),'доставка','доставки','доставок'):plural(v.cows.length,'корова','коровы','коров')+' · '+rub(v.cash))
-  return card(`<div class="slot">${pictureCow({...v.cows[0],id:-1})}<div class="flex">${small('Хозяйство '+(i+1)+(i===currentSlot?' · Открыто':''))}<h2>${safe(v.name)}</h2>${small(desc)}</div></div>`,
+  const desc=(vault.status(i).dirty&&vault.blocked(i)?'Только в памяти вкладки, ':'')+playName(v)+', день '+v.day+', '+(v.booklet?plural(D.sum(v.booklet.delivered,n=>n),'доставка','доставки','доставок'):plural(v.cows.length,'корова','коровы','коров')+', '+rub(v.cash))
+  return card(`<div class="slot">${pictureCow({...v.cows[0],id:-1})}<div class="flex">${small('Хозяйство '+(i+1)+(i===currentSlot?', Открыто':''))}<h2>${safe(v.name)}</h2>${small(desc)}</div></div>`,
    !mode?recoveryTools(i)+(v.booklet?'':details('Где остановились',small(sessionSummary(v)))):'',
    !mode&&item.returnPoint?group(link('returnPoint:'+i,'До смены режима, день '+item.returnPoint.day),link('checkpoint:'+i+':returnPoint','Скачать до смены режима')):'',
    !mode?branchList(i):'',
    mode?btn(mode==='import'?'restore:'+i:'newgame:'+i,'Заменить это хозяйство','',vault.blocked(i)):group(mainBtn('enter:'+i,i===currentSlot?'К игре':'Продолжить'),btn('download:'+i,icon('save'),'plain',vault.status(i).reason==='invalid','Скачать ферму № '+(i+1)+' без резервов')),
-   !mode&&vault.originals[i]?row(link('original:'+i,'До обновления · день '+vault.originals[i].day),link('oldfile:'+i,'Скачать копию')):'',
+   !mode&&vault.originals[i]?row(link('original:'+i,'До обновления, день '+vault.originals[i].day),link('oldfile:'+i,'Скачать копию')):'',
    !mode&&vault.damaged[i]?link('salvage:'+i,'Скачать данные до восстановления'):'',
    !mode?row(vault.status(i).reason==='invalid'?'':link('textFarm:'+i,'Текст копии'),link('newgame:'+i,'Начать заново')):'',!mode&&item.backup?group(link('backup:'+i,'Вернуть день '+item.backup.day),link('checkpoint:'+i+':backup','Скачать резерв за день '+item.backup.day)):'')
- }).join('')+(!mode?btn('textFarm','Вставить текст сохранения')+line('trophy','Испытание «Реванш»','Вернуть «Черемуху» на пьедестал','cherry',flag('День 22','yellow'))+line('truck','Испытание «Ливень»','Попробовать развитую ферму','river',flag('День '+RiverFarm().day)):'')+small((vault.failed?'Скачивайте копию перед выходом. ':demo?'Демоверсия сохраняется только в этой вкладке. ':'Прогресс сохраняется после каждого действия. ')+'Файл и текст переносят текущую ферму без резервов и истории повторов. Резерв и точку до смены режима можно скачать отдельно.'),
+ }).join('')+(!mode?btn('textFarm','Вставить текст сохранения')+line('trophy','Испытание "Реванш"','Вернуть "Черемуху" на пьедестал','cherry',flag('День 22','yellow'))+line('truck','Испытание "Ливень"','Попробовать развитую ферму','river',flag('День '+RiverFarm().day)):'')+small((vault.failed?'Скачивайте копию перед выходом. ':demo?'Демоверсия сохраняется только в этой вкладке. ':'Прогресс сохраняется после каждого действия. ')+'Файл и текст переносят текущую ферму без резервов и истории повторов. Резерв и точку до смены режима можно скачать отдельно.'),
  mode?btn('back','Отмена'):btn('import',icon('save')+'Загрузить файл')+(s&&vault.status(currentSlot).reason!=='invalid'?btn('download:'+currentSlot,'Скачать ферму без резервов'):''))
 }
 function confirmSlot({slot}){
@@ -100,7 +100,7 @@ function startOrConfirm(slot,farm){
 }
 function restore({slot,creating,saveProblem}){
  const a=pendingFarm,b=vault.records[slot]?.state
- return sheet(creating?'Начать новую ферму?':'Восстановить хозяйство','journal',hero('shed','День '+a.day+', '+playName(a),safe(a.name),plural(a.cows.length,'корова','коровы','коров')+' · '+rub(a.cash))+
+ return sheet(creating?'Начать новую ферму?':'Восстановить хозяйство','journal',hero('shed','День '+a.day+', '+playName(a),safe(a.name),plural(a.cows.length,'корова','коровы','коров')+', '+rub(a.cash))+
  (vault.blocked(slot)?recoveryTools(slot):saveProblem?note(safe(saveProblem),'warn'):'')+
  (b?note('Место № '+(slot+1)+'. Ферма '+farmLabel(b)+' станет резервной копией. Предыдущий резерв и точка возврата этого места будут заменены.','warn')+link('download:'+slot,'Скачать прежнюю ферму'):note('Сохранение займет место № '+(slot+1)+'. Остальные фермы не изменятся.')),
  btn('back','Отмена')+mainBtn('apply:'+slot,creating?'Заменить и начать':'Восстановить',vault.blocked(slot)))
@@ -134,19 +134,19 @@ function setup(){
  warmIcons()
  return sheet('Ваш участок','shed','<div class="strip new-plot" style="background-image:url('+asset('land-spring')+'),url('+asset('land-spring-quick')+')"><div class="plot-preview">'+img('shelter-small','')+'</div></div>'+
  fieldInput('farmname','Как назовем ферму?',draft.name)+startChoices()+tip('Добро пожаловать! Я привезла доски и корм. Давайте поставим коровник на два места и выберем первую буренку.')+
- metrics(['На старте','2 400 ₽'],['Сено','80 кг'],['Стройка','В подарок']),mainBtn('firstBarn',draft.play==='junior'?showPicture('shed','Поставить коровник'):'Поставить коровник'),'Новая ферма · 1 из 2')
+ metrics(['На старте','2 400 ₽'],['Сено','80 кг'],['Стройка','В подарок']),mainBtn('firstBarn',draft.play==='junior'?showPicture('shed','Поставить коровник'):'Поставить коровник'),'Шаг 1 из 2')
 }
 function chooseBreed(b,coat,available,prefix){
  const r=D.breeds[b],c=makePortrait(b,coat)
  return `<div class="cow-window" style="background-image:url('${asset('barn-small')}'),url('${asset('land-spring-quick')}')">${pictureCow(c)}${btn('coat','Сменить окрас','coat')}</div>`+
   '<div class="breed-list">'+available.map(i=>btn(prefix+':'+i,pictureCow(makePortrait(i,coat))+'<b>'+D.breeds[i].name+'</b>','breed '+(i===b?'chosen':''))).join('')+'</div>'+
-   '<p class="breed-info">'+r.about+' '+breedAdvice(b)+'</p>'+metrics(['Удой',r.yieldL+' л'],['Жирность',num(r.fat)+'%'],['Корм',r.feed+' кг'])
+   '<p class="breed-info">'+breedAdvice(b)+'</p>'+candidateTaste(b,{seed:draft.seed,cows:[],nextCow:1})+metrics(['Удой',r.yieldL+' л'],['Жирность',num(r.fat)+'%'],['Корм',r.feed+' кг'])
 }
 function firstCow(){
  if(draft.play==='junior')previewArt('stickers')
  return sheet('Кто поселится на ферме?','cow',chooseBreed(draft.breed,draft.coat,[0,1,2],'choose')+
  nicknameInput(draft.cow)+(draft.play==='junior'?details('Моя ферма',fieldInput('farmname','Как назовем ферму?',draft.name),small('Коровник в подарок. Уже есть 80 кг сена и 2 400 ₽.')):''),
- mainBtn('startFarm',draft.play==='junior'?icon('heart')+' Заселить бесплатно':'Заселить бесплатно'),draft.play==='junior'?'Коровник в подарок':'Новая ферма, шаг 2 из 2')
+ mainBtn('startFarm',draft.play==='junior'?icon('heart')+' Заселить бесплатно':'Заселить бесплатно'),draft.play==='junior'?'Коровник в подарок':'Шаг 2 из 2')
 }
 // Snapshot the live clock even between the half-hour autosaves. Both
 // export paths use the same round-trip check as a file import.
@@ -222,7 +222,7 @@ function enterFarm(i,initial=null,replace=false,creating=false){
  }
  hud();Valley.reset();if(initial||audioChanged)persist(replace);updateSaveIndicator();sound('new');GameAudio.environment()
  if(s.pathsBook?.run)return resumePath()
- if(creating)toast('Ваша ферма «'+s.name+'»!','shed')
+ if(creating)toast('Ваша ферма "'+s.name+'"!','shed')
  else if(s.migrated&&!s.tips.includes('legacy')){s.tips.push('legacy');show('legacy');persist()}
  else if(s.story?.chosen===null)show('event')
  else if(!initial)toast('С возвращением! '+guideStep().title+'. Сводка в профиле фермы.','shed')
@@ -237,7 +237,7 @@ function leaveFarm(){
 function textFarm({slot}){
  const snapshot=Number.isInteger(slot)?portableFarm(slot):null,source=snapshot?.farm
  return sheet(source?'Текст копии':'Перенос фермы','journal',
-  (source?line('shed',safe(source.name),'День '+source.day+' · '+rub(source.cash))+small('Текст переносит текущую ферму без резервов. На другом устройстве откройте "Мои хозяйства" и выберите "Вставить текст сохранения".'):
+  (source?line('shed',safe(source.name),'День '+source.day+', '+rub(source.cash))+small('Текст переносит текущую ферму без резервов. На другом устройстве откройте "Мои хозяйства" и выберите "Вставить текст сохранения".'):
    small('Вставьте сюда текст сохранения целиком. После проверки можно будет выбрать место для фермы.'))+
   '<textarea id="farmText" dir="ltr" aria-label="Текст сохранения" maxlength="2000000" autocomplete="off" autocorrect="off" spellcheck="false" '+(source?'readonly':'')+'>'+escapeValue(snapshot?.data||'')+'</textarea>',
   btn('back','Назад')+(source?mainBtn('copyText','Скопировать'):mainBtn('readText','Проверить')))
@@ -248,7 +248,7 @@ async function copyFarmText(){
  try{
   await window.navigator.clipboard.writeText(input.value)
   if(view.id==='textFarm')toast('Текст сохранения скопирован.','journal')
- }catch{if(view.id==='textFarm')toast('Текст выделен. Выберите «Копировать» в меню устройства.','journal')}
+ }catch{if(view.id==='textFarm')toast('Текст выделен. Выберите "Копировать" в меню устройства.','journal')}
 }
 function readFarmText(){
  try{

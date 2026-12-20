@@ -250,9 +250,15 @@ function freshRhythm(m,rng){
  return recover(0)?flex:first
 }
 function breakfast(m,c,rng){
-  const fav=m.fav=clamp(int(m.cow.favorite),0,2)
-  // The cow remembers her favourite. Only the order and the tray change per serving.
-  const side=1+rng(2),turn=int(c.day)+int(c.seed)+int(m.cow.id)
+  const fav=m.fav=clamp(int(m.cow.favorite),0,names.length-1)
+  const history=m.cow.breakfastLog||[],last=history.at(-1),recent=history.slice(-4)
+  m.requested=Number.isInteger(c.requested)&&names[c.requested]?c.requested:fav
+  const lastSeen=n=>history.map(a=>a.answer).lastIndexOf(n)
+  const variety=shuffle(names.map((_,i)=>i),rng).sort((a,b)=>lastSeen(a)-lastSeen(b))
+  // Three large targets on a small phone. Always offer the favourite, the
+  // current wish and a less familiar food. The first round teaches hay.
+  const basket=[...new Set([fav,...(c.quickFeed&&c.adult&&!c.intro?[m.requested]:[0]),...variety])].slice(0,3).sort((a,b)=>a-b)
+  const side=basket[1+rng(2)],turn=int(c.day)+int(c.seed)+int(m.cow.id)
   const duo=fav===0?[0,side]:[0,fav]
   if(turn%2)duo.reverse()
   // Shuffle complete decks of unique sequences, per cow. Across a
@@ -272,13 +278,12 @@ function breakfast(m,c,rng){
    if(cycle&&batch[0]===deck(cycle-1).at(-1)) [batch[0],batch[1]]=[batch[1],batch[0]]
    return batch[day%batch.length]
   }
-  m.recipes=[duo,daily([0,1,2],'side'),daily([0,1,2,fav],'treat')]
-  m.trays=[daily([0,1,2],'tray'),shuffle([0,1,2],rng),shuffle([0,1,2],rng)]
+  m.recipes=[duo,daily(basket,'side'),daily([...basket,fav],'treat')]
+  m.trays=[daily(basket,'tray'),shuffle(basket,rng),shuffle(basket,rng)]
   for(let i=1;i<m.trays.length;i++)if(m.trays[i].join()===m.trays[i-1].join())m.trays[i].push(m.trays[i].shift())
   if(c.intro)m.recipes.pop()
   else if(c.quickFeed)m.recipes=m.recipes.slice(-1)
   m.trays.length=m.recipes.length
-  m.requested=Number.isInteger(c.requested)?c.requested:fav
   m.recall=!!(c.quickFeed&&c.adult&&!c.intro)
   if(!m.recall){
    m.task='heart'
@@ -288,18 +293,17 @@ function breakfast(m,c,rng){
    })
    return
   }
-  const history=m.cow.breakfastLog||[],last=history.at(-1),recent=history.slice(-4)
   // Two decisions on one tray. The first pair is given. Remember the
   // request, then complete the three food groups. The tray stays solvable
   // after a reload, even when the cow asks for the same treat as before.
-  if(c.expert&&turn%3===1&&last?.task!=='pair'){
+  if(c.expert&&last?.task!=='pair'&&(turn%3===1||history.length>=4&&!recent.some(a=>a.task==='pair'))&&last?.answer!==m.requested){
    const request=m.requested
-   for(const missing of shuffle([0,1,2].filter(v=>v!==request),rng)){
-    const rest=3-request-missing
+   for(const missing of shuffle(basket.filter(v=>v!==request),rng)){
+    const rest=basket.find(n=>n!==request&&n!==missing)
     for(const given of shuffle([[request,rest],[rest,request]],rng)){
      const want=given.concat([request,missing])
      if(want.join('')===last?.order)continue
-     const tray=shuffle(orders([0,1,2]),rng).find(t=>t.join('')!==last?.tray&&want.map(v=>t.indexOf(v)).join('')!==last?.gesture)
+     const tray=shuffle(orders(basket),rng).find(t=>t.join('')!==last?.tray&&want.map(v=>t.indexOf(v)).join('')!==last?.gesture)
      if(!tray)continue
      m.task='pair';m.recipes=[want];m.trays=[tray];m.heart=[2]
      m.pairs=shuffle([[request,missing],[rest,missing],[request,rest],[rest,rest]],rng)
@@ -308,31 +312,30 @@ function breakfast(m,c,rng){
     }
    }
   }
-  const foods=shuffle([0,1,2],rng),tasks=shuffle(['heart','wish','missing'],rng)
+  const foods=shuffle(basket,rng),tasks=shuffle(['heart','wish','missing'],rng)
   // A remembered request may be any of the three foods. The visible tray
   // never tells which one was on the card. Only a deduction has a missing kind.
-  const lastSeen=n=>history.map(a=>a.answer).lastIndexOf(n)
   const rare=foods.sort((a,b)=>lastSeen(a)-lastSeen(b))[0]
   const memory=history.filter(a=>a.task==='wish')
   const fresh=!memory.slice(-2).some(v=>v.answer===m.requested)
-  const overdue=history.length>=4&&!recent.some(a=>a.answer===rare)
+  const overdue=history.length>=5&&lastSeen(rare)<history.length-5
   const priority=k=>{
    const answer=k==='wish'?m.requested:k==='heart'?fav:rare
    const gap=history.length-1-history.map(a=>a.task).lastIndexOf(k)
-   return (overdue&&answer===rare?60:0)-(last?.task===k?26:0)+
-    (gap>=4?11:0)+(fresh&&k==='wish'&&history.length?7:0)-
-    (answer===last?.answer?6:0)-(history.at(-3)?.task===k?3:0)+
+   return (overdue&&answer===rare?54:0)-(last?.task===k?200:0)+
+    (gap>=4?32:0)+(fresh&&k==='wish'&&history.length?7:0)-
+    (answer===last?.answer?72:0)-(history.at(-2)?.task===k?5:0)+
     (!recent.some(a=>a.answer===answer)?3:0)
   }
   m.task=tasks.sort((a,b)=>priority(b)-priority(a))[0]
   const answer=m.task==='wish'?m.requested:m.task==='heart'?fav:rare
   const others=foods.filter(x=>x!==answer)
-  const visible=m.task==='missing'?[...others,others[rng(2)]]:[0,1,2]
+  const visible=m.task==='missing'?[...others,others[rng(2)]]:basket
   const options=shuffle(orders(visible),rng),slots=shuffle([0,1,2,3],rng)
   for(const slot of slots)for(const row of options){
    const want=row.slice();want.splice(slot,0,answer)
    if(want.join('')===last?.order)continue
-   const trays=shuffle(orders([0,1,2]),rng)
+   const trays=shuffle(orders(basket),rng)
    const pattern=tray=>want.map(v=>tray.indexOf(v)).join('')
    const tray=trays.find(v=>pattern(v)!==last?.gesture&&v.join('')!==last?.tray)
    if(!tray)continue
@@ -589,7 +592,7 @@ function deliveryQuestions(m,rng){
   if(hard&&!rate.loss&&d>=0){
    const premium=20+5*rng(5),fee=5*(1+rng(q===1?3:7)),net=premium*q-fee
    return numberTask('Учебная премия','Приняли '+q+' ящ. За каждый доплатят '+premium+' ₽. Проверка всей партии стоит '+fee+' ₽. На сколько вырастет прибыль?',net,'₽',fee,
-    'За '+q+' ящ. начислят '+(premium*q)+' ₽. Вычитаем '+fee+' ₽ один раз. В игре счет не меняется.')
+    'За '+q+' ящ. начислят '+(premium*q)+' ₽. Вычитаем '+fee+' ₽ один раз.')
   }
   if(d!==0)return numberTask('Приемка груза',label+'. При выезде '+(quality+rate.loss)+' б., в пути потеряем '+rate.loss+' б. Нужно '+needed+'. '+
    (d>0?'Сколько баллов останется сверх нормы?':'Сколько баллов не хватит?'),abs(d),'б.',1+rng(3),
@@ -612,7 +615,8 @@ function roadScore(m,step,i){
 
 // A scene owns a round until the first returned result. Only the farm can
 // commit that result. None of these seven rules depend on a browser.
-const names=['Сено','Морковь','Яблоко']
+const names=['Сено','Морковь','Яблоко','Груша','Тыква']
+const serve=i=>['сено','морковь','яблоко','грушу','тыкву'][i]
 const paths=['short','safe','fast']
 const formatter=new Intl.NumberFormat('ru-RU')
 const num=n=>formatter.format(n)
@@ -741,7 +745,7 @@ function input(m,key,value){
 // No world state, timeouts or economic RNG calls are used by the reducer.
 function press(m,action){
  const i=/^pick[0-8]$/.test(action)?Number(action.slice(4)):-1
- const pick=i>=0&&i<3
+ const pick=m.kind==='feed'?!!m.trays[m.scores.length]?.includes(i):i>=0&&i<3
  const confirm=action==='next',undo=action==='undo'
  const {scores,picks}=m,step=scores.length
  m.flash=action;m.fx=m.t;m.retry=''
@@ -754,7 +758,7 @@ function press(m,action){
     const chosen=Number(action.slice(-1))
     m.basket=chosen
     picks.splice(0,picks.length,...want.slice(0,2),...m.pairs[chosen])
-    m.feedback='Вы выбрали '+names[picks[2]].toLowerCase()+', затем '+names[picks[3]].toLowerCase()+'.'
+    m.feedback='Вы выбрали '+serve(picks[2])+', затем '+serve(picks[3])+'.'
     return
    }
    if(undo){m.basket=undefined;picks.length=0;m.feedback=''}
@@ -777,8 +781,8 @@ function press(m,action){
    scores.push(100*count/size)
    if(scores.length===m.recipes.length){
     const x=m.mistake
-    const summary=x&&m.pairs?'Совпало '+x.count+' из 2. '+(x.index===0?'Просьба дня':'Недостающий корм')+' '+names[x.right].toLowerCase()+'. Вы выбрали '+names[x.given].toLowerCase()+'.':x?'Порция '+x.round+'. Совпало '+x.count+' из '+x.size+'. Место '+(x.index+1)+'. Нужно положить '+names[x.right].toLowerCase()+', вы выбрали '+names[x.given].toLowerCase()+'.':
-     m.c.quickFeed?'Все угощения на месте.':'Со следующего раза хватит одной порции.'
+    const summary=x&&m.pairs?'Совпало '+x.count+' из 2. '+(x.index===0?'Просьба дня':'Недостающий корм')+' '+names[x.right].toLowerCase()+'. Вы выбрали '+serve(x.given)+'.':x?'Порция '+x.round+'. Совпало '+x.count+' из '+x.size+'. Место '+(x.index+1)+'. Нужно положить '+serve(x.right)+', вы выбрали '+serve(x.given)+'.':
+     'Все угощения на месте.'
     return answer(average(scores),summary,{meal:m.meal,mistake:x})
    }
    flash(m,count===want.length?'Вкусно! Соберите следующую порцию.':'Угадано '+count+' из '+want.length+'. Проверьте порядок.',count===want.length)
@@ -829,7 +833,7 @@ function press(m,action){
    const summary=(hands?'Правильный порядок '+hands+' из '+hands+'. '+
     (m.c.reduced?'Золотых капель '+(m.handGold||0)+'.':'Точных удержаний '+(m.handGold||0)+' из '+hands+'.'):'')+
     (slider?(hands?' ':'')+'Попаданий в полосу '+(count-hands)+' из '+slider+'. Золотых '+(m.gold-(m.handGold||0))+'.':'')
-   return answer(average(scores),summary,{gold:m.gold,...(m.usedSlider?{rhythm:m.rhythm.slice()}:{})})
+   return answer(average(scores),summary,{gold:m.gold,hits:count,beats:m.beats,hands,...(m.usedSlider?{rhythm:m.rhythm.slice()}:{})})
   }
   if(m.interval===scores.length)m.paused=true
   // The next target is already on screen when the result appears.
@@ -940,7 +944,7 @@ function press(m,action){
  }
 }
 
-return {create,input,press,limit,tradeCost,feasibleBid,askUnit,rpm,ideal,truckPosition,names,paths,
+return {create,input,press,limit,tradeCost,feasibleBid,askUnit,rpm,ideal,truckPosition,names,serve,paths,
  speedNames,track,roadScore,drivingReport,loadCheck,chamberSize,crateInfo,qualities,tasting,tasteResult,randomFor,shuffle,milkSteps,milkLabel,milkGoal,milkWidth,milkPattern,milkPosition,breakfast,foodResult,pulse}
 })()
 if(typeof module!=='undefined')module.exports=DairyRounds

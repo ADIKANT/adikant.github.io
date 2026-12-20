@@ -82,34 +82,35 @@ function deviceButton(preview=false){
 function readDeviceOnce(type){
  if(!root.open||!audioOn||!GameAudio.localVoice())return
  const preview=type==='preview'&&['settings','parents'].includes(view.id)
- const line=preview?'Так звучит голос устройства. Он прочитает задание только по вашему запросу.':type==='once'?spokenCondition():''
+ const fallback=type==='once'&&panel.querySelector('.spoken-task')?.hidden===false
+ const line=preview?'Так звучит голос устройства. Он прочитает задание только по вашему запросу.':fallback?spokenCondition():''
  if(!line)return
  stopCompanion()
  return GameAudio.speak('welcome',line,'readDevice:'+type,null,false,null,false,true)
 }
+// Keep the task itself accessible. A text fallback is built only on demand.
 function voiceDetails(){
- if(!D.adult(s)||!['workshop','kitchen','mini'].includes(view.id))return ''
- const k=voiceKey(),clip=instructionRecording(k)
- const label=clip?'Инструкция Ани и текст задания':'Текст задания'
- return '<details class="voice-text"><summary>'+label+'</summary><p>'+safe(spokenCondition())+'</p><div class="device-choice">'+deviceButton()+'</div></details>'
+ return D.adult(s)&&['workshop','kitchen','mini'].includes(view.id)?'<div class="spoken-task" hidden></div>':''
 }
-function showVoiceText(){
- const block=panel.querySelector('.voice-text')
- if(!block)return voiceHint('text')
- block.open=true
- block.scrollIntoView?.({block:'nearest'})
+function showVoiceText(reveal=false){
+ const box=panel.querySelector('.spoken-task'),words=spokenCondition()
+ if(!box||!words)return voiceHint('text')
+ if(!box.hidden){
+  if(!reveal){box.hidden=true;box.replaceChildren()}
+  return
+ }
+ box.innerHTML='<p>'+safe(words)+'</p><div class="device-choice">'+deviceButton()+'</div>'+btn('showVoiceText','Закрыть подсказку','link')
+ box.hidden=false
+ box.scrollIntoView?.({block:'nearest'})
 }
 function updateInstruction(a,text,step,recording){
  if(activity!==a||view.id!=='mini')return
  if(a.voiceStep&&a.voiceStep!==step){stopCompanion();if(GameAudio.reading())GameAudio.stopVoice()}
  a.instruction=text;a.voiceStep=step;a.recording=recording
- const body=panel.querySelector('.voice-text')
+ const body=panel.querySelector('.spoken-task')
  if(!body)return
+ if(!body.hidden){body.hidden=true;body.replaceChildren()}
  const k=voiceKey(),clip=instructionRecording(k),speaker=panel.querySelector('.head .voice-control')
- const contents=body.querySelector('p')
- if(contents&&contents.textContent!==text)contents.textContent=text
- const summary=body.querySelector('summary')
- if(summary)summary.textContent=clip?'Инструкция Ани и текст задания':'Текст задания'
  if(speaker&&!GameAudio.reading()){
   speaker.dataset.act=clip?'speak:'+clip:'showVoiceText'
   speaker.dataset.voiceLabel=clip?'Послушать инструкцию Ани':'Открыть текст задания'
@@ -454,16 +455,16 @@ function juniorShop(breed,coat,name){
    '<b>'+b.name+'</b><small>'+rub(price)+'</small>'+
    (why?icon('lock'):breed===i?icon('check'):''),
    'fair-cow'+(why?' locked':'')+(breed===i?' selected':''),false,
-   safe(b.name+' · '+rub(price)+(why?' · '+why:'')))
+   safe(b.name+', '+rub(price)+(why?', '+why:'')))
  }).join('')
  const r=D.breeds[breed],left=s.cash-selected.price,food=D.feedNeed(s)+r.feed
  return sheet('Ярмарка буренок','cow',
   '<div class="fair-list">'+cards+'</div>'+
-  small(breedAdvice(breed)+' Больше всего любит '+treatCase(D.purchaseInfo(s,breed).favorite)+'.')+(selected.why?whyNote(selected.why):row('<b>'+r.name+'</b>','<b>Останется '+rub(left)+'</b>'))+
+  small(breedAdvice(breed))+candidateTaste(breed)+(selected.why?whyNote(selected.why):row('<b>'+r.name+'</b>','<b>Останется '+rub(left)+'</b>'))+
   metrics(['Молоко',r.yieldL+' л'],['Жирность',num(r.fat)+'%'],['Корм',r.feed+' кг'])+
   (!selected.why?small('На все стадо нужно '+food+' кг корма. В запасе '+num(s.feed)+' кг.'):'')+
   nicknameInput(name)+row(btn('coat','Другой окрас'),link('fullDetails','Сравнить породы')),
-  btn('close','К карте')+(space?mainBtn('purchase',icon('heart')+' Купить · '+rub(selected.price),!!selected.why):
+  btn('close','К карте')+(space?mainBtn('purchase',icon('heart')+' Купить за '+rub(selected.price),!!selected.why):
    D.barnFull(s)?mainBtn('farm',showPicture('shed','К стаду')):mainBtn('build:barn',showPicture('shed','Расширить'))),
   'В кассе '+rub(s.cash))
 }
@@ -543,7 +544,7 @@ function labCompare(proto,z){
  // Two lengths are a ranking for the listening task. The badges and
  // comparison table carry the actual values and the exact difference.
  const width=a===b?68:value===Math.max(a,b)?98:45
- const caption={quality:'Качество · '+value+' / 100',life:'Срок · '+days(value),cost:'Расход · '+rub(value)}
+ const caption={quality:'Качество, '+value+' / 100',life:'Срок, '+days(value),cost:'Расход, '+rub(value)}
  return '<div class="taste-scale"><b>'+caption[aim]+'</b><i><i style="width:'+width+'%"></i></i></div>'
 }
 function workshopCue(v,cue){
@@ -590,7 +591,7 @@ function littleRequest(p){
  const pic=p===0?'bottle':fruitFor(p)
  return '<div class="tale-frame shop-wish" style="'+MiniScenes.backdrop('shop')+'">'+
   btn('touch:recipe:'+p,pathPortrait(D.pathToday(s)),'friend-asks',false,'Выбрать вкус для друга')+
-  btn('touch:recipe:'+p,sticker(pic),'ask-bubble',false,'Приготовить для магазина · '+safe(pr(p).name))+
+  btn('touch:recipe:'+p,sticker(pic),'ask-bubble',false,'Приготовить для магазина, '+safe(pr(p).name))+
   '<i></i><i></i><i></i></div>'
 }
 

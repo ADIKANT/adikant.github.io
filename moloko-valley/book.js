@@ -1,7 +1,7 @@
 // A picture book for the youngest visitors. An illustration may be skipped or
 // redrawn at any time. Only littleAction accepts a step and grants a sticker.
 const pantryCards={
- hay:[0,'Сено'],apple:[1,'Яблоко'],carrot:[2,'Морковка'],wash:[3,'Капля воды'],
+ pear:['pear','Груша'],pumpkin:['pumpkin','Тыква'],hay:[0,'Сено'],apple:[1,'Яблоко'],carrot:[2,'Морковка'],wash:[3,'Капля воды'],
  bucket:[4,'Ведерко'],bottle:[5,'Молоко'],pack:[6,'Ящик'],ride:[7,'Грузовик'],shop:[8,'Магазин'],
  strawberry:[9,'Клубника'],peach:[10,'Персик'],cherry:[11,'Вишня'],star:[12,'Солнышко'],
  mill:[13,'Мельница'],shed:[14,'Коровник'],tractor:[15,'Трактор'],
@@ -13,6 +13,7 @@ const littleCards=[
  ['plant','littlePlant','pour'],['shop','littleMarket','shop'],['lab','littleLab','bubble'],['star','littleSun','chime']
 ]
 function sticker(id,label=''){
+ if(id==='pear'||id==='pumpkin')return '<span class="cartoon tiny-snack">'+MiniScenes.foodIcon(id==='pear'?3:4)+'</span>'
  previewArt('stickers')
  if(id==='stroke'&&s?.booklet&&canDrawScenes())return pictureCow(s.cows[0],'idle','cartoon friend-cow')
  const [i]=pantryCards[id]
@@ -24,7 +25,7 @@ function bookCard(s){
  const a=s.booklet,page=a.page,key=D.littleChoice(s)
  const info={
   recipe:['Что готовим?',wishVoice(s),0],stroke:[cowName(s.cows[0]),s.day>2&&s.day%2===0?'pathNewDay':'juniorPet',0],
-  hay:['Завтрак','tinyHay',0],treat:['Угощение',key==='apple'?'tinyApple':'tinyCarrot',0],
+  hay:['Завтрак','tinyHay',0],treat:['Угощение',({pear:'juniorPear',pumpkin:'juniorPumpkin',apple:'tinyApple',carrot:'tinyCarrot'})[key],0],
   wash:['Чистые руки','tinyWash',1],milk:['Кап-кап!',s.day>=5&&s.day%2&&!a.n?'pathSlideMilk':'tinyMilk',1],
   berry:['Новый вкус',({1:'tinyStrawberry',10:'tinyPeach',11:'tinyCherry'})[a.p],2],
   fill:[a.p?'По стаканчикам':'По бутылочкам',s.day>=5&&!(s.day%2)&&!a.n?a.p?'pathSlideYog':'pathSlideBig':a.p?'tinyCup':'tinyBottle',2],
@@ -36,7 +37,7 @@ function bookCard(s){
 function bookHead(title,voice,tag,prev=''){
  const count=Math.min(littleCards.length,D.sum(s.booklet.delivered,n=>n))
  return '<div class="head">'+(prev?btn(prev,icon('back'),'plain',false,'Назад'):
-  btn('stickers',img('journal','')+'<b>'+count+'</b>','album-cover',false,'Наклейки · '+count))+
+  btn('stickers',img('journal','')+'<b>'+count+'</b>','album-cover',false,'Наклеек '+count))+
   '<div class="flex"><h1 id="title">'+title+'</h1>'+small(tag)+'<small id="voiceStatus" role="status" hidden></small></div>'+
   btn('speak:'+voice,icon('sound'),'voice-control',false,'Послушать Аню')+
   btn('parents',icon('settings'),'plain',false,'Для взрослых')+'</div>'
@@ -74,7 +75,7 @@ function book(){
   stage=D.littleWish(s)===null?'<div class="tale-frame tale-1"><div class="tale-art"></div></div>':littleRequest(D.littleWish(s))
   play=D.tinyRecipes(s).map(p=>choose(p,pr(p).name,p===0?sticker('bottle'):sticker(({1:'strawberry',10:'peach',11:'cherry'})[p]),'fruit-choice')).join('')
  }else if(page==='treat'||page==='berry'){
-  const items=page==='berry'?['strawberry','peach','cherry']:['apple','carrot','hay']
+  const items=page==='berry'?['strawberry','peach','cherry']:s.day<5?['apple','carrot','hay']:[key,'hay',({pear:'apple',apple:'pumpkin',pumpkin:'carrot',carrot:'pear'})[key]]
   play=D.littleDeck(s,items,page==='berry'?301:303).map(id=>choose(id)).join('')
  }else if(page==='milk'||page==='fill'){
   const milk=page==='milk'
@@ -105,7 +106,7 @@ function book(){
  if(direct)stage+=btn('sceneKid:'+page,'','scene-hit',false,({wash:'Помыть руки',milk:'Собрать каплю',fill:'Наполнить',pack:'Погрузить ящик',ride:'Поехать',shop:'Доставить'})[page])
  if(['treat','berry','recipe'].includes(page))stage+=btn('helpBook','','scene-hit',false,'Подскажи еще раз')
  const hint=AnyaLines[countCue()||voice]
- return bookHead(title,voice,'День '+s.day+' · '+(phase===4?album?'Наклейка':'Доставка':D.seasons[D.sky(s).season]))+
+ return bookHead(title,voice,'День '+s.day+', '+(phase===4?album?'Наклейка':'Доставка':D.seasons[D.sky(s).season]))+
   '<div class="content book-page page-'+page+'">'+
    '<div aria-hidden="true" class="book-road">'+path+'</div>'+
    '<div class="book-scene">'+stage+(page==='stroke'&&D.pointsOut(s)?'<span class="stroke-demo" aria-hidden="true">'+icon('heart')+'</span>':'')+'</div>'+
@@ -185,7 +186,7 @@ function stickers(){
 }
 function parents(){
  return sheet('Для взрослых','guide',
-  line('cow',safe(s.name),'День '+s.day+' · '+plural(D.sum(s.booklet.delivered,n=>n),'доставка','доставки','доставок'))+
+  line('cow',safe(s.name),'День '+s.day+', '+plural(D.sum(s.booklet.delivered,n=>n),'доставка','доставки','доставок'))+
   small('Игра не спешит. Гладьте коровку пальцем или нажимайте на картинки. Если ребенок устал, выйдите в меню. Сохраняется даже последняя капля.')+
   pathAlbumDoor()+
   (storeWarning?note(safe(storeWarning),'warn'):'')+

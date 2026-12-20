@@ -47,7 +47,7 @@ const Roads=(()=>{
    const css='waypoint '+(i===D.depot?'depot':index<0?'spare':tour&&index<tour.index?'checked':'')
    if(!o||tour)return `<span class="${css}" style="${pos}">${label}</span>`
    const selected=index>=0?'Убрать остановку '+(index+1):'Добавить остановку'
-   return `<button class="${css}" style="${pos}" data-act="tourPin:${i}" aria-label="${selected} · ${storesName(i)}">${label}</button>`
+   return `<button class="${css}" style="${pos}" data-act="tourPin:${i}" aria-label="${selected}, ${storesName(i)}">${label}</button>`
   }).join('')
   return `<div class="town-map" style="background-image:url('${asset('delivery-map')}')"><svg viewBox="0 0 1672 941" aria-hidden="true"><g fill="none" stroke-linejoin="round" stroke-linecap="round">${trail}${active}</g>${vehicle}</svg>${pins}</div>`
  }
@@ -65,7 +65,7 @@ function tourDoor(always=false){
  if(s.day<2||!s.total.ship)return ''
  const n=D.runOrders(s).length,t=D.suggestedTour(s)
  if(!always&&!t&&n<2)return ''
- return line('van','Развозка за один рейс',t?'Два магазина · экономия до '+rub(t.saved):'Выберите остановки на карте долины','tour',flag(t?'Готово':'Маршрут',t?'yellow':''))
+ return line('van','Развозка за один рейс',t?'Два магазина, экономия до '+rub(t.saved):'Выберите остановки на карте долины','tour',flag(t?'Готово':'Маршрут',t?'yellow':''))
 }
 function newTour(){
  const t=D.suggestedTour(s)
@@ -103,29 +103,29 @@ function tour({ids,route,confirm=false}){
   return note('<b>Показ до '+eta(show)+'. Прибудем в '+eta(end)+'.</b> '+outcome,missed?'warn':'')
  }
  const flow=a.stops.map(({o,show,missed,start,end,quality,loss,problem,value,freight,lag,arrival,km},i)=>{
-  const name=stores(o.store).name,goods=pr(o.p).name+' · '+plural(o.q)
+  const name=stores(o.store).name,goods=pr(o.p).name+', '+plural(o.q)
   const qualityText='Качество '+quality+(loss?' (−'+loss+')':'')
-  const timing=(lag?'Оплата в день '+(arrival+lag):'Платят сразу')+' · '+qualityText
-  const actions=confirm?flag(eta(end)):group(i?btn('tourUp:'+i,'↑','tour-up',false,'Раньше · '+name):'',btn('tourPick:'+o.id,'×','tour-up',false,'Убрать · '+name))
+  const timing=(lag?'Оплата в день '+(arrival+lag):'Платят сразу')+', '+qualityText
+  const actions=confirm?flag(eta(end)):group(i?btn('tourUp:'+i,'↑','tour-up',false,'Раньше, '+name):'',btn('tourPick:'+o.id,'×','tour-up',false,'Убрать '+name))
   const deadline=!confirm&&Number.isFinite(show)?showNotice({o,show,end,missed}):''
-  return card(row('<b>'+Number(i+1)+'. '+name+'</b>',actions),row(small(goods),small(km+' км · '+eta(end))),
+  return card(row('<b>'+Number(i+1)+'. '+name+'</b>',actions),row(small(goods),small(km+' км, '+eta(end))),
     problem?whyNote(problem)+link('order:'+o.id,'Открыть заказ'):small(timing),deadline,confirm?count('За товар',rub(value))+count('За дорогу','−'+rub(freight)):'')
  }).join('')
  const map=Roads.chart(a.stops.map(d=>d.o.store),confirm?[]:shops)
  const dashboard=metrics(['Расстояние',a.km+' км'],['Дорога',rub(a.freight)],['В кузове',a.qty+' / '+a.seats])
  const compare=a.saved>0?note('Один рейс дешевле на '+rub(a.saved)+'. По отдельности по той же дороге вышло бы '+rub(a.separate)+'.'):
   a.saved<0?whyNote('По отдельности на '+rub(-a.saved)+' дешевле. Измените порядок остановок.'):''
- const footer=(a.mode==='pool'?'Машина кооператива':'Свой фургон')+' · '+a.minutes+' мин'
+ const footer=(a.mode==='pool'?'Машина кооператива':'Свой фургон')+', '+a.minutes+' мин'
  if(confirm)return sheet(festivalStop?.missed?'Опоздаем на показ':breakfastStop?.missed?'Не успеем к завтраку':'Отправить рейс?','truck',
     (festivalStop?showNotice(festivalStop):'')+(breakfastStop?showNotice(breakfastStop):'')+
     (saveShow?btn('tourHint','Переставить остановки'):'')+map+dashboard+compare+flow+
     card(count('Поступит от магазинов',rub(a.revenue)),row('<b>Заработаем</b>',priceText(a.net)),small('За вычетом дороги и себестоимости. Расходы на весь путь спишем при отправке.'))+
-    whyNote(a.why),btn('tourEdit','Изменить')+mainBtn('tourGo',kidAction('ride','В путь · '+rub(a.freight)),!!a.why),footer)
+    whyNote(a.why),btn('tourEdit','Изменить')+mainBtn('tourGo',kidAction('ride','В путь за '+rub(a.freight)),!!a.why),footer)
  const choices=shops.filter(o=>!ids.includes(o.id)).map(o=>{
   const chosen=ids.some(k=>orderFor(k).store===o.store),ok=D.readyToLoad(s,o)
-  return line('p'+o.p,stores(o.store).name,pr(o.p).name+' · '+plural(o.q)+(o.accepted?' · Обещали':''),ok?'tourPick:'+o.id:'order:'+o.id,flag(!ok?'Подготовить':chosen?'Заменить':'+ В рейс',ok?'':'yellow'))
+  return line('p'+o.p,stores(o.store).name,pr(o.p).name+', '+plural(o.q)+(o.accepted?', Обещали':''),ok?'tourPick:'+o.id:'order:'+o.id,flag(!ok?'Подготовить':chosen?'Заменить':'+ В рейс',ok?'':'yellow'))
  }).join('')
- const reorder=ids.length===2?row(small('Сначала · '+stores(a.stops[0].o.store).name),link('tourFlip','Поменять местами')):''
+ const reorder=ids.length===2?row(small('Сначала, '+stores(a.stops[0].o.store).name),link('tourFlip','Поменять местами')):''
  const hint=reordered?line('map',saveShow?(breakfastSaved?'Успеем к завтраку':'Успеем на показ'):a.why?'Есть подходящий порядок':'Можно сэкономить еще '+rub(a.freight-best.freight),saveShow?'Первая остановка '+stores(best.stops[0].o.store).name+'. Дорога обойдется в '+rub(best.freight)+'.':'Проверьте, в какой магазин удобнее заехать первым.','tourHint',flag(saveShow?'Выбрать':'Подсказать','yellow')):
   best&&!a.why&&!a.misses?row('<b>Удачный порядок!</b>',flag('Финиш в '+eta(a.end))):''
  return sheet('Развозка за один рейс','van',
@@ -134,11 +134,11 @@ function tour({ids,route,confirm=false}){
   (!a.why&&D.adult(s)&&ids.every(id=>s.today.load[id]===undefined)?
    btn('loadTour','Погрузить по адресам')+small('Можно пропустить. Удачная погрузка снижает цену и время в пути.'):
    ids.length&&ids.every(id=>s.today.load[id]!==undefined)?small('Скидка за погрузку уже учтена.'):'')+
-  (flow?row('<b>Остановки · '+ids.length+' / '+D.drops(s)+'</b>',link('tourClear','Очистить'))+flow:'')+
+  (flow?row('<b>Остановки, '+ids.length+' / '+D.drops(s)+'</b>',link('tourClear','Очистить'))+flow:'')+
   (choices?'<h3>Еще заказы</h3>'+choices:'')+
   (shops.length<2?note('Нужно хотя бы два магазина. Витрины и договоры помогут собрать больше заказов.'):'')+
-  small(s.buildings.garage?'Стрелка ↑ поднимает остановку в очереди. На шоссе груз остается холодным.':'До постройки гаража можно совместить заказы «У дома» и «Доброй лавки». Вместе поместится до трех ящиков.')+
-  (s.tours?small('Развозок · '+s.tours.count+' · разница с отдельными рейсами '+signed(s.tours.saved)):''),
+  small(s.buildings.garage?'Стрелка ↑ поднимает остановку в очереди. На шоссе груз остается холодным.':'До постройки гаража можно совместить заказы "У дома" и "Доброй лавки". Вместе поместится до трех ящиков.')+
+  (s.tours?small('Развозок, '+s.tours.count+', разница с отдельными рейсами '+signed(s.tours.saved)):''),
   btn('orders','К заказам')+mainBtn('tourReview',kidAction('map','Проверить рейс'),!!a.why),footer)
 }
 function sendTour(){
@@ -152,7 +152,7 @@ function sendTour(){
 function runMap(j,done){
  if(!j.tour)return ''
  const t=j.tour
- return details('Остановки · '+(t.index+1)+' из '+t.stores.length,
+ return details('Остановки, '+(t.index+1)+' из '+t.stores.length,
   Roads.chart(t.stores,[],t)+small(t.stores.map(i=>stores(i).name).join(' → ')))+
-  (done&&t.index===t.stores.length-1?note('Все заказы на месте! '+t.km+' км · '+(t.saved>0?'сэкономили '+rub(t.saved):'разница '+signed(t.saved))+' · +'+t.stores.length*10+' опыта.'):'')
+  (done&&t.index===t.stores.length-1?note('Все заказы на месте! '+t.km+' км, '+(t.saved>0?'сэкономили '+rub(t.saved):'разница '+signed(t.saved))+', +'+t.stores.length*10+' опыта.'):'')
 }

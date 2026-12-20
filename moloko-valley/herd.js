@@ -7,21 +7,49 @@ const DairyHerd=E=>{
  const cowLevel=c=>1+[12,35,72,125].filter(x=>c.xp>=x).length
  const points=c=>cowLevel(c)-1-sum(c.skills,x=>x)
  const validScore=v=>Number.isInteger(v)&&v>=0&&v<=100
- // Preview and purchase share the same private draw. A pre-existing
- // favourite belongs to the cow and is never recalculated on load.
+ // The preview, purchase and calf use this same draw. Never reroll on load.
+ const snackIds=E.snacks.map((_,i)=>i)
  function newFavorite(s,breed,id=s.nextCow){
-  const own=breeds[breed]?.favorite??0
-  const kin=s.cows.filter(c=>c.breed===breed)
-  if(!kin.length)return own
-  const count=[0,1,2].map(k=>kin.filter(c=>c.favorite===k).length)
-  const few=Math.min(...count)
-  const pool=[0,1,2,own].filter(k=>count[k]===few)
+  if(!s.cows.length&&id===1&&breed<3){
+   // Across the three portraits offer a carrot exactly once and
+   // two different alternatives. Stable even when browsing backwards.
+   const carrot=Math.floor(roll(s.seed,id,0,1609)*3)
+   if(breed===carrot)return 1
+   const others=snackIds.filter(k=>k!==1).sort((a,b)=>roll(s.seed,id,a,1611)-roll(s.seed,id,b,1611))
+   return others[breed-(breed>carrot?1:0)]
+  }
+  const counts=snackIds.map(k=>s.cows.filter(c=>c.favorite===k).length)
+  if(s.cows.length&&counts[1]===0)return 1
+  // Cover the whole herd first. After that let a new breed discover a
+  // taste already common in a legacy herd, without piling onto outliers.
+  const floor=Math.min(...counts)
+  const candidates=snackIds.filter(k=>counts[k]<=floor+Number(floor>0))
+  const kin=snackIds.map(k=>s.cows.filter(c=>c.breed===breed&&c.favorite===k).length)
+  const minKin=Math.min(...candidates.map(k=>kin[k]))
+  const available=candidates.filter(k=>kin[k]===minKin)
+  const minHerd=Math.min(...available.map(k=>counts[k]))
+  const pool=available.filter(k=>counts[k]===minHerd)
   return pool[Math.floor(roll(s.seed,id,breed,1609)*pool.length)]
+ }
+ // Relatives on the same farm have distinct habits. The preview is a
+ // pure calculation, independent of the order in which breeds were viewed.
+ function character(s,breed,id=s.nextCow){
+  const kin=s.cows.filter(c=>c.breed===breed)
+  const counts=E.personalities.map((_,i)=>kin.filter(c=>c.temper===i).length)
+  const rare=counts.map((_,i)=>i).filter(i=>counts[i]===Math.min(...counts))
+  const offset=!s.cows.length&&id===1?breed:0
+  return {favorite:newFavorite(s,breed,id),temper:rare[(Math.floor(roll(s.seed,id,143)*rare.length)+offset)%rare.length]}
+ }
+ function setFavorite(s,id,food){
+  const c=cow(s,id)
+  if(!c||!snackIds.includes(food)||s.pasture||c.favorite===food)return false
+  c.favorite=food
+  return true
  }
  function makeCow(s,breed,name,coat=0){
   const id=s.nextCow++,b=breeds[breed]
   return {id,breed,coat,basis:0,name:E.clean(name,18)||E.nickname(s,id),trust:45,mood:80,health:100,xp:0,skills:[0,0,0],
-   favorite:newFavorite(s,breed,id),temper:Math.floor(roll(s.seed,id,143)*4),litres:0,record:0,bought:s.day,lastMilk:0,lastFeed:0,lastCare:0,lastRest:0,
+   ...character(s,breed,id),litres:0,record:0,bought:s.day,lastMilk:0,lastFeed:0,lastCare:0,lastRest:0,
    meals:0,unfed:0,lastYield:0,quality:0}
  }
  const atMax=(s,key)=>s.buildings[key]>=buildings[key].cost.length
@@ -29,13 +57,13 @@ const DairyHerd=E=>{
  const barnRoom=s=>barnFull(s)?'Все '+beds(s)+' мест заняты. Это самый большой коровник.':'Расширьте коровник'
  function purchaseInfo(s,b){
   const price=breeds[b]?.cost
-  return {price,favorite:newFavorite(s,b),why:!breeds[b]?'Выберите породу':s.day===1&&!s.total.ship?'Сначала доставьте первый ящик':
+  return {price,...character(s,b),why:!breeds[b]?'Выберите породу':s.day===1&&!s.total.ship?'Сначала доставьте первый ящик':
    herd(s)>=beds(s)?barnRoom(s):s.cash<price?'Не хватает денег':s.cash-price<360&&!E.boxes(s)&&!s.due.length?'Оставьте 360 ₽ на розлив':''}
  }
  function purchase(s,b,name,coat=0){
   if(!Number.isInteger(b)||!Number.isInteger(coat)||coat<0||coat>3||purchaseInfo(s,b).why)return false
   const c=makeCow(s,b,name,coat)
-  c.basis=breeds[b].cost;s.cows.push(c);book(s,-breeds[b].cost,'В стаде · '+c.name,'asset')
+  c.basis=breeds[b].cost;s.cows.push(c);book(s,-breeds[b].cost,'В стаде, '+c.name,'asset')
   s.xp+=20;s.today.milked=false
   if(s.staff[0]&&!E.shift(s).pause&&s.today.minutes<795)E.auto(s)
   return true
@@ -54,7 +82,7 @@ const DairyHerd=E=>{
  function rest(s,id){
   const c=cow(s,id)
   if(!c||c.lastRest===s.day||s.cash<95||c.health===100&&c.mood>=95)return false
-  book(s,-95,'Уход · '+c.name);s.today.extra+=95;c.lastRest=s.day
+  book(s,-95,'Уход, '+c.name);s.today.extra+=95;c.lastRest=s.day
   c.health=Math.min(100,c.health+20);c.mood=Math.min(100,c.mood+12)
   return true
  }
@@ -107,19 +135,27 @@ const DairyHerd=E=>{
   }
   return s.today.minutes+15>=840?plan('late','end'):plan('funds','finance',{offer})
  }
- // Within each trio of permanent IDs, ask for three different treats.
- // A sale, a new arrival or a different list order cannot change a wish
- // already shown today. Rotate the food, not the animal's favourite.
+ // The same five foods turn up in a different order for each group of cows.
+ // Current wishes are independent of purchases and of changes in herd order.
  function treatToday(s,c){
-  const slot=(c.id-1)%3,first=c.id-slot
-  const order=i=>[0,1,2].sort((a,b)=>roll(s.seed,471,first,i,a)-roll(s.seed,471,first,i,b))
-  const cycle=Math.floor((s.day-1)/3),deck=order(cycle)
-  if(cycle&&deck[0]===order(cycle-1)[2])[deck[0],deck[1]]=[deck[1],deck[0]]
-  const step=roll(s.seed,472,first)<.5?1:2
-  const food=(deck[(s.day-1)%3]+slot*step)%3
-  const recent=c.breakfastLog?.slice(-2),last=recent?.at(-1)
+  const n=snackIds.length,slot=(c.id-1)%n,first=c.id-slot
+  const deck=i=>snackIds.slice().sort((a,b)=>roll(s.seed,471,first,i,a)-roll(s.seed,471,first,i,b))
+  const d=s.day+n-2,cycle=Math.floor(d/n),order=deck(cycle)
+  // The two untouched tail cards are reconstructible without storing a
+  // deck. Even at a boundary (including day 1) no wish repeats within 3 days.
+  if(cycle){
+   const previous=deck(cycle-1)
+   for(let i=0;i<2;i++){
+    const avoid=previous.slice(i-2)
+    const choice=order.findIndex((v,k)=>k>=i&&!avoid.includes(v))
+    ;[order[i],order[choice]]=[order[choice],order[i]]
+   }
+  }
+  const step=1+Math.floor(roll(s.seed,472,first)*(n-1))
+  const food=(order[d%n]+slot*step)%n
+  const recent=c.breakfastLog?.slice(-3),last=recent?.at(-1)
   if(last?.day===s.day)return last.requested
-  if(last&&last.day!==s.day-1&&food===last.requested)return [0,1,2].find(n=>!recent.some(a=>a.requested===n))
+  if(recent?.slice(-2).some(a=>a.requested===food))return order.find(k=>!recent.some(a=>a.requested===k))
   return food
  }
  function walkEffect(s,c){
@@ -152,7 +188,7 @@ const DairyHerd=E=>{
   c.nextMeal={day:s.day+1,liters:a.liters,grade:a.grade,fat:a.fat}
   const rewards=[a.liters?'к удою +'+a.liters+' л':'',a.grade?'к качеству +'+a.grade:'',a.fat?'к жирности +'+String(a.fat).replace('.',',')+' п. п.':''].filter(Boolean)
   E.rememberCow(s,c.id)
-  note(s,c.name+' · '+walkNames[place]+'. Завтра '+rewards.join(', ')+(a.fat?'':'.'),'cow',{cow:c.id})
+  note(s,c.name+', '+walkNames[place]+'. Завтра '+rewards.join(', ')+(a.fat?'':'.'),'cow',{cow:c.id})
   return true
  }
  function milkFactors(s,c,score=0,gold=0){
@@ -321,7 +357,7 @@ const DairyHerd=E=>{
   const mins=[52,120,210][n]||0
   const why=n===3?'Максимальный уровень':s.building?'Бригада занята':id==='mill'&&!s.buildings.field?'Сначала купите поле':
    id==='lab'&&!s.buildings.works?'Сначала постройте завод':
-   id==='works'&&s.day<3?'С третьего дня после 3 поставок':o.unlock[n]>s.total.ship?'Завершите еще поставок — '+(o.unlock[n]-s.total.ship):cost>s.cash?'Не хватает денег':''
+   id==='works'&&s.day<3?'С третьего дня после 3 поставок':o.unlock[n]>s.total.ship?'Поставки в магазины, '+s.total.ship+' из '+o.unlock[n]:cost>s.cash?'Не хватает денег':''
   return {cost,mins,n,why,next:o.desc[n],name:o.name}
  }
  function build(s,id){
@@ -337,7 +373,7 @@ const DairyHerd=E=>{
   if(!a||a.end>E.now(s))return
   s.buildings[a.id]=a.to;s.building=null;s.xp+=20
   if(a.to===3&&E.adult(s)&&!s.masterDay)s.masterDay=s.day
-  note(s,'Стройка завершена · '+buildings[a.id].name+'. '+buildings[a.id].desc[a.to-1]+'.',buildings[a.id].pic,{building:a.id})
+  note(s,'Стройка завершена, '+buildings[a.id].name+'. '+buildings[a.id].desc[a.to-1]+'.',buildings[a.id].pic,{building:a.id})
  }
  function harvestInfo(s,score=0){
   const l=s.buildings.field,m=s.buildings.mill,c=E.climate(s)
@@ -358,6 +394,36 @@ const DairyHerd=E=>{
   const liters=rows=>sum(rows,r=>r.liters)
   return {grade,cows:cows.length,base:liters(baseline),total:liters(rows),
    delta:liters(rows)-liters(baseline),nominal:(grade-92)*.003,capped:rows.length>0&&rows.every(r=>r.capped)}
+ }
+ // Compare the same volume of two feeds using the decision the player
+ // can actually take. Nina pets the herd and can apply the herd bonus.
+ // A single cow's individual "Поручить" does neither.
+ function foragePlan(s,qty=0,grade=94,delay=0){
+  const mixed=blendedFeed(s,qty,grade),need=feedNeed(s)
+  const feed=s.feed+qty,prior=qty>0&&s.feed>=need
+  const base={mixed,need,short:Math.max(0,need-feed),prior}
+  if(!need||base.short||s.pasture)return base
+  const shift=E.shift(s)
+  const personal=unmilked(s).filter(c=>c.id!==shift.care)
+  const nina=!!s.staff[0]&&!shift.pause&&s.today.minutes+delay<795&&personal.length>0
+  const group=s.cows.length>1
+  // Another delivery may feed some of the cows before this one arrives.
+  if(s.jobs.some(j=>j.end<=E.now(s)+delay&&(j.kind==='feed'||nina)))return {...base,waiting:true}
+  const milk=feedGrade=>{
+   const t={...s,feed,feedGrade}
+   if(!nina){
+    const result=group?herdHelp(t):milkInfo(t,s.cows[0].id)
+    return result.why?null:result.qty
+   }
+   const copy=JSON.parse(JSON.stringify(t))
+   copy.today.minutes+=delay
+   E.nurse(copy)
+   return personal.some(c=>cow(copy,c.id).lastMilk!==s.day)?null:copy.today.litres-s.today.litres
+  }
+  return {...base,nina,group,total:milk(mixed),before:milk(prior?s.feedGrade??92:92)}
+ }
+ function blendedFeed(s,qty,grade){
+  return qty>0?Math.round(((s.feedGrade??92)*s.feed+grade*qty)/(s.feed+qty)*10)/10:s.feedGrade??92
  }
  function forageBudget(s){
   const daily=E.sum(s.cows,c=>E.breeds[c.breed].feed),need=feedNeed(s)
@@ -391,9 +457,9 @@ const DairyHerd=E=>{
   const a=harvestInfo(s,score),sun=dry?E.dryHayInfo(s):null
   if(a.why||sun?.why)return false
   book(s,-a.cost,'Заготовка корма','stock');s.today.cut=true;s.today.harvested=a.qty;s.total.supply++;s.xp+=8+Math.round(score/20)
-  E.job(s,'feed',a.qty+(dry?' кг · сушка':' кг с поля'),sun?.time??a.travel,{kind:'feed',qty:a.qty,cost:a.cost,quality:sun?.quality??94,origin:'field'})
+  E.job(s,'feed',a.qty+(dry?' кг, сушка':' кг с поля'),sun?.time??a.travel,{kind:'feed',qty:a.qty,cost:a.cost,quality:sun?.quality??94,origin:'field'})
   return true
  }
- return {atMax,barnFull,barnRoom,arrangeCare,careStatus,carePlan,careNext,careMastery,personalYield,calibration,calibrate,treatToday,walkEffect,herdHelp,helpMilk,walkInfo,stroll,showCandidate,walkNames,herd,beds,cow,cowLevel,points,makeCow,purchaseInfo,purchase,skill,pet,rest,feedNeed,unmilked,feedCow,afterBreakfast,milkFactors,milkInfo,milk,herdNight,buildInfo,build,finishBuild,harvestInfo,harvestBalance,forageEffect,forageBudget,harvest,validScore,validRhythm}
+ return {atMax,barnFull,barnRoom,arrangeCare,careStatus,carePlan,careNext,careMastery,personalYield,calibration,calibrate,character,setFavorite,treatToday,walkEffect,herdHelp,helpMilk,walkInfo,stroll,showCandidate,walkNames,herd,beds,cow,cowLevel,points,makeCow,purchaseInfo,purchase,skill,pet,rest,feedNeed,unmilked,feedCow,afterBreakfast,milkFactors,milkInfo,milk,herdNight,buildInfo,build,finishBuild,harvestInfo,harvestBalance,forageEffect,foragePlan,blendedFeed,forageBudget,harvest,validScore,validRhythm}
 }
 if(typeof module!=='undefined')module.exports=DairyHerd

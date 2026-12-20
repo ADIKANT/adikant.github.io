@@ -69,7 +69,7 @@ function DairyModes(D){
   const a=s.booklet
   switch(a.page){
    case 'treat':{
-    if(s.day>=5)return D.friendCycle(s,['apple','carrot'],743,5)
+    if(s.day>=5)return D.friendCycle(s,['apple','carrot','pear','pumpkin'],743,5,D.roll(s.seed,570)<.5?'carrot':'apple')
     return (D.roll(s.seed,570)<.5)===!!(s.day%2)?'apple':'carrot'
    }
    case 'berry':return ({1:'strawberry',10:'peach',11:'cherry'})[a.p]

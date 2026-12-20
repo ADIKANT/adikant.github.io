@@ -59,13 +59,14 @@ function batchBudget(p,n,select,id,prices){
   alternative+'</div>'
 }
 function premiumLine(p,n,select,fromStudy,a=D.compareBatch(s,p,n)){
- const q=a.standard
- const source=fromStudy===p?'Из лаборатории перенесен выбор образца. Стоимость пересчитана на эту партию. ':''
- const quality=q.after<0?'Для точной оценки пока мало молока.':a.quality?'Качество вырастет с '+q.quality+' до '+a.special.quality+'.':'Качество уже '+q.quality+' из 100.'
- const trial=s.orders.some(o=>o.trial&&o.p===p&&D.standard(o)<=q.quality)
- if(q.after>=0&&!a.quality&&a.life>0)return small(source+'Качество одинаковое, '+q.quality+' из 100. Обычная партия хранится '+days(q.life)+', отборная хранится '+days(a.special.life)+'. Доплата за партию '+rub(a.extra)+'. Для продажи сегодня подойдет обычный вариант.')
- return small(source+'Отборный вариант дороже на '+rub(a.extra)+' за '+plural(n)+'. '+quality+' Срок хранения '+days(q.life)+' или '+days(a.special.life)+' с проверкой.'+
-  (trial&&q.after>=0?' Для самовывоза сегодня хватит обычного ящика. Для золота нужно качество от 92.':''))
+ const q=a.standard,valid=q.after>=0
+ const tile=(id,title,item,on)=>btn(id,'<b>'+title+'</b><span>'+rub(item.fee)+'</span>'+
+    small((valid?'Качество '+item.quality+', ':'')+days(item.life)),'price-tier',false,'',on)
+ const compare=valid&&!a.quality&&a.life>0?'При том же качестве отборная партия хранится дольше. Доплата '+rub(a.extra)+'.':''
+ return (fromStudy===p?small('Выбран образец из лаборатории.'):'')+
+  '<div class="price-tiers" role="group" aria-label="Розлив партии, качество и срок хранения">'+
+    tile('ordinary','Обычный',q,!select)+tile('premium','Отборный',a.special,select)+'</div>'+
+   (compare?small(compare):'')
 }
 function splitPage({p,other,select}){
  const a=D.twoProducts(s,p,other,select)
@@ -73,7 +74,7 @@ function splitPage({p,other,select}){
  const q=!a.why?D.previewUse(s,'mixedBatch',[p,other,select]):null
  return sheet('Два продукта из одного запаса','plant',line('p'+p,'Сначала '+pr(p).name.toLowerCase(),'Один ящик, '+pr(p).raw+' л'+(select?', отборный':''))+
   '<h3>Затем один обычный ящик</h3>'+shelf(rest,other,'otherProduct')+
-  (p===9||other===9?small('На ящик напитка из сыворотки уйдет '+pr(9).raw+' л молока. Остаток сыворотки в игре отдельно не учитывается.'):'')+
+  (p===9||other===9?small('На ящик напитка из сыворотки уйдет '+pr(9).raw+' л молока.'):'')+
   (a.why?whyNote(a.why):card(row('<b>'+pr(other).name+'</b>',flag(pr(other).raw+' л')),count('Общий расход',a.litres+' л'),count('Первый ящик на складе',eta(a.first.finish)),count('Второй ящик на складе',eta(a.finish)))+spendSummary(q,a)),
   btn('back','Отмена')+mainBtn('makeBoth',a.why?'Проверьте условия':'Выпустить оба за '+rub(a.fee),!!a.why))
 }

@@ -72,7 +72,7 @@ const DairyWorks=E=>{
  }
  function inboundJob(s,a){
   const type=a.kind==='raw'?'raw':'feed'
-  const label=materials[a.kind].name+' · '+a.qty+' '+materials[a.kind].unit
+  const label=materials[a.kind].name+', '+a.qty+' '+materials[a.kind].unit
   const {kind,qty,quality,cost,i}=a
   E.job(s,type,label,15,{kind,qty,quality,cost,i,fat:3.9,origin:E.sellers[i].name})
  }
@@ -100,7 +100,7 @@ const DairyWorks=E=>{
  }
  function receive(s,j){
   if(j.kind==='feed'){
-   s.feedGrade=Math.round(((s.feedGrade??92)*s.feed+j.quality*j.qty)/(s.feed+j.qty)*10)/10
+   s.feedGrade=E.blendedFeed(s,j.qty,j.quality)
    s.feed+=j.qty;s.feedValue+=j.cost
   }
   else if(j.kind==='raw'){
@@ -109,7 +109,7 @@ const DairyWorks=E=>{
   }else{
    const item=s.supplies[j.kind];item.qty+=j.qty;item.cost+=j.cost
   }
-  E.note(s,materials[j.kind].name+' · получено '+j.qty+' '+materials[j.kind].unit,materials[j.kind].pic)
+  E.note(s,materials[j.kind].name+', получено '+j.qty+' '+materials[j.kind].unit,materials[j.kind].pic)
  }
  function unitCost(s,p,select=false){
   const t=products[p],tech=s.tech[p]
@@ -140,7 +140,7 @@ const DairyWorks=E=>{
   const blocked=[]
   if(!s.recipes.includes(p))blocked.push({code:'recipe',text:'Сначала откройте рецепт в лаборатории'})
   if(line<n)blocked.push({code:'limit',text:line?
-   'Сегодня осталось мест на линии — '+line+' из '+total+'. Новый лимит завтра утром.':
+   'Свободных мест на линии сегодня осталось '+line+' из '+total+'. Завтра можно запустить новую партию.':
    'На сегодня все места заняты ('+commit+' из '+total+'). Завтра можно снова выпускать продукцию.'})
   if(room<n)blocked.push({code:'space',text:'Освободите места на складе. Не хватает '+(n-room)+' ящ.'})
   if(inlet.missing)blocked.push({code:'raw',text:'Для этой партии нужно еще '+inlet.missing+' л молока'})
@@ -181,7 +181,7 @@ const DairyWorks=E=>{
   const lot={p,qty:n,cost:a.cost,quality:a.quality,fat:a.fat,life:a.life,origin:base.origin,sources:base.sources,...(base.cowIds?{cowIds:base.cowIds}:{})}
   if(a.blend){lot.edition=s.editions[p].first;lot.blendCode=s.editions[p].code;s.editions[p].made+=n}
   const start=s.jobs.filter(j=>j.type==='make').reduce((b,j)=>Math.max(j.end,b),E.now(s))
-  E.job(s,'make',products[p].name+' · '+n+' ящ.',a.minutes,{kind:'boxes',qty:n,lot},start)
+  E.job(s,'make',products[p].name+', '+n+' ящ.',a.minutes,{kind:'boxes',qty:n,lot},start)
   s.today.made+=n;s.total.made+=n;s.xp+=4*n
   return true
  }
@@ -204,7 +204,7 @@ const DairyWorks=E=>{
   const capped=level>=3
   const why=capped?'Максимальный уровень':s.research?'Лаборатория занята':s.buildings.lab<Math.max(1,t.lab,level+1)?'Улучшите лабораторию':
    newItem&&s.recipes.includes(p)?'Рецепт открыт':!newItem&&!s.recipes.includes(p)?'Сначала откройте продукт':
-   newItem&&!s.recipes.includes(t.prev)?'Сначала изучите «'+products[t.prev]?.name+'»':
+   newItem&&!s.recipes.includes(t.prev)?'Сначала изучите "'+products[t.prev]?.name+'"':
    s.cash<fee?'Не хватает денег':raw(s)<litres?'Для образца нужно '+litres+' л молока':''
   return {p,track,fee,days,litres,why,capped}
  }
@@ -248,7 +248,7 @@ const DairyWorks=E=>{
   const result=E.studyResult(s,p,track,score)
   if(sample!==undefined&&!reviewed){const q=prototypes(s,p,track);E.finishLesson(s,p,q.aim,q)}
   const cost=take(s,-1,a.litres,true).cost
-  book(s,-a.fee,'Исследование · '+products[p].name)
+  book(s,-a.fee,'Исследование, '+products[p].name)
   s.today.extra+=cost+a.fee
   s.research={p,track,start:s.day,ready:result.ready,score}
   if(sample!==undefined)s.research.sample=sample

@@ -243,6 +243,26 @@ function treat(g,type,x,y,k,angle){
    grad(g,-2,0,2,0,'#dd5913','#ff9e22','#ffbf38','#f77111'),'#a94716',.3)
   line(g,-1.94,-1,-.49,-.78,'#b53c13',.27);line(g,.93,.95,1.56,.81,'#cd4a15',.32)
   line(g,-.98,1.53,-.12,1.67,'#ce5314',.27)
+ }else if(type===3||type===4){
+  g.scale(.28,.28)
+  const i=type,stroke=line,oval=ellipse
+  if(i===3){
+  stroke(g,0,-12,3,-19,'#643619',2.1)
+  oval(g,-5,-15,6,2.9,'#518938',.56)
+  shape(g,'M0 -13C-7 -13 -4 -7 -10 0C-19 11 -7 17 0 15C11 18 19 9 10 0C5 -6 7 -13 0 -13Z',grad(g,-8,-7,11,11,'#f8fa8b','#d3de3d','#81a921'),'#608020')
+  oval(g,-6,4,2.2,3.6,'#fffbd8',.47)
+  oval(g,4,7,1,1,'#99902b')
+ }else if(i===4){
+  shape(g,'M-2 -5Q1 -10 -3 -15L2 -18Q7 -9 2 -5Z','#739631','#466124')
+  oval(g,-7,-11,6,2.8,'#62a13d',.48)
+  for(const dx of [-9,9,-5,5,0]){
+   const h=13-Math.abs(dx)*.3
+   g.beginPath();g.ellipse(dx,2,6,h,0,0,Math.PI*2)
+   g.fillStyle=grad(g,dx-4,-7,dx+6,13,'#ffd962','#ff8518','#cc4c10');g.fill()
+   g.strokeStyle='#be4a10';g.lineWidth=.85;g.stroke()
+  }
+  oval(g,-1.5,-4,1.4,3,'#ffedab',.21)
+  }
  }else{
   line(g,0,-1.1,.6,-4.6,'#50302a',.58)
   shape(g,'M.4 -3Q.74 -6.3 4.26 -5.18Q3.2 -2.59 .4 -3Z',
@@ -272,8 +292,8 @@ function breakfast(g,cow,bite,t){
   arc(g,x-tilt*.61,y+.8,x,y-3.35,x+tilt,y-1.4+cos(j)*2,hues[j%7],.51+j%3*.18)
  }
  const fav=cow.favorite??0
- treat(g,(fav+2)%3,-11.3,-16.26,.77,-1.19)
- treat(g,(fav+1)%3,6.44,-17.41,.77,.71)
+ treat(g,(fav+2)%5,-11.3,-16.26,.77,-1.19)
+ treat(g,(fav+1)%5,6.44,-17.41,.77,.71)
  treat(g,0,17.43,-16.06,.94,.79)
  treat(g,fav,12.73,-17.77,1.12,-.66+bite*.09)
  treat(g,0,.29,-18.33+bite*1.63,.85,-.25+.17*bite)

@@ -282,7 +282,7 @@ function validate(s){
  if(s.today.tidy!==undefined)ensure(arr(s.today.tidy,3)&&unique(s.today.tidy)&&s.today.tidy.every(i=>num(i,0,2)))
  for(const c of activeAndAway){
   if(c.basis!==undefined)ensure(num(c.basis,0,8000))
-  ensure(num(c.id,1,s.nextCow-1)&&num(c.breed,0,5)&&num(c.coat,0,3)&&str(c.name,112)&&D.nameLimit(c.name,18)===c.name&&c.name.trim()&&num(c.temper,0,3)&&num(c.favorite,0,2))
+  ensure(num(c.id,1,s.nextCow-1)&&num(c.breed,0,5)&&num(c.coat,0,3)&&str(c.name,112)&&D.nameLimit(c.name,18)===c.name&&c.name.trim()&&num(c.temper,0,3)&&num(c.favorite,0,D.snacks.length-1))
   ensure(c.forage===undefined||range(c.forage,60,100))
   ensure(c.ribbon===undefined||num(c.ribbon,1,2))
   ensure(c.breakfast===undefined||typeof c.breakfast==='boolean')
@@ -290,8 +290,11 @@ function validate(s){
   if(c.lastRhythm!==undefined)ensure(D.validRhythm(c.lastRhythm,6))
   if(c.breakfastLog!==undefined)ensure(arr(c.breakfastLog,9)&&c.breakfastLog.every((a,i,log)=>
    a&&num(a.day,1,s.day)&&(!i||a.day>log[i-1].day)&&['heart','wish','missing','pair'].includes(a.task)&&
-   num(a.answer,0,2)&&num(a.requested,0,2)&&[a.gesture,a.order].every(x=>str(x,4)&&/^[012]{4}$/.test(x))&&
-   str(a.tray,3)&&a.tray.split('').sort().join('')==='012'))
+   num(a.answer,0,D.snacks.length-1)&&num(a.requested,0,D.snacks.length-1)&&
+   str(a.gesture,4)&&/^[012]{4}$/.test(a.gesture)&&str(a.tray,3)&&/^[0-4]{3}$/.test(a.tray)&&new Set(a.tray).size===3&&
+   str(a.order,4)&&( // Older three-food histories didn't require a matching gesture.
+    (/^[012]{3}$/.test(a.tray)&&a.requested<=2&&a.answer<=2&&/^[012]{4}$/.test(a.order))||
+    (a.order===Array.from(a.gesture,t=>a.tray[Number(t)]).join('')&&a.tray.includes(String(a.answer))))))
   ensure(c.outings===undefined||num(c.outings,0,s.day))
   if(c.nextMeal!==undefined){
    const v=c.nextMeal
@@ -409,7 +412,7 @@ function validate(s){
  if(s.focusOrder!==undefined)ensure(num(s.focusOrder,1,s.seq-1)&&s.orders.some(o=>o.id===s.focusOrder))
  ensure(arr(s.orders,48)&&arr(s.jobs,480)&&arr(s.inbound,400)&&unique([...s.orders,...s.jobs,...s.lots,...s.inbound,...s.jobs.filter(j=>j.type==='boxes').map(j=>j.lot)].map(a=>a.id)))
  for(const b of s.inbound)ensure(num(b.id,1,s.seq-1)&&num(b.i,0,D.sellers.length-1)&&D.sellers[b.i].kinds.includes(b.kind)&&num(b.qty,1,2400)&&num(b.cost)&&num(b.day,s.day)&&num(b.quality,0,100))
- for(const x of s.due)ensure(num(x.value)&&num(x.day,s.day)&&str(x.name,160-'Поступление · '.length))
+ for(const x of s.due)ensure(num(x.value)&&num(x.day,s.day)&&str(x.name,160-'Поступление, '.length))
  if(s.contract){const a=s.contract;ensure(pid(a.p)&&num(a.store,0,D.shops.length-1)&&num(a.q,1,30)&&num(a.unit,1)&&num(a.start)&&a.end===a.start+2)}
  if(s.tastingDay!==undefined)ensure(num(s.tastingDay,5,s.day))
  if(s.debuts!==undefined)ensure(arr(s.debuts,size)&&unique(s.debuts)&&s.debuts.every(p=>pid(p)&&s.recipes.includes(p)&&!s.orders.some(o=>o.p===p&&o.trial)))
@@ -492,7 +495,7 @@ function validate(s){
    if(j.batch.seriesQty!==undefined||j.batch.seriesGrade!==undefined)
     ensure(j.batch.edition&&num(j.batch.seriesQty,1,j.qty)&&num(j.batch.seriesGrade,0,100))
    ensure(j.batch.loss===undefined||num(j.batch.loss,0,8))
-   ensure(str(j.name,160-'Поступление · '.length)&&pid(j.p)&&num(j.value)&&num(j.freight)&&num(j.lag,0,5)&&num(j.batch.cost))
+   ensure(str(j.name,160-'Поступление, '.length)&&pid(j.p)&&num(j.value)&&num(j.freight)&&num(j.lag,0,5)&&num(j.batch.cost))
   }else{
    ensure(['feed','raw','milk'].includes(j.type)&&Object.hasOwn(D.materials,j.kind)&&num(j.cost)&&num(j.quality,0,100))
    if(j.kind==='raw')ensure(range(j.fat,0,12))

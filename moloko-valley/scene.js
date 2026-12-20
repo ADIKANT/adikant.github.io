@@ -330,7 +330,7 @@ function convoy(g,t,c,still,s,see){
   PastureArt.truck(g,0,0,k,dir,job.travel,f*job.route.len/9,speed,Math.atan2(uy,ux))
   g.restore()
   if(active){
-   const text=count===1?job.title:'Машин в пути · '+count
+   const text=count===1?job.title:'Машин в пути, '+count
    labels.push({text,x,y,scale:k,f})
   }
   g.restore()

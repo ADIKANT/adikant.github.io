@@ -11,8 +11,8 @@ const pathLabels={grass:'Трава',tree:'Дерево',pear:'Груша',pumpk
 const pathColors={gold:['#fff376','#f3a114','#ad5b11'],ruby:['#ff9775','#ed394e','#aa2033'],blue:['#84efff','#208fea','#2259a3'],mint:['#bff56e','#57be62','#1b7944']}
 let pathSvgID=0
 function pathLabel(k){
- if(/^[nb]\d/.test(k))return k.slice(1)+(k[0]==='b'?' · Ягоды':' · Яблоки')
- if(k.includes('-'))return k.split('-').map(pathLabel).join(' · ')
+ if(/^[nb]\d/.test(k))return k.slice(1)+(k[0]==='b'?', Ягоды':', Яблоки')
+ if(k.includes('-'))return k.split('-').map(pathLabel).join(', ')
  return pathLabels[k]||pantryCards[k]?.[1]||k
 }
 // Source boxes in the 1280 by 960 atlas. The bird's outer feather,

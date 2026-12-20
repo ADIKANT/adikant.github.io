@@ -11,10 +11,8 @@ const GameAudio=(()=>{
  function setMenuMix(levels){menuMix=levels?{...levels}:null;mix()}
  const volume=k=>((s?s.mix:menuMix)?.[k]??presets[k])/100
  // Only new takes of existing instructions need to bypass the audio cache.
- const newTakes=new Set('choosePlay tinyHay tinyApple tinyCarrot tinyWash tinyMilk tinyBottle tinyCup tinyTruck tinyGo tinyShop tinyThanks tinyStrawberry tinyPeach tinyCherry tinyShelf tinyWrong tinyStar juniorYes newFriend newLand newBottle newMilk newBreakfast newNight newShip'.split(' ').map(k=>'anya-'+k))
- const familyTakes=new Set('tinyPick newFriend juniorPet tinyHay tinyApple tinyCarrot tinyWash tinyMilk tinyBottle tinyTruck tinyGo tinyShop juniorClean juniorDemo juniorFed juniorLeft juniorRight juniorLeftAgain juniorRightAgain juniorYes juniorHay juniorApple juniorCarrot juniorMilked juniorCrate juniorMany juniorMachine materials'.split(' ').map(k=>'anya-'+k))
- const storyTakes=new Set('moreMoo momentPail morePail mooReply'.split(' ').map(k=>'anya-'+k))
- const media=k=>window.embedded?.[k+'.m4a']||'assets/'+k+'.m4a'+(storyTakes.has(k)?'?v=3.10.1':familyTakes.has(k)?'?v=3.10.0':newTakes.has(k)?'?v=3.5.0':['anya-day2','anya-week'].includes(k)?'?v=3.3.0':'')
+ // Old farms can have every prior take in the browser cache.
+ const media=k=>window.embedded?.[k+'.m4a']||'assets/'+k+'.m4a'+(k.startsWith('anya-')?'?v=3.11.0':'')
  function bytes(key){
   const url=media(key)
   if(url.startsWith('data:'))return Promise.resolve(Uint8Array.from(atob(url.slice(url.indexOf(',')+1)),c=>c.charCodeAt(0)).buffer)
@@ -513,7 +511,7 @@ const GameAudio=(()=>{
   if(!audioOn||!volume('voice')){voiceHint('muted');return}
   const clip=dynamic?instructionRecording(k):k
   if(!device&&!clip){
-   if(!replace)showVoiceText()
+   if(!replace)showVoiceText(true)
    return
   }
   const id=++shortToken
@@ -525,6 +523,7 @@ const GameAudio=(()=>{
    narrating=null;speechState(false)
    if(audioOn&&!document.hidden){
     voiceHint(played?'':'unavailable')
+    if(!played&&dynamic&&!replace&&!device)showVoiceText(true)
     ;(played?finished:unavailable)?.()
    }
   }

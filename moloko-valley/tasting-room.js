@@ -65,8 +65,8 @@ function kitchenDoor(p){
  const e=D.edition(s,p),n=D.recipeNotes(s,p).length
  if(s.research?.pilot&&s.research.p===p)return note('Аня записала рецепт. Первая серия будет доступна после внедрения.')
  if(e?.current)return seriesCard(p)
- const info=e?.review?'Отзыв за прошлую серию · '+e.review.quality+' из 100. ':''
- return line('lab','Пробная кухня',info+(n?'Сохранено образцов · '+n+'. Сравним?':'Соберите свой вкус для магазина. Пробы бесплатны.'),'kitchen:'+p,flag(n?'К пробам':'Письмо','yellow'))
+ const info=e?.review?'Отзыв за прошлую серию, '+e.review.quality+' из 100. ':''
+ return line('lab','Пробная кухня',info+(n?'Сохранено образцов, '+n+'. Сравним?':'Соберите свой вкус для магазина. Пробы бесплатны.'),'kitchen:'+p,flag(n?'К пробам':'Письмо','yellow'))
 }
 function seriesDescription(p,code,request=s.day,litres=0){
  const q=D.blendPlan(s,p,code,request,litres)
@@ -77,7 +77,7 @@ function seriesDescription(p,code,request=s.day,litres=0){
 // The glass and package belong to the lot, even after the next brief arrives.
 function blendLabel(p,code,id,caption){
  const parts=D.blendParts(code)
- const labels=parts.map((n,i)=>mixName(p,i)+' · '+mixTarget(p,parts,i).toLowerCase())
+ const labels=parts.map((n,i)=>mixName(p,i)+', '+mixTarget(p,parts,i).toLowerCase())
  return '<div class="blend-name">'+glass(p,code,id)+'<div><b>'+caption+'</b>'+small(labels.join('<br>'))+'</div></div>'
 }
 function lotRecipe(l){
@@ -85,42 +85,42 @@ function lotRecipe(l){
  const e=D.edition(s,l.p),same=e?.first===l.edition
  const code=l.blendCode??(same?e.code:null)
  if(!D.validBlend(code))return ''
- const msg=same?(e.review?'Оценка этой серии · '+e.review.quality+' из 100. Интерес +'+e.review.boost+' п.':
+ const msg=same?(e.review?'Оценка этой серии, '+e.review.quality+' из 100. Интерес +'+e.review.boost+' п.':
   'После первой доставки этой серии магазин пришлет отзыв.'):'Партия сохранила вкус и упаковку прошлой серии.'
  const offer=D.pickupInfo(s,l.p)
- return card(blendLabel(l.p,code,'lot','Свой рецепт · день '+l.edition),small(msg),
-  !offer.why&&offer.lotId===l.id?link('sampleOffer:'+l.p,'Самовывоз · '+rub(offer.value)):'',link('lab:'+l.p,'В лабораторию'))
+ return card(blendLabel(l.p,code,'lot','Свой рецепт, день '+l.edition),small(msg),
+  !offer.why&&offer.lotId===l.id?link('sampleOffer:'+l.p,'Самовывоз, '+rub(offer.value)):'',link('lab:'+l.p,'В лабораторию'))
 }
 function seriesTrail(p,e){
  const made=s.jobs.find(j=>j.lot?.edition===e.first&&j.lot.p===p)
  const drive=s.jobs.find(j=>j.p===p&&j.batch?.edition===e.first)
  const lots=s.lots.filter(l=>l.p===p&&l.edition===e.first).sort((a,b)=>a.end-b.end||a.id-b.id)
  const n=D.sum(lots,l=>l.qty)
- const where=drive?link('watch:'+drive.id,'В пути · следить за машиной'):
-  lots[0]?link('lot:'+lots[0].id,'На складе · '+plural(n)+' · открыть партию'):made?link('watch:'+made.id,'К конвейеру'):''
+ const where=drive?link('watch:'+drive.id,'В пути, следить за машиной'):
+  lots[0]?link('lot:'+lots[0].id,'На складе '+plural(n)+', открыть партию'):made?link('watch:'+made.id,'К конвейеру'):''
  const status=e.review?'Покупатели оценили на '+e.review.quality+' из 100. Интерес +'+e.review.boost+' п.':
    drive?'Первая оценка появится после доставки.':n?'На обычные заказы сначала уйдут ящики с ближайшим сроком.':
    made?'Ждем готовые ящики.':e.enabled?'Выпустите ящик и доставьте покупателям, чтобы получить отзыв.':'Включите свой рецепт для следующей партии.'
- return small('В серии · '+plural(e.made)+'. '+status)+where
+ return small('В серии, '+plural(e.made)+'. '+status)+where
 }
 function pickupDoor(p,e){
  if(!e.bid)return ''
- if(e.pickup)return small('Самовывоз для «'+D.briefShops[e.aim]+'» оформлен · день '+e.pickup+'.')
+ if(e.pickup)return small('Самовывоз для "'+D.briefShops[e.aim]+'" оформлен, день '+e.pickup+'.')
  const a=D.pickupInfo(s,p)
- const text='«'+a.name+'» · 1 ящик за '+rub(a.value)
- return a.why?small(text+'. '+a.why+'.'):btn('sampleOffer:'+p,'Самовывоз · '+text,'cream-btn')
+ const text='"'+a.name+'", 1 ящик за '+rub(a.value)
+ return a.why?small(text+'. '+a.why+'.'):btn('sampleOffer:'+p,'Самовывоз, '+text,'cream-btn')
 }
 function pickupPage({p}){
  const e=D.edition(s,p),a=D.pickupInfo(s,p)
  if(a.why)return sheet('Самовывоз','truck',note(a.why),mainBtn('back','Назад'))
  const tip=e.review?'Оценка серии уже получена.':'После первой доставки в карточке рецепта появится отзыв.'
  return sheet('Ответ на письмо','truck',
-  '<div class="bench-letter">'+blendLabel(p,e.code,'pickup','«'+a.name+'»')+
+  '<div class="bench-letter">'+blendLabel(p,e.code,'pickup','"'+a.name+'"')+
    '<p>Заберем один ящик за <b class="offer-sum">'+rub(a.value)+'</b>. Приедем сами. Оплата в <span class="offer-sum">'+eta(a.end)+'</span>.</p></div>'+
-  line('p'+p,article(p),'Партия № '+a.lotId+' · качество '+a.quality)+
+  line('p'+p,article(p),'Партия № '+a.lotId+', качество '+a.quality)+
   metrics(['Выручка',rub(a.value)],['Затраты',rub(a.cost)],['С ящика',signed(a.net)])+
   small('Цена на рынке сегодня около <span class="offer-sum">'+rub(D.quote(s,p))+'</span>. Расходы на разработку уже оплачены отдельно. '+tip)+
-  (s.orders.some(o=>o.p===p&&o.trial)?note('Для дегустации в «Доброй лавке» нужен отдельный ящик. Здесь заберут только свободный.'):'')+
+  (s.orders.some(o=>o.p===p&&o.trial)?note('Для дегустации в "Доброй лавке" нужен отдельный ящик. Здесь заберут только свободный.'):'')+
   small('Предложение действует по день '+e.until+'. Можно отказаться без штрафа.'),
   btn('back','Назад')+mainBtn('sampleSend:'+p,'Отдать 1 ящик'),pr(p).name)
 }
@@ -128,7 +128,7 @@ function seriesCard(p,showOffer=true){
  const e=D.edition(s,p)
  if(!e?.current)return ''
  const label=e.enabled?'Активен':'На паузе'
- return card(row('<b>Свой рецепт · по день '+e.until+'</b>',flag(label)),
+ return card(row('<b>Свой рецепт, по день '+e.until+'</b>',flag(label)),
   small(seriesDescription(p,e.code,e.request)),
   seriesTrail(p,e),showOffer?pickupDoor(p,e):'',
   details('Состав серии',blendLabel(p,e.code,'blend','Образец из лаборатории')),
@@ -171,7 +171,7 @@ function mixPanel(p,code,index){
  const repeated=codes.includes(code)
  const caption=mixingCue(p,b,repeated)
  const bill=blendQuote(p,code)
- const cost='Розлив · '+rub(bill.fee)+' за ящик · '+days(bill.life)
+ const cost='Розлив за '+rub(bill.fee)+' за ящик, '+days(bill.life)
  return {body:picture+'<div class="blend-status'+(b.exact&&!repeated?' ideal':'')+'" aria-live="polite">'+caption+'</div>'+
   '<div class="blend-controls">'+choose+'</div>'+small(cost),
   bar:btn(codes.length?'benchStep:compare':'benchStep:letter',codes.length?'К пробам':'К письму')+
@@ -183,7 +183,7 @@ function comparePanel(p,codes){
   const go=b.acceptable
   return '<div class="vial">'+labGlass(p,code,'sample'+i,'Проба '+testVials[i])+
    flag(b.exact?'Точно!':b.acceptable?'Подходит':'Доработать',b.acceptable?'':'yellow')+
-   '<b>'+rub(q.fee)+' · '+days(q.life)+'</b>'+
+   '<b>'+rub(q.fee)+', '+days(q.life)+'</b>'+
    small(b.exact?'Совпадает с письмом':blendTip(p,b))+
    (go?mainBtn('sampleReview:'+i,'Выбрать '+testVials[i]):'')+btn('sampleEdit:'+i,'Изменить','link')+'</div>'
  }).join('')
@@ -222,11 +222,11 @@ function reviewPanel(p,code,index,argument){
  const status=(a.open?'Можно выпускать уже сегодня.':'В день '+(s.day+a.time)+' можно внедрить рецепт.')+
   ' Серия действует четыре дня. После первой продажи покупатели пришлют отзыв.'
  const body='<div class="blend-name">'+glass(p,code,'final')+'<div><b>'+(argument?'Серия ':'Проба ')+testVials[index]+(a.exact?' точно по заказу':' подходит для заказа')+'</b>'+small(seriesDescription(p,code,s.day,a.litres))+'</div></div>'+
-  (argument?note(letterHint(activePair(p),true)):'')+note(status)+small('«'+D.briefShops[a.aim]+'» заберет один ящик за <span class="offer-sum">'+rub(a.bid)+'</span>. Самовывоз по желанию.')+metrics(['На пробу',a.litres+' л'],['Оплата',rub(a.fee)],['Останется',rub(s.cash-a.fee)])+
+  (argument?note(letterHint(activePair(p),true)):'')+note(status)+small('"'+D.briefShops[a.aim]+'" заберет один ящик за <span class="offer-sum">'+rub(a.bid)+'</span>. Самовывоз по желанию.')+metrics(['На пробу',a.litres+' л'],['Оплата',rub(a.fee)],['Останется',rub(s.cash-a.fee)])+
   small('Сейчас оплатите только разработку и отдадите молоко на пробу. Количество ящиков выберете в цехе. Там же увидите цену розлива с учетом скидок и минимальной платы.')+
   (a.why?note(a.why,'warn')+(D.raw(s)-D.rawHold(s)<a.litres?link('buy:raw','Купить молоко'):'')+
     (s.buildings.lab<Math.max(1,pr(p).lab)?link('build:lab','К строительству'):''):'')
- return {body,bar:btn('benchStep:compare','К пробам')+(a.why?btn('lab:'+p,'В лабораторию'):mainBtn('sampleFund','За рецепт · '+rub(a.fee)))}
+ return {body,bar:btn('benchStep:compare','К пробам')+(a.why?btn('lab:'+p,'В лабораторию'):mainBtn('sampleFund','За рецепт '+rub(a.fee)))}
 }
 function kitchenPage({p,code,index,stage,argument,feedback}){
  const j=D.shopBrief(s,p),letter=letters[j.aim],pair=activePair(p),codes=pair?.codes||D.recipeNotes(s,p)
@@ -247,7 +247,7 @@ function kitchenPage({p,code,index,stage,argument,feedback}){
     '<div><b>'+letter[0]+'</b>'+small('Письмо до конца дня')+'</div></div><p>'+letter[1]+'</p><strong>'+goal+'</strong>'+small('Купим один ящик за <span class="offer-sum">'+rub(D.briefPrice(s,p))+'</span>. Заберем сами.')+'</div>'+
     tip(flavors[p][2])+small('Смешайте пробу по картинке. '+(D.expert(s)?'Для заказа достаточно одной точной пробы. ':'Вторую пробу можно сделать для сравнения. ')+
     'Деньги и молоко понадобятся только при запуске.')+
-    details('Памятка технолога',small('В игре простая упаковка снижает расходы, яркая дает +2 к качеству, защитная добавляет день хранения. За точное совпадение еще +2 к качеству. Параметры и сроки условные.'),
+    details('Памятка технолога',small('Простая упаковка снижает расходы, яркая дает +2 к качеству, защитная добавляет день хранения. За точное совпадение еще +2 к качеству.'),
      link('workshop:'+p,'Как делают этот продукт')),
     bar:btn('back','Назад')+(codes.length?mainBtn('benchStep:compare','К пробам'):mainBtn('sampleEdit:0','Смешать пробу'))}
  }
@@ -305,7 +305,7 @@ function kitchenAction(id,a,b,approved=false){
  if(id==='sampleSend'){
   if(view.id!=='sampleOffer'||view.p!==k)return
   const a=D.pickupInfo(s,k)
-  if(!a.why&&success(D.pickupSeries(s,k),'Оплата в '+eta(a.end)+' · '+rub(a.value),'truck')){
+  if(!a.why&&success(D.pickupSeries(s,k),'Оплата в '+eta(a.end)+', '+rub(a.value),'truck')){
    Valley.watchJob(s.jobs.find(j=>j.type==='sale'&&j.p===k&&j.batch?.edition===s.editions[k].first&&j.name===a.name)?.id)
    sound('drive')
   }

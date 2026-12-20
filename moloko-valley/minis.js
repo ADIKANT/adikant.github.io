@@ -26,7 +26,7 @@ function backdrop(id){
  return "background-image:url('"+src+"');background-repeat:no-repeat;background-size:100% 406%;background-position:50% "+((index%4*101.5+.75)/306*100).toFixed(4)+'%;'
 }
 const rounds=typeof DairyRounds!=='undefined'?DairyRounds:require('./rounds.js')
-const {create,input,press,tradeCost,feasibleBid,limit,askUnit,rpm,ideal,truckPosition,names,paths,
+const {create,input,press,tradeCost,feasibleBid,limit,askUnit,rpm,ideal,truckPosition,names,serve,paths,
  speedNames,loadCheck,milkSteps,milkGoal,milkWidth,milkPosition}=rounds
 const flavor=['Мягкость','Аромат','Густота']
 const qualities=rounds.qualities
@@ -34,6 +34,8 @@ const marks=['мягкость','аромат','густоту']
 // All sentence fragments and controls are owned by the scene. External labels
 // are text, including the name the player gave the cow.
 const shapes={
+ pear:'<ellipse cx="24" cy="44" rx="14" ry="2.1" fill="#6f4c1d" opacity=".19"/><path d="M24 16Q21 8 28 3" stroke="#754326" stroke-linecap="round" stroke-width="3.2" fill="none"/><path d="M24 11Q11 11 9 2Q22 1 24 11" fill="#508637"/><path d="M24 9C16 9 18 19 12 24C-1 38 15 48 24 44C39 48 47 34 35 23C30 18 33 9 24 9Z" fill="#a0bb2b" stroke="#608020" stroke-width="1.5"/><path d="M21 10C15 12 19 18 11 27C6 34 14 43 24 41C34 40 37 35 32 28C25 22 30 11 21 10" fill="#dce449"/><path d="M21 12C18 18 20 21 15 26Q10 32 14 36Q21 40 26 33C32 26 24 21 25 15Z" fill="#f0ec68"/><ellipse cx="16" cy="29" rx="2.7" ry="4" transform="rotate(30 16 29)" fill="#fffbd6"/><path d="M20 15L20 18" stroke="#fffee0" stroke-width="2" stroke-linecap="round"/><g fill="#9b8223"><circle cx="27" cy="30" r=".8"/><circle cx="29" cy="34" r=".9"/><circle cx="24" cy="36" r=".6"/><circle cx="33" cy="31" r=".7"/></g>',
+ pumpkin:'<ellipse cx="24" cy="42.3" rx="17" ry="2.2" fill="#714b1e" opacity=".16"/><path d="M21 17Q26 11 21 5L27 2Q32 10 25 18Z" stroke="#346024" stroke-width="1.5" fill="#80a739"/><path d="M23 13Q15 1 6 7Q11 16 23 13Z" fill="#549438"/><path d="M20 13Q12 8 9 8" stroke="#b1db52" stroke-width="1.2" fill="none"/><g stroke="#bf4b0e" stroke-width="1.3" fill="#ec6315"><ellipse cx="13" cy="27" rx="10" ry="13"/><ellipse cx="35" cy="27" rx="10" ry="13"/><ellipse cx="18" cy="27" rx="9" ry="15" fill="#ff9222"/><ellipse cx="30" cy="27" rx="9" ry="15" fill="#ff8a16"/><ellipse cx="24" cy="28" rx="8" ry="15.5" fill="#ffaf26"/></g><path d="M6 30C9 44 41 44 42 28C47 45 4 50 6 30" fill="#da510e" opacity=".45"/><path d="M20 25Q20 18 24 17M13 22L15 18M34 18L36 23M8 20L7 23" stroke="#ffe69c" stroke-width="2.6" stroke-linecap="round" fill="none"/>',
  hay:'<path fill="#a8652e" d="M2 16 17 9l29 4v21L32 42 2 37Z"/><path fill="#efa632" d="M2 16 32 20v20L2 35Z"/><path fill="#ffe399" d="M2 16 17 8l29 4-14 8Z"/><path stroke="#ffe788" stroke-width="2" d="M4 20l26 3M4 25l26 3M4 30l26 3"/><path stroke="#905126" stroke-width="3" stroke-linejoin="round" fill="none" d="M9 37V17l13-8M24 40V19l13-8"/>',
  carrot:'<path fill="#38933d" d="M28 21C15-3 29-2 30 13 35-6 47 2 37 12 53 5 48 20 32 19Z"/><path fill="#e96722" d="M3 44C7 30 15 7 26 11 52 18 19 41 3 44Z"/><path fill="#ff9e27" d="M3 44C8 21 20 6 28 13 41 20 15 41 3 44Z"/><path stroke="#ca5119" stroke-linecap="round" stroke-width="3" d="M16 19l6 4M10 31l4 3M27 30l4 3"/>',
  apple:'<path stroke="#884129" fill="none" stroke-width="4" d="M24 18Q20 8 27 2"/><path fill="#6dac38" d="M25 14Q28 2 44 7Q38 18 25 14Z"/><path fill="#cc3820" d="M24 15C-7 1 3 52 21 44Q24 42 28 44C44 50 56 1 24 15Z"/><path fill="#fb512c" d="M24 15C-1 3 1 36 18 37Q39 41 39 19Q39 11 24 15Z"/><ellipse cx="14" cy="21" rx="4" ry="6" transform="rotate(32 14 21)" fill="#ffeace"/>',
@@ -45,8 +47,8 @@ const shapes={
  cream:'<path fill="#e6af61" stroke="#925520" stroke-width="2" d="M25 22 40 5Q47 1 46 10L30 28Z"/><ellipse cx="19" cy="30" rx="17" ry="11" transform="rotate(-22 19 30)" fill="#c08240" stroke="#915124" stroke-width="2"/><ellipse cx="18" cy="26" rx="15" ry="9" transform="rotate(-19 18 26)" fill="#fffdf2" stroke="#e9c884" stroke-width="2"/><path d="M9 28Q16 19 26 23" fill="none" stroke="#ecdcb7" stroke-width="2"/>',
  box:'<path fill="#edb75a" d="M3 12L23 5 45 12V36L23 44 3 36Z"/><path d="M23 20 45 12V36L23 44Z" fill="#b4703b"/><path d="M3 12L23 5 45 12 23 20Z" fill="#ffdc83"/><path d="M13 9 34 16V26" stroke="#fff0b8" fill="none" stroke-width="5"/>'
 }
-const foodIcons=['hay','carrot','apple']
-const icon=k=>foodIcons.includes(k)&&typeof asset==='function'&&!document.body?.classList?.contains?.('missing-toys')?
+const foodIcons=['hay','carrot','apple','pear','pumpkin']
+const icon=k=>['hay','carrot','apple'].includes(k)&&typeof asset==='function'&&!document.body?.classList?.contains?.('missing-toys')?
  '<span class="mini-icon mini-fruit'+(k==='hay'?' meadow-hay':'')+'" aria-hidden="true" style="background-position:'+({hay:0,apple:100/3,carrot:200/3})[k]+'% 0"></span>':'<svg aria-hidden="true" class="mini-icon" viewBox="0 0 48 48">'+shapes[k]+'</svg>'
 function button(key,body,cls='',disabled=false,aria='',picked){
  return '<button type="button" data-mini="'+key+'" class="mini-btn '+cls+'"'+
@@ -94,7 +96,7 @@ function roundClue(m){
   if(m.picks.some((v,i)=>want[i]!==v))return {target:'undo'}
   const next=filled===want.length
   return {target:next?'next':'pick'+want[filled],step:j?'food-'+n+'-'+filled:undefined,
-   key:next?'juniorYes':j?['juniorHay','juniorCarrot','juniorApple'][want[filled]]:'nextFood'}
+   key:next?'juniorYes':j?['juniorHay','juniorCarrot','juniorApple','juniorPear','juniorPumpkin'][want[filled]]:'nextFood'}
  }
  if(m.kind==='milk'){
   if(m.paused)return {target:'resumePulse',key:'newFast',step:'pause-'+n}
@@ -130,17 +132,17 @@ function roundClue(m){
  }
 }
 function feedPanel(m){
- const want=m.recipes[m.scores.length],favorite=names[m.fav].toLowerCase()
+ const want=m.recipes[m.scores.length],food=serve
  const heart=m.heart[m.scores.length]
  if(m.pairs){
   const items=xs=>xs.map(x=>icon(foodIcons[x])).join('')
-  const label=xs=>xs.map(x=>names[x]).join(', ')
+  const label=xs=>xs.map((x,i)=>i?names[x].toLowerCase():names[x]).join(', ')
   const given=want.slice(0,2)
-  return progress(m,'Порция',1)+prompt('В кормушке уже два угощения. Нужны все три вида корма.')+
+  return prompt('В кормушке уже два угощения. Для завтрака нужны '+m.trays[0].map(v=>names[v].toLowerCase()).join(', ')+'.')+
    '<div class="meal-given" aria-label="'+text(label(given))+'">'+items(given)+'<b>+</b>'+(m.recall?'? ?':items([want[2]])+' ?')+'</div>'+
    row(m.pairs.map((a,i)=>button('basket'+i,items(a)+'<span>'+label(a)+'</span>','mini-food basket',false,label(a),m.basket===i)),'mini-ingredients')+
    button('recall',m.recall?'Вспомнить просьбу':'Скрыть просьбу','mini-text')+
-   note(m,m.recall?'Сначала просьба дня, потом недостающий корм.':'Сегодня просит '+names[m.requested].toLowerCase()+'.')+
+   note(m,m.recall?'Сначала просьба дня, потом недостающий корм.':'Сегодня просит '+food(m.requested)+'.')+
    pair(undo(!m.picks.length),primary('Угостить',!m.picks.length))
  }
  const sequence=want.map((v,j)=>j===heart&&(m.scores.length||m.c.quickFeed)?'heart':foodIcons[v])
@@ -154,19 +156,19 @@ function feedPanel(m){
   return '<span class="mini-place '+(state?'mini-'+state:'')+'">'+(m.recall&&!ready&&pic==='heart'&&m.task!=='heart'?'<b>?</b>':icon(ready?foodIcons[m.picks[j]]:item))+
    (loved?'<em>'+icon('heart')+'</em>':ready?'<i>'+(ok?icon('tick'):'×')+'</i>':'')+'</span>'
  }).join('')+'</div>'
- const food=row(m.trays[m.scores.length].map(i=>button('pick'+i,icon(foodIcons[i])+names[i],'mini-food',m.picks.length===want.length)),'mini-ingredients')
+ const foodTray=row(m.trays[m.scores.length].map(i=>button('pick'+i,icon(foodIcons[i])+names[i],'mini-food',m.picks.length===want.length)),'mini-ingredients')
  const who=text(m.cow.name||'корова')
- const title=!m.scores.length&&!m.c.quickFeed?'Положите '+['сено','морковь','яблоко'][want[0]]+', потом '+['сено','морковь','яблоко'][want[1]]+'.':m.recall?({
+ const title=!m.scores.length&&!m.c.quickFeed?'Положите '+food(want[0])+', потом '+food(want[1])+'.':m.recall?({
   heart:icon('heart')+' Что больше всего любит '+who+'? Положите это на место сердца.',
   wish:'Вспомните, что сегодня просила '+who+'. Положите угощение на место вопроса.',
-  missing:'На завтрак нужны все три угощения. Какого не хватает?'
+  missing:'Какого угощения из трех не хватает?'
  })[m.task]:
-  m.task==='wish'?'Сегодня '+who+' просила '+names[m.requested].toLowerCase()+'. Соберите порцию по образцу.':
-  m.task==='missing'?'На место вопроса положите '+names[want[heart]].toLowerCase()+'. Соберите порцию по образцу.':
-  'На место сердца положите любимое угощение. '+names[m.fav]+'.'
- return progress(m,'Порция',m.recipes.length)+prompt(title)+shelf+food+
+  m.task==='wish'?'Сегодня '+who+' просила '+food(m.requested)+'. Соберите порцию по образцу.':
+  m.task==='missing'?'Добавьте '+food(want[heart])+'. Соберите порцию по образцу.':
+  'На место сердца положите '+food(m.fav)+'.'
+ return (m.recipes.length>1?progress(m,'Порция',m.recipes.length):'')+prompt(title)+shelf+foodTray+
  (m.c.quickFeed&&m.c.adult&&!m.c.intro?button('recall',m.recall?'Посмотреть образец':'Скрыть образец','mini-text'):'')+
- note(m,m.picks.length===want.length?'Порция готова, пора угощать!':m.picks.length?'Теперь добавьте следующий кусочек.':m.recall?'Соберите завтрак слева направо.':!m.scores.length&&!m.c.quickFeed?'Нажмите на корм или перетащите его.':'Сначала '+names[want[0]].toLowerCase()+'. Нажмите или перетащите в кормушку.')+
+ note(m,m.picks.length===want.length?'Порция готова, пора угощать!':m.picks.length?'Теперь добавьте следующий кусочек.':m.recall?'Соберите завтрак слева направо.':!m.scores.length&&!m.c.quickFeed?'Нажмите на корм или перетащите его.':'Нажмите или перетащите в кормушку.')+
  pair(undo(!m.picks.length),primary((m.c.helper?icon('tick'):'')+'Угостить',m.picks.length!==want.length))
 }
 function gauge(start,width,pos,manual=false,gold=false){
@@ -213,7 +215,7 @@ function milkPanel(m){
 }
 function millPanel(m){
  const speed=rpm(m),target=ideal(m)
- const group=(title,values,start,current)=>'<div class="mini-tuner"><b>'+title+'</b>'+row(values.map((v,i)=>button('pick'+(start+i),v,'mini-preset',false,title+' — '+v,i===current)))+'</div>'
+ const group=(title,values,start,current)=>'<div class="mini-tuner"><b>'+title+'</b>'+row(values.map((v,i)=>button('pick'+(start+i),v,'mini-preset',false,title+', '+v,i===current)))+'</div>'
  return progress(m,'Мешок',3)+prompt((m.scores.length?'Ветер '+m.winds[m.scores.length-1]+' → '+m.winds[m.scores.length]+' м/с. ':'')+'Крылья ускоряют жернова, зерно замедляет.')+
  '<div class="mini-sync">'+line('<span>Цель '+(target-5)+'–'+(target+5)+'</span>'+tag(speed+' об/мин'))+
  gauge((target-5)/1.3,10/1.3,speed/1.3)+'</div>'+
@@ -245,7 +247,7 @@ function drivePanel(m){
  const [name,hint,pace,bays]=m.road[m.scores.length]
  if(bays)return progress(m,'Участок',4)+label(name)+prompt(text(hint))+
   row(bays.map((title,i)=>button('pick'+i,title,'mini-pace')))+note(m,'Тренировка не меняет время в пути.')
- return progress(m,'Участок',4)+line(label(name)+'<span class="pace-now" aria-label="Знак · '+paceWords[pace]+'">'+paceSign(pace)+'</span>')+prompt(hint)+
+ return progress(m,'Участок',4)+line(label(name)+'<span class="pace-now" aria-label="Знак, '+paceWords[pace]+'">'+paceSign(pace)+'</span>')+prompt(hint)+
  row(speedNames.map((speed,i)=>button('pick'+i,paceSign(i)+speed,'mini-pace')))+
  note(m,'Выберите темп по знаку у дороги.')
 }
@@ -261,7 +263,7 @@ function loadPanel(m){
  }))
  const chambers=row([2,5].map((temp,i)=>{
   const content=m.picks.filter(x=>x.temp===temp),capacity=rounds.chamberSize(m,temp)
-  return button('pick'+(i+4),(m.c.helper?icon(temp===2?'drop':'bloom'):'')+'<b>+'+temp+' °C</b><span>'+Array.from({length:capacity},(_,k)=>content[k]?'№ '+m.crates[content[k].i].stop:'·').join(' / ')+'</span>','mini-zone mini-zone'+i,m.selected<0||content.length>=capacity,'Отсек плюс '+degrees(temp)+', занято '+content.length+' из '+capacity)
+  return button('pick'+(i+4),(m.c.helper?icon(temp===2?'drop':'bloom'):'')+'<b>+'+temp+' °C</b><span>'+Array.from({length:capacity},(_,k)=>content[k]?'№ '+m.crates[content[k].i].stop:'?').join(' / ')+'</span>','mini-zone mini-zone'+i,m.selected<0||content.length>=capacity,'Отсек плюс '+degrees(temp)+', занято '+content.length+' из '+capacity)
  }))
  const size=m.crates.length
  const next=size-filled,box=m.crates[m.selected]
@@ -522,6 +524,22 @@ function snack(g,i,x,y,k,angle){
   shape(g,'M0 -6Q-11 -14 -6 -18Q-3 -19 0 -11Q0 -24 5 -23Q10 -22 5 -12Q13 -17 14 -12Q15 -9 3 -5Z','#529632','#276332')
   shape(g,'M-9 -5Q-9 -11 6 -9Q14 -9 1 18Q-3 24 -9 -5Z',grad(g,-6,4,9,4,'#ffb127','#ff7918','#df491e'),'#b45c20')
   stroke(g,-7,-3,-2,-3,'#be4a19',1.7);stroke(g,3,4,6,4,'#be4a19',1.5)
+ }else if(i===3){
+  stroke(g,0,-12,3,-19,'#643619',2.1)
+  oval(g,-5,-15,6,2.9,'#518938',.56)
+  shape(g,'M0 -13C-7 -13 -4 -7 -10 0C-19 11 -7 17 0 15C11 18 19 9 10 0C5 -6 7 -13 0 -13Z',grad(g,-8,-7,11,11,'#f8fa8b','#d3de3d','#81a921'),'#608020')
+  oval(g,-6,4,2.2,3.6,'#fffbd8',.47)
+  oval(g,4,7,1,1,'#99902b')
+ }else if(i===4){
+  shape(g,'M-2 -5Q1 -10 -3 -15L2 -18Q7 -9 2 -5Z','#739631','#466124')
+  oval(g,-7,-11,6,2.8,'#62a13d',.48)
+  for(const dx of [-9,9,-5,5,0]){
+   const h=13-abs(dx)*.3
+   g.beginPath();g.ellipse(dx,2,6,h,0,0,Math.PI*2)
+   g.fillStyle=grad(g,dx-4,-7,dx+6,13,'#ffd962','#ff8518','#cc4c10');g.fill()
+   g.strokeStyle='#be4a10';g.lineWidth=.85;g.stroke()
+  }
+  oval(g,-1.5,-4,1.4,3,'#ffedab',.21)
  }else{
   stroke(g,1,-10,4,-19,'#692d1d',2.5)
   oval(g,7,-13,7,3.4,'#60ac3e',-.51)
@@ -609,41 +627,88 @@ function glass(g,x,y,scale,level,fill,t,kind){
  }
  g.restore()
 }
-// Milk is drawn from live joint positions. All contours are local to a single
-// hand and mirrored, so the thumb meets the top first and the palm never pulls down.
+// The thumb is behind the teat, opposite the index. The index seals
+// first. The other three fingers roll towards the palm in sequence.
+// Use direct curves for moving joints, keeping only static contours in path().
 const easeMilk=x=>clamp(x)**2*(3-2*clamp(x))
-function milkingHand(g,d,close,t){
- const ink='#28596c',c=easeMilk(close),open=1-c
- g.save();g.scale(d,1)
- g.translate(28+open*8,68+open*(1.35*sin(t*2.1+d)))
- const glove=grad(g,0,-24,-1,33,'#e7ffff','#9edee6','#61b9ce','#3392b2','#2e718b')
- // Sleeve, placket, folded cuff and palm behind the fingers.
- shape(g,'M49 2 C79 -1 112 14 169 47 L166 102 Q127 75 92 56 Q59 39 37 36 Z',grad(g,67,3,50,50,'#ffed9d','#ffbc44','#de7620','#a95322'),'#99441f',1.8)
- shape(g,'M104 19Q92 34 95 54M119 27Q107 39 109 64M66 28Q98 31 154 73',null,'#8d391c44',3)
- shape(g,'M114 32Q141 41 160 56M88 17Q79 18 80 39',null,'#fff7b36c',3)
- shape(g,'M-4 -15 Q9 -30 32 -14 Q44 -6 69 -5 Q81 -1 76 14 L65 40 Q60 46 38 32 Q24 30 7 26 Q-9 19 -16 -2 Q-16 -12 -4 -15Z',glove,ink,2)
- shape(g,'M49 0Q58 2 58 9M48 5Q49 8 49 11M35 26Q45 22 51 24',null,'#3486a37f',1.6)
- shape(g,'M72 -8 Q80 -7 88 -1 Q94 4 85 23 Q81 40 70 49 Q59 45 54 40 Q65 27 66 10Q67 -4 72 -8Z',glove,ink,1.7)
- shape(g,'M75 -4Q83 -2 85 2Q82 18 73 30',null,'#e6ffff',1.6)
- // Four individually hinged fingers. Tip overlap hides the teat in a full grip.
- for(let i=3;i>=0;i--){
-  const bend=easeMilk((close-i*.125)*1.9)
-  const x=-4+7*i/3+(1-bend)*(7+i*2)-5*bend
-  g.save();g.translate(x,-12+i*11.2);g.rotate(-.06+(.19-.095*i)*(1-bend)-bend*.065)
-  g.scale((i===3?.77:1)*(.86+.12*bend),i===3?.91:1)
-  shape(g,'M37 3Q36 -5 28 -6Q18 -8 4 -6C-5 -5 -8 1 -5 6Q-2 11 7 10L25 11Q36 11 37 3Z',
-   grad(g,0,-7,0,11,'#edffff','#b9eef3','#81cfde','#469bb8','#347998'),ink,1.4)
-  shape(g,'M0 -2Q5 -4 16 -3',null,'#fff9',1.7)
-  shape(g,'M16 9Q18 6 16 2M21 8L21 5',null,'#318aa77d',1.3)
+function grasp(close){
+ return [0,.16,.32,.48].map(start=>easeMilk((close-start)/.5))
+}
+function milkingHand(g,d,close,t,back=false){
+ const joints=grasp(close),seal=joints[0],curl=joints[2],palm=1-curl
+ const ink='#215a64',fold='#20606b'
+ const air=.71*sin(2.6*t+d)*(1-seal)
+ g.save();g.scale(d,1);g.translate(28,51)
+ if(back){
+  // A relaxed, bent wrist. Keep the thumb's base joined to the wrist even
+  // as its pad travels behind the udder, towards the index finger.
+  g.save();g.translate(3*palm,air)
+  shape(g,'M56 11Q89 14 114 35L173 83L160 123Q114 79 89 68Q70 56 46 49Z',
+   grad(g,94,20,66,59,'#fff0aa','#ffca62','#f5a13d','#cb681f','#943f20'),'#934e25',1.7)
+  shape(g,'M90 22Q72 33 72 58M113 36Q98 44 95 70M81 34Q117 51 153 85',null,'#a84e244f',3)
+  shape(g,'M94 25Q80 34 78 49M105 43L126 58',null,'#fff5bda3',2.2)
+  // Far palm, including the web between the thumb and first finger.
+  shape(g,'M-14 5Q-12 -6 2 -7Q23 -8 40 6L72 16L57 53Q28 48 19 43Q6 36 -10 18Z',
+    grad(g,-5,0,31,49,'#c7f4ec','#6dcdc7','#409ea8','#276a78'),ink,1.6)
   g.restore()
+  g.save();g.translate(-14+2.25*seal,7+air);g.rotate(-.18+.4*seal)
+  shape(g,'M18 -6C9 -11 -4 -12 -6 -4C-8 3 -5 10 1 14Q10 20 20 17Z',
+   grad(g,-8,3,10,3,'#3c938a','#6cbdb0','#429596','#296479'),ink,1.4)
+  shape(g,'M-3 0Q-4 -6 3 -6',null,'#a9e0c6a5',1.2)
+  g.restore();g.restore();return
  }
- // The thumb lies obliquely over the index finger.
- g.save();g.translate(6-10*easeMilk(close*2.2),-19)
- g.rotate(-.49*.5+c*.23)
- shape(g,'M32 16 Q27 11 22 9L5 6C-5 5 -7 -5 0 -9Q7 -12 22 -6Q37 -3 42 9 Q47 24 39 26Z',glove,ink,1.5)
- shape(g,'M1 -5 Q8 -8 21 -2',null,'#f4ffffbb',2.5)
- shape(g,'M15 4 Q17 1 15 -3',null,'#3595a775',1.4)
- g.restore();g.restore()
+ // The broad back of the hand carries the knuckles. The cuff encircles
+ // the wrist; the finger roots remain inside the silhouette throughout.
+ g.save();g.translate(3*palm,air)
+ const glove=grad(g,40,-3,24,51,'#d3f8e9','#8bdbcc','#51bbb7','#389eaa','#277181')
+ shape(g,'M18 0 C31 0 38 7 49 10 Q57 13 68 14 L55 51 C41 47 33 51 22 45 L3 38 Q12 20 18 0Z',glove,ink,1.65)
+ shape(g,'M25 3C38 7 41 13 54 14',null,'#e5ffed99',2)
+ shape(g,'M40 36Q44 31 49 30M45 37Q49 34 52 34M51 13Q55 18 54 23',null,'#21657175',1.35)
+ shape(g,'M57 9C64 7 76 12 78 18Q76 39 59 58Q49 58 41 51C52 37 59 24 57 9Z',
+  grad(g,63,11,50,52,'#bfeadd','#75c7c0','#3899a2','#1e667a'),ink,1.8)
+ shape(g,'M60 12Q61 25 53 39Q50 45 46 49',null,'#d2fff1',1.8)
+ shape(g,'M69 14Q76 18 74 21Q73 32 65 42',null,'#a3dfdd',1.3)
+ g.restore()
+ // The fingertips turn into depth instead of sliding as four parallel bars.
+ // Separate the fingers only at the pads. Rounded knuckles blend into one palm.
+ for(let i=3;i>=0;i--){
+  const bend=joints[i],splay=1-bend
+  const y=5.1+i*10.25-1.1*bend+air
+  const root=28.8+3*palm-i*i*.47
+  const tip=[-6,-4,0,6][i]*splay+[-14.7,-15.2,-13.1,-9.7][i]*bend
+  const knuckle=tip+(root-tip)*.52
+  const mid=y+(.55+i*.9)*splay-1.35*bend
+  const pad=y+(2.15+i*1.36)*splay+1.22*bend
+  const r=[6.85,6.91,6.43,5.6][i]
+  const high=y-r,low=y+r+1
+  g.beginPath()
+  g.moveTo(root+8,y+4)
+  g.bezierCurveTo(root+4,y-3,root-1,high+.2,root-8,high-.1)
+  g.bezierCurveTo(knuckle,mid-r-1,tip+8,pad-r-2,tip+4,pad-r)
+  g.bezierCurveTo(tip-2,pad-r+1.2,tip-3,pad+r-1,tip+5,pad+r)
+  g.bezierCurveTo(tip+10,pad+r+1,root-13,low+.15,root-7,low)
+  g.quadraticCurveTo(root-2,low,root+6,y+4)
+  g.fillStyle=grad(g,0,high-1,0,low+3,'#bcebdc','#8cdecd','#58bfb7','#389baa','#226c7c')
+  g.fill()
+  const tint=['#94dccd','#60c3bd','#41aab1','#358f9e'][i]
+  g.fillStyle=grad(g,root-13,0,root+5,0,tint+'00',tint+'ad',tint)
+  g.fill()
+  // Outline only the free edge. There are no floating joints across the palm.
+  g.beginPath()
+  if(!i){
+   g.moveTo(root+7,y)
+   g.quadraticCurveTo(root-1,high,root-8,high-.1)
+  }else g.moveTo(root-8,high-.1)
+  g.bezierCurveTo(knuckle,mid-r-1,tip+8,pad-r-2,tip+4,pad-r)
+  g.bezierCurveTo(tip-2,pad-r+1.2,tip-3,pad+r-1,tip+5,pad+r)
+  g.bezierCurveTo(tip+11,pad+r+1,root-14,low+.1,root-7,low)
+  g.strokeStyle=i?fold:ink;g.lineWidth=i===3?1.5:1.25;g.stroke()
+  g.beginPath();g.moveTo(tip+4,pad-r*.5);g.quadraticCurveTo(tip+7,pad-r*.72,knuckle,mid-r*.54)
+  g.strokeStyle='#eaffefaa';g.lineWidth=1.75;g.stroke()
+  g.beginPath();g.moveTo(knuckle+1.4,mid-2.5);g.quadraticCurveTo(knuckle+3.4,mid,knuckle+2,mid+2.6)
+  g.strokeStyle='#2c8b8966';g.lineWidth=1.3;g.stroke()
+ }
+ g.restore()
 }
 function dairyPail(g,level,t,impact,showCup){
  const top=showCup?134:147
@@ -695,9 +760,9 @@ function jet(g,from,x,y,pressure,clock){
   const f=tail+(end-tail)*k/7,l=tail+(end-tail)*(k+1)/7
   stroke(g,sx(f),sy(f),sx(l),sy(l),'#fdf9ec',w*(1-.38*f))
  }
- if(clock<.13)return
+ if(clock<.155)return
  for(let i=0;i<10;i++){
-  const a=clamp((clock-.13-i*.017)/(.21+.055*(i%4)))
+  const a=clamp((clock-.155-i*.017)/(.21+.055*(i%4)))
   if(a===0||a===1)continue
   const u=sx(1)+(i%2?-1:1)*(7+2.7*i)*a,v=y-(9+i*1.62)*sin(PI*a)
   oval(g,u,v,1.32,2.8-a,'#fffef5',(i%2?1:-1)*a*.64)
@@ -707,25 +772,27 @@ function milk(g,m,age){
  const t=m.t,n=m.scores.length,clean=m.training===1,tutor=m.training===2,small=m.c.tiny
  const goal=small?3:m.beats||milkSteps
  const press=m.flash==='next'&&n>0&&age<.69
- const side=m.held?n%2:Math.max(0,n-1)%2
- const duration=m.strokeTime||0
+ const side=Math.max(0,n-1)%2
+ const held=clamp((m.strokeTime||0)/.35)
+ // A long press has already closed the glove. A tap still needs to seal.
+ const delay=m.machine?.035:.12*(1-held)
  const preview=t%2.32
  function squeeze(hand){
-  if(m.c.reduced)return m.held&&hand===side?1:.07
+  if(m.c.reduced)return m.held&&hand===n%2?1:.07
   if(tutor||!n&&!m.held&&small){
    const beat=preview-hand*1.16
    return easeMilk(beat/.42)*(1-easeMilk((beat-.54)/.38))
   }
-  if(hand!==side)return 0
-  if(m.held)return easeMilk((t-m.heldAt)/.35)
-  if(!press)return 0
-  return easeMilk((age+duration)/.16)*(1-easeMilk((age-.2)/.36))
+  if(m.held&&hand===n%2)return easeMilk((t-m.heldAt)/.35)
+  if(!press||hand!==side)return 0
+  return easeMilk(held+age/.16)*(1-easeMilk((age-.21)/.33))
  }
  const wet=clean&&(t%3.6)>2.24
- const flow=press?(n-1+easeMilk((age-.075)/.42))/goal:n/goal
- const beat=tutor||!n&&small?preview%1.16-.26:wet?t%3.6-2.43:press?age-.02:-1
- const action=beat>=0&&beat<.66&&!m.c.reduced
- const hit=action&&beat>.13
+ const demo=tutor||!n&&!m.held&&small
+ const beat=demo?preview%1.16-.29:wet?t%3.6-2.43:press?age-delay:-1
+ const action=beat>=0&&beat<.56&&!m.c.reduced
+ const hit=action&&beat>.155
+ const flow=press?(n-1+easeMilk((beat-.155)/.36))/goal:n/goal
  PastureArt.cow(g,int(m.cow.id),99,184,1.38,t,1,0,0,0,press&&m.success,m.cow,'milk')
  // The close-up has its own light but shares the barn's time and weather.
  g.save();g.translate(368,2)
@@ -754,6 +821,10 @@ function milk(g,m,age){
  shape(g,'M-98 -4 C-95 25 -73 45 -58 47 Q-30 61 -5 53 Q10 63 46 50 Q85 48 99 -6Z',peach,'#b46854',1.6)
  shape(g,'M-117 -10Q-105 23 -62 25L-69 20Q-38 31 -12 16Q9 8 35 16 Q82 40 107 -9Z',grad(g,0,4,0,26,'#fff9ed','#f4e3bc','#d89661'))
  shape(g,'M-15 -7Q-17 14 0 13Q23 8 41 18Q66 24 75 -3Z',m.cow.breed===1?'#926141':m.cow.breed===2?'#a45c36':'#473734')
+ const grip=i=>wet&&!i?.82:squeeze(i)
+ if(!m.machine&&(!clean||wet)){
+  milkingHand(g,-1,grip(0),t,true);milkingHand(g,1,grip(1),t,true)
+ }
  for(let i=0;i<2;i++){
   const d=i?1:-1,pressure=clean||m.machine?0:squeeze(i)
   g.save();g.translate(d*28,49);g.scale(1-.14*pressure,1)
@@ -799,10 +870,10 @@ function milk(g,m,age){
    g.restore()
   })
  }else{
-  milkingHand(g,-1,wet?.82:squeeze(0),t)
-  milkingHand(g,1,squeeze(1),t)
+  milkingHand(g,-1,grip(0),t)
+  milkingHand(g,1,grip(1),t)
  }
- const stream=m.machine?0:(wet?-1:tutor||!n&&small?preview>1.16?1:-1:side?1:-1)*28
+ const stream=m.machine?0:(wet?-1:demo?preview>1.16?1:-1:side?1:-1)*28
  if(action)jet(g,m.machine?131:100,stream,clean?136:150+(1-flow)*6,1,beat)
  if(m.lastGold&&press)shine(g,63,150,9*(1-age/.69))
  // The progress column is outside the pail, so the metal itself remains opaque.
@@ -1214,10 +1285,9 @@ function mount(host,kind,context={},finish,ending=null){
     return
    }
    const hold=!m.manual&&m.flash==='next'&&m.t-m.fx<.4
-   if(hold!==beatButton.disabled){
-    beatButton.disabled=hold
-    beatButton.textContent=hold?'Отпустите…':m.machine?'Дать импульс':(m.scores.length%2?'Правая':'Левая')+' рука · Сжать'
-   }
+   // The stroke has already ended on release. Leave the next hand's
+   // label in place while the button briefly waits for the glove to open.
+   if(hold!==beatButton.disabled)beatButton.disabled=hold
   }
  }
  function draw(){
@@ -1291,7 +1361,7 @@ function mount(host,kind,context={},finish,ending=null){
    kind==='milk'&&m.training===3?'Закрепите четыре стакана. Установлено '+[1,2,4,8].filter(x=>x&m.cups).length+' из 4.':
    kind==='milk'&&m.manual&&!m.training&&!m.paused&&!m.hands?'Цель от '+(milkGoal(m)-milkWidth(m))+' до '+(milkGoal(m)+milkWidth(m)):
    kind==='drive'&&m.started&&m.road[m.scores.length][3]?m.road[m.scores.length][1]:
-   kind==='drive'&&m.started?m.road[m.scores.length][0]+'. '+m.road[m.scores.length][1]+' Знак «'+paceWords[m.road[m.scores.length][2]]+'». Темп «'+speedNames[m.road[m.scores.length][2]]+'».':
+   kind==='drive'&&m.started?m.road[m.scores.length][0]+'. '+m.road[m.scores.length][1]+' Знак "'+paceWords[m.road[m.scores.length][2]]+'". Темп "'+speedNames[m.road[m.scores.length][2]]+'".':
    kind==='load'&&m.selected>=0?'Ящик № '+m.crates[m.selected].stop+', плюс '+degrees(m.crates[m.selected].temp):''
   get('.mini-reader').textContent=kind==='trade'?tradeSpeech(m):
    [get('.mini-line')?.textContent,noteEl?.textContent,detail].filter(Boolean).map(t=>/[.!?]$/.test(t)?t:t+'.').join(' ')
@@ -1299,11 +1369,15 @@ function mount(host,kind,context={},finish,ending=null){
    const gate=kind==='drive'&&m.started&&m.road[m.scores.length]?.[3]
    // Never promise a yield bonus at capacity, name a different treat
    // or tell the player to install cups during a three-pulse check.
-   const clip=gate||kind==='milk'&&m.paused?'':kind==='drive'?m.started?'drivePractice':'drive':
-    kind==='feed'?m.task==='heart'?'feed':m.recall&&m.picks.length<=m.heart[m.scores.length]?'pathRemember':'':
-    kind==='load'?'load':kind==='lab'?'work':kind==='milk'&&exact&&!m.training&&!m.hands?(m.manual?'easyRhythm':m.machine?'firstPulse':''):
+   const breakfast=()=>m.pairs?'feedPair':m.picks.some((p,i)=>p!==m.recipes[m.scores.length][i])?'feedRedo':
+    m.picks.length===m.recipes[m.scores.length].length?'feedReady':
+    !m.scores.length&&!m.c.quickFeed?'feedFirst':m.task==='heart'?'feed':
+    !m.recall?'feedShown':m.task==='missing'?'feedMissing':'feedWish'
+   const clip=gate?'gateHelp':kind==='milk'&&m.paused?'milkPause':kind==='drive'?m.started?'drivePractice':'drive':
+    kind==='feed'?breakfast():
+    kind==='load'?'load':kind==='lab'?'work':kind==='milk'&&exact&&!m.training&&!m.hands?(m.manual?'easyRhythm':m.machine?'firstPulse':'milkSpace'):
     kind==='milk'?direction?.key:kind
-   const extra=kind==='trade'?tradeSpeech(m):gate?m.road[m.scores.length][3].join('. '):kind==='drive'&&m.started?'Знак «'+paceWords[m.road[m.scores.length][2]]+'».':detail
+   const extra=kind==='trade'?tradeSpeech(m):gate?m.road[m.scores.length][3].join('. '):kind==='drive'&&m.started?'Знак "'+paceWords[m.road[m.scores.length][2]]+'".':detail
    const spoken=[...instruction,extra].filter(Boolean).join(' ')
    const stamp=[kind,m.scores.length,m.picks.length,m.selected,m.started,m.route,m.training,m.paused,m.recall,m.sail,m.grain,m.ask,m.qty,spoken].join('/')
    context.setInstruction?.(spoken,stamp,clip)
@@ -1622,5 +1696,5 @@ function visitMilk(host,c,n){
  m.training=0;m.scores=Array(n).fill(100)
  mount(host,'milk',c,null,m)
 }
-return {mount,destroy,backdrop,visitMilk}
+return {mount,destroy,backdrop,visitMilk,foodIcon:i=>icon(foodIcons[i])}
 })()

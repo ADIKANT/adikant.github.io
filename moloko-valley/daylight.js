@@ -3,12 +3,12 @@ const gridNames={flat:'Фиксированный',market:'По часам',roof
 const clockHour=h=>new Date(Math.round(h*60)*60000).toISOString().slice(11,16)
 function hourCaption(m){
  const c=D.climate(s,m)
- return formatTime(m)+' · '+c.name+' · '+c.temp+'°'+(D.expert(s)?' · Свет '+c.light+'%':'')
+ return formatTime(m)+', '+c.name+', '+c.temp+'°'+(D.expert(s)?', свет '+c.light+'%':'')
 }
 function skyPanel(c){
  const m=view.minute??s.today.minutes
  return '<div class="weather-window">'+morningArt(c)+'<div id="hourRead">'+hourCaption(m)+'</div></div>'+
-  '<div class="sunrise">'+row('<span>Восход · '+clockHour(c.sunrise)+'</span> ','<span>Закат · '+clockHour(c.sunset)+'</span>')+
+  '<div class="sunrise">'+row('<span>Восход, '+clockHour(c.sunrise)+'</span> ','<span>Закат, '+clockHour(c.sunset)+'</span>')+
   '<input aria-label="Посмотреть погоду по часам" id="lookHour" type="range" min="0" max="839" value="'+m+'" aria-valuetext="'+hourCaption(m)+'">'+
   small('Потяните ползунок и посмотрите, как меняется долина. Время на ферме стоит.')+'</div>'+
   (D.expert(s)?gridDoor():'')
@@ -21,16 +21,16 @@ function exploreHour(slider){
  $('#hourRead').textContent=hourCaption(v)
  slider.setAttribute('aria-valuetext',hourCaption(v))
  const cv=$('#farmPostcard')
- cv.setAttribute('aria-label','Ваша ферма · '+hourCaption(v))
+ cv.setAttribute('aria-label','Ваша ферма, '+hourCaption(v))
  cv.repaint?.()
 }
 function hayWeather(a){
  if(s.today.cut||!s.buildings.field||D.climate(s).season===3||a.why)return ''
  const q=D.dryHayInfo(s)
  if(q.why)return line('sun','Сушка на солнце',q.why+'. Обычный сбор доступен сразу.','weather',flag('Прогноз'))
- return card(row('<b>Солнечная сушка</b>',flag('Качество '+q.quality+'/100')),
-  small('Оставим траву на солнце еще на час. Получим '+a.qty+' кг без помола, с качеством '+q.quality+' вместо 94. Коровам понравится.'),
-  btn('dryHay','Высушить · '+q.time+' мин · '+rub(a.cost)))
+ return card(row('<b>Солнечная сушка</b>',flag(hayName(q.quality))),
+  small('Сушка займет еще час. Получим '+a.qty+' кг без помола. '+forageExplanation(a.qty,q.quality,true,q.time)),
+  btn('dryHay','Сушить '+q.time+' мин за '+rub(a.cost)))
 }
 function gridDelta(delta){
  if(!delta)return 'Базовая цена'
@@ -43,18 +43,18 @@ function gridDoor(a,p,n,select=false){
  if(a?.grid&&!t.made){
   const choices=D.tariffs.map(key=>D.tariffInfo(s,key,p,n,select)).filter(x=>!x.why).sort((x,y)=>x.fee-y.fee)
   const best=choices[0],save=a.grid.fee-best.fee
-  const lead=gridNames[t.grid||'flat']+' · '+rub(a.grid.fee)
-  const hint=save>0?'«'+gridNames[best.key]+'» на '+rub(save)+' дешевле.':'Можно сравнить по часам.'
-  return line('sun',lead,'Розлив · '+plural(n)+'. '+hint,'power',flag('Тарифы'))
+  const lead=gridNames[t.grid||'flat']+', '+rub(a.grid.fee)
+  const hint=save>0?'"'+gridNames[best.key]+'" на '+rub(save)+' дешевле.':'Можно сравнить по часам.'
+  return line('sun',lead,'Розлив за '+plural(n)+'. '+hint,'power',flag('Тарифы'))
  }
- const tail=t.made?'Сегодня · '+gridDelta(t.energyDelta||0)+'. '+(flexible?'Сравните время следующего розлива.':'Можно выбрать тариф на завтра.'):
-  a?.grid?'За '+plural(n)+' · '+gridDelta(a.grid.delta)+'. Изменить можно до первого розлива.':'Утверждаем до первого розлива.'
- return line('sun','Тариф · '+gridNames[t.grid||'flat'],tail,t.made&&!flexible?'power:next':'power',flag(t.made?flexible?'По часам':'На завтра':'Выбрать'))
+ const tail=t.made?'Сегодня, '+gridDelta(t.energyDelta||0)+'. '+(flexible?'Сравните время следующего розлива.':'Можно выбрать тариф на завтра.'):
+  a?.grid?'За '+plural(n)+', '+gridDelta(a.grid.delta)+'. Изменить можно до первого розлива.':'Утверждаем до первого розлива.'
+ return line('sun','Тариф, '+gridNames[t.grid||'flat'],tail,t.made&&!flexible?'power:next':'power',flag(t.made?flexible?'По часам':'На завтра':'Выбрать'))
 }
 function gridReceipt(){
  if(!D.expert(s))return ''
- return line('sun',s.today.made?'Тариф · '+gridNames[s.today.grid||'flat']:'Сегодня без розлива',
-  (s.today.made?gridDelta(s.today.energyDelta||0)+' за день. ':'')+'Завтра · '+gridNames[s.nextGrid||'flat'],'power:next',flag('Выбрать'))
+ return line('sun',s.today.made?'Тариф, '+gridNames[s.today.grid||'flat']:'Сегодня без розлива',
+  (s.today.made?gridDelta(s.today.energyDelta||0)+' за день. ':'')+'Завтра, '+gridNames[s.nextGrid||'flat'],'power:next',flag('Выбрать'))
 }
 function powerAction(id,value){
  if(!D.expert(s))return
@@ -93,7 +93,7 @@ function powerAction(id,value){
  }
  if(id==='saveGrid'&&D.setGrid(s,view.key,view.later)){
   if(!s.tips.includes('firstGrid'))s.tips.push('firstGrid')
-  const msg=(view.later?'Завтра':'Сегодня')+' · '+gridNames[view.key]
+  const msg=(view.later?'Завтра':'Сегодня')+', '+gridNames[view.key]
   persist();sound('bell');back()
   toast(msg,'sun')
  }
@@ -178,8 +178,8 @@ function powerPage({later=false,key,p,n,select,wait,forOrder,example}){
  return sheet('Энергия цеха','sun',
   tabs([['gridTime:now','Сегодня'],['gridTime:next','Завтра']],'gridTime:'+(later?'next':'now'))+
   (current?small('Первая партия закрепила тариф до вечера. Можно выбрать время или тариф на завтра.'):'')+
-  (later?small('Пример для одного ящика в 08:00. После события погода и цены могут измениться.'):row('<b>'+plural(n)+' · '+pr(p).name+'</b>',flag(formatTime(morning))))+
-  (current?row('<b>Тариф · '+gridNames[key]+'</b>',flag('До вечера')):'<div class="grid-choices">'+chooser+'</div>')+
+  (later?small('Пример для одного ящика в 08:00. После события погода и цены могут измениться.'):row('<b>'+plural(n)+', '+pr(p).name+'</b>',flag(formatTime(morning))))+
+  (current?row('<b>Тариф, '+gridNames[key]+'</b>',flag('До вечера')):'<div class="grid-choices">'+chooser+'</div>')+
   (!later&&!waiting?deadlineNote(D.launchWindow({...s,today:{...s.today,grid:key}},p,n,select,forOrder)):'')+warning+offer+sameRate+details('Как считаем цену',small(explain[key]))+
   (!later?card(count('Базовый розлив',rub(a.regular)),count('С тарифом',rub(a.fee)),small('Включая ваши запасы сырья для цеха. Цена розлива не опустится ниже 35 ₽ за ящик.')):'')+
   (key==='flat'?'':'<h2>Разница в цене за ящик</h2>'+
@@ -187,5 +187,5 @@ function powerPage({later=false,key,p,n,select,wait,forOrder,example}){
    '<div class="energy-slots">'+schedule+'</div>'+preview)+
   link('weather','Посмотреть солнце и облака'),
   btn('back',example?'Пропустить':'Назад')+(waiting?mainBtn('waitGrid','Дождаться '+formatTime(wait),!!waiting.why):current?
-   mainBtn('gridTime:next','На завтра'):mainBtn('saveGrid',later?'На завтра':'Выбрать тариф',!!now.why)),'Эксперт · день '+day)
+   mainBtn('gridTime:next','На завтра'):mainBtn('saveGrid',later?'На завтра':'Выбрать тариф',!!now.why)),'Эксперт, день '+day)
 }

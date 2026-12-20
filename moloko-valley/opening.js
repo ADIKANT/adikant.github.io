@@ -1,9 +1,9 @@
 // A guided entrance and the optional voice companion. The map remains freely explorable.
 const plays={
- little:{age:'3+',name:'Вместе с малышом',icon:'cow',copy:'Игра в картинках без спешки. До 3 лет — вместе со взрослым.'},
- junior:{age:'7+',name:'Юный фермер',icon:'shed',copy:'Аня покажет каждый шаг. Часы на паузе, расходы меньше.'},
- classic:{age:'12+',name:'Хозяин долины',icon:'truck',copy:'Развивайте ферму, торгуйте и открывайте рецепты.'},
- expert:{age:'Взрослым',name:'Эксперт',icon:'lab',copy:'Сравните тарифы и время розлива. Подберите рецепт для кафе. Сложность занятий меняется отдельно.'}
+ little:{age:'3+',name:'Вместе с малышом',icon:'cow',copy:'Угощайте коровку, собирайте молоко и слушайте истории. До 3 лет играйте вместе со взрослым.'},
+ junior:{age:'7+',name:'Юный фермер',icon:'shed',copy:'Аня покажет, как выполнить первый заказ. Время на паузе, расходы меньше.'},
+ classic:{age:'12+',name:'Хозяин долины',icon:'truck',copy:'Выбирайте заказы и цену. Тариф на электричество один, дойка и вопросы обычной сложности.'},
+ expert:{age:'Взрослым',name:'Эксперт',icon:'lab',copy:'Подбирайте тариф и время розлива, готовьте на заказ для кафе. Дойка и вопросы сложнее.'}
 }
 const tales=[
  ['firstMorning','Знакомство на лугу','cow','Аня гладит корову у утреннего пастбища'],
@@ -98,12 +98,12 @@ function prefetchScene(id){
 function styles(){
  previewArt('opening')
  return sheet('Как будем играть?','guide',
-  '<div class="mode-hello">'+friendPortrait()+'<p>Коровка ждет угощение. А у красного домика можно построить ферму!</p></div>'+
+  '<div class="mode-hello">'+friendPortrait()+'<p>Между 12+ и режимом "Эксперт" можно переключаться на той же ферме.</p></div>'+
   '<div class="mode-list">'+D.styles.map(k=>{
    const a=plays[k]
    return btn('pickMode:'+k,img(a.icon,'')+'<span><b>'+a.name+'</b>'+small(a.copy)+'</span><strong>'+a.age+'</strong>','mode-pick '+k)
   }).join('')+'</div>'+
-  '<div class="mode-about">'+icon('sound')+'<span>В 3+ и 7+ голос включен сразу. Для остальных есть динамик.</span></div>')
+  '<div class="mode-about">'+icon('sound')+'<span>В 3+ и 7+ Аня говорит сама. В 12+ и в режиме "Эксперт" нажмите кнопку озвучки.</span></div>')
 }
 function intro({slide:i,listen,replay}){
  previewArt('opening')
@@ -118,7 +118,7 @@ function intro({slide:i,listen,replay}){
   '<div class="tale-text">'+friendPortrait()+'<p aria-live="polite">'+AnyaLines[key]+'</p></div>'+
   '<div class="tale-road">'+nav+'</div>'+
   btn('introVoice',icon(listen&&audioOn?'sound':'muted')+(!audioOn?'Включить звук и чтение':listen?'Остановить чтение':'Читать вступление'),'reading-toggle'),
-  (more?btn(action,replay?'Вернуться':'Пропустить')+mainBtn('slide:'+(i+1),showPicture(i?'ride':'plant',['В цех','В магазин'][i])):mainBtn(action,showPicture(draft?.play==='little'?'stroke':'shed',text))),'Путь молока · '+(i+1)+' из 3')
+  (more?btn(action,replay?'Вернуться':'Пропустить')+mainBtn('slide:'+(i+1),showPicture(i?'ride':'plant',['В цех','В магазин'][i])):mainBtn(action,showPicture(draft?.play==='little'?'stroke':'shed',text))),'Путь молока, '+(i+1)+' из 3')
 }
 function introAction(id,a){
  if(id==='replayIntro')return show('intro',{slide:0,replay:true,listen:audioOn})
@@ -411,7 +411,7 @@ function firstFill(a){
   tip('В магазине ждут один ящик. В нем 20 бутылок по литру. Соседи помогут нам с розливом.')+
   row('<b>Работа цеха</b>',flag(rub(a.fee)))+row('Останется молока','<b>'+a.after+' л</b>')+
   storyDoor('Pack')+link('fullDetails','Показать все расчеты'),
-  mainBtn('produce',showPicture('pack','Наполнить ящик · '+rub(a.fee))),'Кооператив')
+  mainBtn('produce',showPicture('pack','Наполнить ящик за '+rub(a.fee))),'Кооператив')
 }
 function firstTripPage(o,a,b){
  return sheet('Везем молоко','truck',
@@ -483,7 +483,7 @@ function discoveryDoor(full=false){
  const stamps=D.discoveries(s),n=stamps.filter(Boolean).length
  const index=stamps.indexOf(0)
  if(!full&&index<0)return ''
- return line('journal','Мои открытия',index<0?'Все наклейки собраны!':'Следующая наклейка · '+discoveryTopics[index][1],
+ return line('journal','Мои открытия',index<0?'Все наклейки собраны!':'Следующая наклейка, '+discoveryTopics[index][1],
   'discoveries',flag(n+' из '+stamps.length,n?'yellow':''))
 }
 function discoveryPage({index}){
@@ -492,7 +492,7 @@ function discoveryPage({index}){
  const i=chosen?index:stamps.indexOf(0)
  const row=discoveryTopics.map(([id,title],n)=>btn('stamp:'+n,sticker(id)+
    (stamps[n]?'<i>'+icon('check')+'</i>':'')+'<small>'+title+'</small>',
-  'stamp-tile'+(stamps[n]?' earned':'')+(n===i?' looking':''),false,title+(stamps[n]?' · готово':''))).join('')
+  'stamp-tile'+(stamps[n]?' earned':'')+(n===i?' looking':''),false,title+(stamps[n]?', готово':''))).join('')
  let info=all&&!chosen?tip(AnyaLines.weekDone):''
  let next=btn('tasting','Книга вкусов','primary')
  if(i>=0){
@@ -502,8 +502,8 @@ function discoveryPage({index}){
     'Три рейса позади. С третьего дня можно строить свой цех.','Своя линия экономит деньги на каждом ящике.',
     'Заходи на опыты с Аней.','Теперь в магазине можно попробовать новый вкус.']
   info=tip(done?memory[i]:AnyaLines[key])
-  if(done)info+=flag('Наклейка получена · день '+done)
-  else if(i===3)info+=note('Уже доставили · '+s.total.ship+' из 3')
+  if(done)info+=flag('Наклейка получена, день '+done)
+  else if(i===3)info+=note('Уже доставили, '+s.total.ship+' из 3')
   else if(i===4||i===5){
    const kind=i===4?'works':'lab',a=D.buildInfo(s,kind)
    info+=a.why?note(a.why):small('Стройка стоит '+rub(a.cost)+'. Проверьте запас денег на корм и рейс.')
@@ -517,5 +517,5 @@ function discoveryPage({index}){
  }
  return sheet('Мои открытия','journal',
   '<div class="weekly-tiles">'+row+'</div>'+info+storiesDoor()+small('Собирайте в любом порядке. Срока нет. Альбом всегда можно открыть через логотип фермы.'),
-  btn('back','Назад')+next,'Наклейки · '+count+' из '+stamps.length)
+  btn('back','Назад')+next,'Наклеек '+count+' из '+stamps.length)
 }

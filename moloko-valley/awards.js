@@ -61,7 +61,7 @@ function leagueMorning(s){
   recent.unshift({until:l.until,p:l.p,rank,sold})
   if(s.replay?.week===l.start&&s.replay.rank===undefined){
    Object.assign(s.replay,{rank,count:sold[0],seal:!!D.currentShelf(s)?.sealed})
-   D.note(s,'Реванш · '+(rank&&rank<=3?'пьедестал ваш!':'кубок завершен.')+' Продано '+sold[0]+' ящ.','trophy')
+   D.note(s,'Реванш, '+(rank&&rank<=3?'пьедестал ваш!':'кубок завершен.')+' Продано '+sold[0]+' ящ.','trophy')
   }
   recent.length=Math.min(recent.length,8)
   if(rank&&rank<=3){
@@ -69,14 +69,14 @@ function leagueMorning(s){
    const points=[100,60,35][rank-1]
    s.xp+=points
    D.inviteMaster(s)
-   D.note(s,'Кубок долины · '+D.products[l.p].name+'. Место '+rank+'! Получено '+points+' опыта.','trophy')
+   D.note(s,'Кубок долины, '+D.products[l.p].name+'. Место '+rank+'! Получено '+points+' опыта.','trophy')
   }
  }
  // Choose from recipes that can be made as the week begins. Prefer variety.
  const pool=s.recipes.filter(p=>!recent.slice(0,Math.min(2,s.recipes.length-1)).some(r=>r.p===p))
  const p=pool[Math.floor(D.roll(s.seed,s.day,540)*pool.length)]
  s.league={start:s.day,until:s.day+6,p,cups,recent}
- D.note(s,'Кубок долины · '+D.products[p].name+'. Считаем продажи до конца дня '+s.league.until+'.','p'+p)
+ D.note(s,'Кубок долины, '+D.products[p].name+'. Считаем продажи до конца дня '+s.league.until+'.','p'+p)
 }
 return {achievements,collectHonors,standings,leagueMorning}
 }

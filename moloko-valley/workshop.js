@@ -5,11 +5,11 @@ const foodLibrary=(()=>{
  const brands='https://logikamoloka.ru/brands',home='https://prostokvashino.ru/'
  const fruit='https://actibio-club.ru/',dairy='https://logikamoloka.ru/milk/danissimo/'
  const notes=[
-  [0,'Что проверим перед розливом?',[0,7,5],'Пастеризация — это нагрев. Затем молоко быстро охлаждают. Проверка сырья, чистая тара и хранение в холоде важны на всем пути.',
+  [0,'Что проверим перед розливом?',[0,7,5],'При пастеризации молоко нагревают, а потом быстро охлаждают. Проверка сырья, чистая тара и хранение в холоде важны на всем пути.',
    ['Проверить молоко','Нагреть и охладить','Разлить по бутылкам'],home],
   [11,'Что добавит вкус клубники?',[2,7,3],'В йогурт добавляют закваску. При сквашивании молоко густеет. Для фруктового вкуса соединяют основу и наполнитель.',
    ['Подготовить молоко','Сквасить основу','Вмешать клубнику в готовую основу'],fruit],
-  [9,'Какая упаковка поместится в карман?',[9,4,1],'Actimuno — кисломолочный напиток в маленькой бутылочке. Для сквашивания в молоко добавляют закваску. В игре для напитка важна текучесть.',
+  [9,'Какая упаковка поместится в карман?',[9,4,1],'Кисломолочный напиток Actimuno разливают в маленькие бутылочки. Для сквашивания в молоко добавляют закваску.',
    ['Подготовить молоко','Добавить закваску','Разлить готовый напиток'],'https://logikamoloka.ru/press-centr/news/vstrechayte-actimuno-novoe-imya-v-ukreplenii-immuniteta'],
   [4,'Какая основа нужна для творожного десерта?',[4,8,9],'У творожного десерта нежная основа. В двухслойном варианте добавку можно попробовать отдельно или перемешать с основой.',
    ['Получить творог','Сделать нежную основу','Добавить второй слой'],dairy],
@@ -19,11 +19,11 @@ const foodLibrary=(()=>{
    ['Подготовить молоко','Внести кефирную закваску','Охладить готовый кефир'],'https://logikamoloka.ru/milk/biobalance/'],
   [6,'Что будем сквашивать для сметаны?',[6,8,9],'Чтобы получить сметану, сквашивают сливки. Получается продукт гуще сливок. Консистенцию удобно сравнивать на ложке.',
    ['Отделить сливки','Добавить закваску','Охладить сметану'],home],
-  [4,'Что отделяют от сгустка?',[8,3,6],'При сквашивании молока образуется мягкий сгусток. Чтобы получить творог, отделяют жидкую часть — сыворотку. Ее тоже можно использовать.',
+  [4,'Что отделяют от сгустка?',[8,3,6],'При сквашивании молока образуется мягкий сгусток. Чтобы получить творог, отделяют сыворотку, жидкую часть молока. Ее тоже можно использовать.',
    ['Сквасить молоко','Отделить сыворотку','Упаковать творог'],home+'product/tvorog-rassypchatyy-5--480-g/'],
   [9,'Из чего сначала сделаем топленое молоко?',[0,8,6],'Сначала молоко долго нагревают. Оно становится кремовым и приобретает вкус топленого молока. В остывшую основу добавляют закваску.',
    ['Получить топленое молоко','Остудить основу','Добавить закваску'],home+'product/ryazhenka-3-2-930-ml/'],
-  [8,'Что осталось от приготовления творога?',[8,4,5],'В напитке «Актуаль» соединяются молочная сыворотка и сок. Так можно найти применение сыворотке после выпуска творога. В игре ее расход пересчитан в литры молока.',
+  [8,'Что осталось от приготовления творога?',[8,4,5],'В напитке "Актуаль" соединяются молочная сыворотка и сок. Так можно найти применение сыворотке после выпуска творога.',
    ['Собрать сыворотку','Соединить с соком','Проверить вкус напитка'],'https://logikamoloka.ru/milk/actual/'],
   [3,'Какой фрукт нужен для этого йогурта?',[3,7,2],'Для разных вкусов йогурта можно взять одну молочную основу. На пробе проверяют, как сладость фрукта сочетается с кислинкой йогурта.',
    ['Подготовить молоко','Сквасить молочную основу','Смешать основу с персиковым пюре'],fruit],
@@ -40,11 +40,11 @@ function labInvitation(p){
  const review=s.reviews?.[p],feedback=review&&review.quality>=92
  return line('lab','Как это делают?','Пять шагов с Аней. Сравнение образцов бесплатно.','workshop:'+p,flag('Открыть'))+
   kitchenDoor(p)+
-  (p===7?'<div class="dessert-door">'+ingredient(5)+btn('curd','Из творога в сырок · попробовать','link')+'</div>':'')+
+  (p===7?'<div class="dessert-door">'+ingredient(5)+btn('curd','Из творога в сырок, попробовать','link')+'</div>':'')+
   (s.debuts?.includes(p)?small('Лавка дождется следующего подходящего дня. Утром проверьте место на линии и на складе.'):'')+
-  (pending?line('truck','Новинка для «Доброй лавки»','Доставьте 1 ящик до вечера, чтобы получить отзыв.','order:'+pending.id,flag('На пробу','yellow')):'')+
+  (pending?line('truck','Новинка для "Доброй лавки"','Доставьте 1 ящик до вечера, чтобы получить отзыв.','order:'+pending.id,flag('На пробу','yellow')):'')+
   (review?card(row('<b>Отзыв из лавки</b>',flag('День '+review.day)),
-    small(feedback?'«Покупателям понравилось! Хотим такое же качество в следующий раз».':'«Уже неплохо! Если привезете партию с оценкой от 92, о новинке узнает больше покупателей».'),
+    small(feedback?'"Покупателям понравилось! Хотим такое же качество в следующий раз".':'"Уже неплохо! Если привезете партию с оценкой от 92, о новинке узнает больше покупателей".'),
     count('Качество',review.quality+' из 100'),count('Интерес после пробы','+'+review.boost+' п.')):'')
 }
 // Alternatives for the same operation, independent of the two labels in
@@ -118,17 +118,21 @@ function materialLesson(p){
   included.length?small('<b>Входит в цену</b><br>'+included.join(', ')+'.'):'',
   ...specific,small('Молоко считаем отдельно. Для урока ничего покупать не нужно.'))
 }
-function materialChoice(p){
- const need=pr(p).needs
- return '<h2>Чем укомплектуем линию?</h2>'+small('Цех сам докупит недостающее. Со своим запасом розлив дешевле. Успеет ли поставка к первому ящику?')+
-  need.map(kind=>{
-   const m=D.materials[kind],q=s.supplies[kind].qty
+function materialChoice(p,select=false){
+ return small('В цену розлива все включено. Свои материалы снижают цену, если они уже на складе.')+
+  pr(p).needs.map(kind=>{
+   const m=D.materials[kind],q=s.supplies[kind].qty,way=D.reserved(s,kind)
+   // Compare the same quantity at today's actual rate, including the minimum fee.
+   const fee=qty=>D.recipe({...s,supplies:{...s.supplies,[kind]:{qty,cost:0}}},p,m.step,select).fee
+   const discount=fee(0)-fee(m.step)
    const opts=D.sellers.filter(b=>b.kinds.includes(kind)).map(b=>{
-    const v=D.buyInfo(s,b.id,kind,1),saved=m.step*m.credit-v.cost
-    return btn('plantVendor:'+b.id+':'+kind,'<span><b>'+b.name+'</b>'+small((b.lead?'День '+v.day+(b.risk?', возможна задержка':''):'Через 15 мин')+'. '+(v.why||'Экономия '+rub(saved)))+'</span><b>'+rub(v.cost)+'</b>','trip-option')
+    const v=D.buyInfo(s,b.id,kind,1),saved=discount-v.cost
+    const when=b.lead?'День '+v.day+(b.risk?', возможна задержка':''):'Через 15 минут'
+    const extra=saved>0?'Сэкономите до '+rub(saved):saved<0?'Дороже на '+rub(-saved):'Та же стоимость'
+    return btn('plantVendor:'+b.id+':'+kind,'<span><b>'+b.name+'</b>'+small(when)+small(v.why||extra)+'</span><b>'+rub(v.cost)+'</b>','trip-option material-offer')
    }).join('')
-   return details(m.name+'. В запасе '+q+', в пути '+D.reserved(s,kind),
-    small('Партия на '+plural(m.step)+'. Один комплект уменьшает плату цеху на '+rub(m.credit)+'.'),opts,small('Заказ оформляется отдельно на экране поставщика.'))
+   return '<section class="material-block">'+row('<b>'+m.name+'</b>',small('На складе '+q+', в пути '+way))+
+    small(plural(m.step,'комплект','комплекта','комплектов')+' на '+plural(m.step)+'. За эти ящики цех возьмет на '+rub(discount)+' меньше.')+opts+'</section>'
   }).join('')
 }
 // The first hint names one useful property. The full answer and
@@ -235,8 +239,7 @@ function workshop(v){
     '<div class="food-options">'+answers.map(({x,i})=>btn('labPick:'+i,ingredient(x)+'<b>'+foodLibrary.labels[x]+'</b>','food-card '+(found&&i===0?'right':''),found)).join('')+'</div>')+
    response+(!found&&!v.revealed?clueControl():'')+skip+
    (guided&&found?tip(story):'')+(scenario?details('Как это делают',small(story)):'')+
-   details('Откуда эти сведения',small('Условия и цены придуманы для игры. Технологии описаны упрощенно.')+
-    '<a href="'+linkTo+'" target="_blank" rel="noopener noreferrer">О продукте на сайте бренда ↗</a>'+
+   details('Откуда эти сведения','<a href="'+linkTo+'" target="_blank" rel="noopener noreferrer">О продукте на сайте бренда ↗</a>'+
     '<a href="https://logikamoloka.ru/science" target="_blank" rel="noopener noreferrer">Как появляются новые продукты ↗</a>')+
    small('После перезагрузки этот опыт начнется с первого шага. Покупки и оплаченные исследования сохранятся.')
   buttons=next('Дальше',!found)
@@ -288,7 +291,7 @@ function workshop(v){
   const log=s.practice?.log?.find(r=>r.p===p&&r.visit===v.lesson?.visit)
   body=(v.lastRating===undefined?heroFood:mixingReport(v,result,score))+
    note((right?log?.corrected?'Теперь верно. ':'Верно. ':'Выбран '+sampleLetter(proto,sample)+'. Лучший ответ '+target+'. ')+proto.reason,right?'':'warn')+
-   (log&&D.adult(s)?details('Мастерство и тренировка',small(lessonRecord(log)),
+   (log&&D.adult(s)?disclosure(v.trainingOpen,'Мастерство и тренировка',small(lessonRecord(log)),
     log.method!=='first'&&!log.mastered?small('Для отметки мастерства решите новый пример самостоятельно. Срок и цена исследования не изменятся.'):'',
     btn('labDrill','Еще раз с другими числами')+btn('labAgain','Новая задача по продукту')):'')+
    (a.capped?note('Вы уже изучили все три уровня. Опыт можно повторить бесплатно.'):'<h3>Исследование на ферме</h3>'+studyTerms(result,score)+
@@ -342,7 +345,7 @@ function workshopAction(id,i,b){
   const r=s.practice?.log?.find(r=>r.p===v.p&&r.visit===v.lesson.visit)
   const n=Math.min(9999999,Math.max(v.drill?.n||0,r?.drills||0)+1)
   const task=D.sameRule(s,v.p,v.track,v.lesson.question,n)
-  if(!v.drill)historyStack.push({...v})
+  if(!v.drill)historyStack.push({...v,trainingOpen:true})
   return show('workshop',{...v,part:3,sample:-1,drill:{n,task,checked:false}},true)
  }
  if(v.drill){
@@ -400,7 +403,7 @@ function tastingDoor(p){
  if(!s.buildings.lab&&!s.reviews)return ''
  const {gold,tried}=tastingProgress()
  const selected=s.recipes.includes(p)?':'+p:''
- return line('journal','Книга вкусов',tried?'Отзывы · '+tried+' из '+D.products.length:'Отправьте ящик на отзыв в лавку.','tasting'+selected,flag(gold?'★ '+gold:'Открыть','yellow'))
+ return line('journal','Книга вкусов',tried?'Отзывы, '+tried+' из '+D.products.length:'Отправьте ящик на отзыв в лавку.','tasting'+selected,flag(gold?'★ '+gold:'Открыть','yellow'))
 }
 function viewSample(){
  if(D.products[view.p])return view.p
@@ -485,13 +488,13 @@ function tasting(){
  const compare=grade&&(grade.quality<92||grade.short)?D.compareBatch(s,p,1):null
  const improve=compare&&compare.standard.after>=0?' Новый ящик. Обычный получит '+compare.standard.quality+' из 100, отборный за доплату '+rub(compare.extra)+' получит '+compare.special.quality+'.':''
  return sheet('Книга вкусов','journal',
-  row('<b>Отзывы · '+tried+' из '+D.products.length+'</b>',flag('★ '+gold+' из '+D.products.length,'yellow'))+
+  row('<b>Отзывы, '+tried+' из '+D.products.length+'</b>',flag('★ '+gold+' из '+D.products.length,'yellow'))+
   reminder+'<div class="taste-pages">'+group+'</div>'+
   card(line('p'+p,t.name,t.brand,'',flag(review?review.quality+' / 100':label,excellent?'yellow':''),'taste-selected'),
-   review?'<h2>'+label+'</h2>'+small('«'+shopNotes[p]+'»'):'',active,why?small(why):q.tip?small(q.tip):'',
-   grade?small(goal)+(stock?small(stock+improve):''):'',!q.why?note('«Добрая лавка» готова купить ящик за '+rub(q.unit)+'. Заберут сами. За пропуск штрафа нет. Можно позвать один раз за день.'):'')+
+   review?'<h2>'+label+'</h2>'+small('"'+shopNotes[p]+'"'):'',active,why?small(why):q.tip?small(q.tip):'',
+   grade?small(goal)+(stock?small(stock+improve):''):'',!q.why?note('"Добрая лавка" готова купить ящик за '+rub(q.unit)+'. Заберут сами. За пропуск штрафа нет. Можно позвать один раз за день.'):'')+
   details('Как собрать коллекцию',small('Нажмите на любую упаковку. Сперва откройте рецепт в лаборатории. Первый отзыв запишем после доставки. Если оценка ниже 92, через три дня можно показать улучшенную партию.'),
-   small('За золото на всех двенадцати карточках в профиле появится награда «Золотая ложка».'))+
+   small('За золото на всех двенадцати карточках в профиле появится награда "Золотая ложка".'))+
   (gold===D.products.length?line('trophy','Золотая ложка','У всех рецептов высшая отметка!','profile'):''),
   btn('workshop:'+p,'Как делают?')+mainBtn(action,next),
   gold===D.products.length?'Коллекция собрана!':'Выберите продукт для пробы')

@@ -10,8 +10,8 @@ function pinnedSettings(){
   row('<span>'+activityNamesShort[k]+'. '+levelLabel(s,k)+' (закреплено)</span>',btn('challenge:'+k+':auto','По режиму','link',false,activityNamesShort[k]+'. Вернуть уровень по режиму'))).join('')
 }
 function newLevels(next){
- return Object.entries(activityNamesShort).map(([k,name])=>small(name+'. '+(s.challenge?.[k]?'Останется "'+levelLabel(s,k)+'". Вы закрепили этот уровень.':
-  levelLabel(s,k)+' → '+levelLabel(next,k)+'. По режиму фермы.'))).join('')
+ return Object.entries(activityNamesShort).map(([k,name])=>count(name,s.challenge?.[k]?levelLabel(s,k)+' (закреплено)':
+  levelLabel(s,k)+' → '+levelLabel(next,k))).join('')
 }
 let changingFarm=false
 function progressText(i){
@@ -118,7 +118,7 @@ function changeMode(){
   note('Стадо, постройки, запасы, деньги, опыт, заказы и работы сохранятся. День и время останутся прежними.')+
   card('<h3>Что изменится</h3>',small(mode==='expert'?'Вы выберете тариф и время розлива. В письмах покупателей появятся задания на сравнение рецептов.':'Для новых смен действует обычная цена. На кухне достаточно одной подходящей пробы.'),
    newLevels(next),
-   s.today.made?small('Сегодняшний тариф закреплен до вечера. Оплаченные партии сохранят свою цену.'):'',
+   s.today.made&&mode==='classic'?small('До вечера действует текущий тариф. Оплаченные партии сохранят свою цену.'):'',
    mode==='classic'&&s.nextGrid?small('Завтра действует обычная цена. Если вернетесь в режим Эксперт сегодня, вернем выбранный тариф на завтра.'):'')+
   expertExample(next)+
   (free>=0?btn('moveMode:copy:'+mode,'Начать на копии в месте № '+(free+1)):note('Все места заняты. Скачайте текущую ферму или смените режим здесь. Другие хозяйства останутся на месте.','warn'))+

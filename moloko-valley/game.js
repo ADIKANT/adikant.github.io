@@ -43,8 +43,8 @@ function hud(){
  mapScreen.classList.toggle('guided-start',D.junior(s)&&s.day===1&&s.guide)
  document.body.classList.toggle('reduce',reduced())
  const item=(a,pic,label,title)=>btn(a,img(pic,'')+'<span>'+label+'</span>','stat',false,title)
- $('#stats').innerHTML=item('finance','coin',rub(s.cash),'Финансы · '+rub(s.cash))+item('warehouse','milk',num(D.raw(s))+' л','Молоко · '+D.raw(s)+' л')+
-  item('field','hay',num(s.feed)+' кг','Корм · '+s.feed+' кг')+
+ $('#stats').innerHTML=item('finance','coin',rub(s.cash),'Финансы, '+rub(s.cash))+item('warehouse','milk',num(D.raw(s))+' л','Молоко, '+D.raw(s)+' л')+
+  item('field','hay',num(s.feed)+' кг','Корм, '+s.feed+' кг')+
   item(a?'seasonGoals':'profile',a?'trophy':'star','<span class="level" data-num="'+count+'">'+label+track(a?a.marks.length*100/D.courses[a.key].goal:e.progress)+'</span>',label+(a?'. Цели сезона':' и достижения'))
  updateClock()
  $('#dock').innerHTML=[['map','map','Карта'],['farm','cow','Ферма'],['factory','plant','Цех'],['orders','truck','Заказы'],['market','market','Рынок'],['upgrades','tools','Стройка']].map(([a,pic,label])=>
@@ -195,7 +195,7 @@ function act(action){
  case 'tinyCow':{
   if(view.id!=='tinyPick'||draft?.play!=='little'||![0,1,2].includes(k))return
   const animal=D.nickname({seed:draft.seed,cows:[]},1)
-  return startOrConfirm(draft.slot,D.create(draft.seed,{...draft,cow:animal,breed:k,coat:k,name:'Дворик · '+animal}))
+  return startOrConfirm(draft.slot,D.create(draft.seed,{...draft,cow:animal,breed:k,coat:k,name:'Дворик '+animal}))
  }
  case 'gotIt':
   if(view.id===a&&!s.tips.includes('help:'+a)){s.tips.push('help:'+a);persist();render(true)}
@@ -419,6 +419,9 @@ function act(action){
   ;(c||s).name=val
   persist();hud();return back()
  }
+ case 'favorite':
+  if(view.id==='cow'&&view.cowId===k&&/^[0-4]$/.test(b)&&D.setFavorite(s,k,Number(b)))refresh()
+  return
  case 'pet':return careFor(k,true)
  case 'nuzzle':
   if(view.id==='cow'&&view.cowId===k&&D.cow(s,k)?.lastCare===s.day){
@@ -547,7 +550,7 @@ function act(action){
    if(!ticket)toast(m.name+'. Оплачено '+rub(q.cost)+'. '+(q.day===s.day?'Машина в пути.':'Поставка на '+q.day+'-й день.'),m.pic)
    return
   }
-  return success(D.buy(s,view.vendor,view.kind,n),m.name+' · '+q.qty+' '+m.unit+(q.day===s.day?' в пути':' привезут в день '+q.day),m.pic)
+  return success(D.buy(s,view.vendor,view.kind,n),m.name+', '+q.qty+' '+m.unit+(q.day===s.day?' в пути':' привезут в день '+q.day),m.pic)
  }
  case 'mode':case 'route':{
   const a0=D.delivery(s,orderFor(view.orderId),view.mode,view.route)
@@ -561,7 +564,9 @@ function act(action){
   else s.focusOrder=k
   persist();hud();closePanel();toast(s.focusOrder?'Следующий шаг виден внизу карты.':'Отметка снята. Условия заказа не изменились.','truck')
   return
- case 'accept':if(D.accept(s,k))refresh('Заказ принят.','list');return
+ case 'accept':
+  if(view.id==='order'&&view.orderId===k&&D.canHold(s,orderFor(k))&&D.accept(s,k))refresh('Заказ закреплен.','list')
+  return
  case 'ship':{
   const o=orderFor(k),info=D.delivery(s,o,view.mode,view.route)
   if(success(D.ship(s,k,info.mode,info.route),'Машина прибудет в '+eta(info.end),'truck')){Valley.watchJob(s.jobs.find(j=>j.order?.id===k)?.id);sound('drive')}
@@ -605,7 +610,7 @@ function act(action){
  case 'stall':return success(D.fair(s,p,n,view.release),'Ярмарка открыта.','market')
  case 'payPart':if(D.credit(s,true,1000))refresh('Платеж внесен.','coin');return
  case 'borrow':case 'pay':if(D.credit(s,id==='pay'))refresh(id==='pay'?'Платеж внесен.':'Деньги в кассе.','coin');return
- case 'decide':if(D.decide(s,k)){D.note(s,D.events[s.story.id].name+' · '+(k?D.events[s.story.id].choice:'Без участия'),'journal')
+ case 'decide':if(D.decide(s,k)){D.note(s,D.events[s.story.id].name+', '+(k?D.events[s.story.id].choice:'Без участия'),'journal')
   if(s.showAward?.day===s.day){persist();hud();sound('success');return show('showWinner',{},true)}
   success(true,'Решение принято.','journal')}return
  case 'skipDecision':case 'tomorrow':
@@ -654,7 +659,7 @@ function changePrice(markup){
  $('#markup').value=markup
  const marker=$('#priceMarker')
  if(marker){marker.setAttribute('x1',priceX(markup));marker.setAttribute('x2',priceX(markup))}
- $('#markup').setAttribute('aria-valuetext',plusPct(markup/100)+' · '+plural(a.n)+' · '+signed(a.net))
+ $('#markup').setAttribute('aria-valuetext',plusPct(markup/100)+', '+plural(a.n)+', '+signed(a.net))
  view.markup=markup
  const coach=$('.coach .sale-hint')
  if(coach)coach.textContent=saleHint(p,markup)
@@ -665,7 +670,7 @@ function changePrice(markup){
  const button=panel.querySelector('[data-act=sellSpot]')
  if(button){
   button.disabled=!!a.why
-  button.innerHTML=kidAction('coin','Продать · '+rub(a.value))
+  button.innerHTML=kidAction('coin','Продать за '+rub(a.value))
   if(D.junior(s)&&s.guide)syncMarketHint(a,button)
  }
 }

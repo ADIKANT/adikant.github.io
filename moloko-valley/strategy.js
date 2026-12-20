@@ -199,7 +199,7 @@ const DairyStrategy=D=>{
   if(s.today.minutes>=795)return 'Смена закончилась в 21:15'
   const hungry=D.feedNeed(s)-s.feed
   if(s.staff[0]&&hungry>0)return s.jobs.some(j=>j.kind==='feed')?'Нина ждет корм':'Для стада не хватает '+hungry+' кг корма'
-  if(s.jobs.length)return 'В работе · '+s.jobs[0].title
+  if(s.jobs.length)return 'В работе '+s.jobs[0].title
   if(s.cash<=reserve(s))return 'Оставляем деньги в резерве'
   if(!s.pasture&&a.care&&D.cow(s,a.care)?.lastMilk!==s.day)return 'Вы ухаживаете за коровой по имени '+D.cow(s,a.care).name
   const target=s.orders.find(o=>o.accepted)

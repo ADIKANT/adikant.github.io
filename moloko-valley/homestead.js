@@ -68,7 +68,7 @@ const DairyHome=D=>{
   }
   v.taken=true
   if(v.type!=='cow')(s.met??={})[v.who]={type:v.type,day:s.day}
-  D.note(s,'Соседи из хозяйства «'+locals[v.who].farm+'» приняли ответ.','journal')
+  D.note(s,'Соседи из хозяйства "'+locals[v.who].farm+'" приняли ответ.','journal')
   return true
  }
  // Transfer after the evening report. The cow must not be detached from an active milk job.
@@ -77,7 +77,7 @@ const DairyHome=D=>{
   if(!c||s.cows.length<2||s.jobs.some(j=>j.lots?.some(l=>l.id===c.id)))return false
   if(c.meals)return false
   const basis=min(s.invested,c.basis??(c.id>1?D.breeds[c.breed].cost:0))
-  D.book(s,a.price,'Переезд · '+c.name,'asset')
+  D.book(s,a.price,'Переезд, '+c.name,'asset')
   s.invested+=a.price-basis
   s.today.bonus+=max(0,a.price-basis);s.today.extra+=max(0,basis-a.price)
   if(s.shift?.care===c.id)s.shift.care=0
@@ -86,7 +86,7 @@ const DairyHome=D=>{
   s.cows=s.cows.filter(x=>x.id!==c.id)
   ;(s.away??=[]).push({cow:c,who:a.who,back:a.back,day:s.day})
   delete s.movingCow
-  D.note(s,c.name+' переехала в «'+locals[a.who].farm+'». Можно вернуть ее через двор соседей.','cow')
+  D.note(s,c.name+' переехала в "'+locals[a.who].farm+'". Можно вернуть ее через двор соседей.','cow')
   return true
  }
  function returnWhy(s,id){
@@ -96,7 +96,7 @@ const DairyHome=D=>{
  function buyBack(s,id){
   if(returnWhy(s,id))return false
   const a=s.away.find(x=>x.cow.id===id)
-  D.book(s,-a.back,'Возвращение · '+a.cow.name,'asset')
+  D.book(s,-a.back,'Возвращение, '+a.cow.name,'asset')
   a.cow.basis=a.back
   s.cows.push(a.cow);s.away=s.away.filter(x=>x!==a);s.today.milked=false
   D.note(s,a.cow.name+' вернулась домой. Она вас узнала!','cow')
@@ -174,7 +174,7 @@ const DairyHome=D=>{
   if(q.why)return false
   const batch=D.take(s,-1,n,true)
   s.today.rawSold=q.sold+n;s.today.rev+=q.value;s.today.cogs+=batch.cost
-  D.book(s,q.value,'Соседняя сыроварня · '+n+' л')
+  D.book(s,q.value,'Соседняя сыроварня, '+n+' л')
   D.note(s,'Соседи забрали '+n+' л. Получили '+q.value+' ₽.','milk')
   return true
  }

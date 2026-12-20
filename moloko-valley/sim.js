@@ -38,21 +38,26 @@ function roll(seed,...args){
  return (h>>>0)/4294967296
 }
 function rand(s,channel){return roll(s.seed,{market:13,rivals:71,inbound:115,story:15,orders:46}[channel],++s.streams[channel])}
+// Save v3 excludes raw double quotes. Keep the established spelling of paired
+// quotes in generated labels on disk. The UI formats both old and new ledgers.
+const recordLabel=label=>label.replace(/"([^"]+)"/g,'\u00ab$1\u00bb')
 function book(s,amount,name,kind='trade'){
  if(!Number.isSafeInteger(amount))throw Error('Invalid ledger amount')
  s.cash+=amount
  if(kind==='asset')s.invested-=amount
- s.log.unshift({day:s.day,amount,name,kind});if(s.log.length>240)s.log.pop()
+ s.log.unshift({day:s.day,amount,name:recordLabel(name),kind});if(s.log.length>240)s.log.pop()
  if(amount>0)s.today.in+=amount
  else s.today.out-=amount
 }
 function note(s,text,pic='list',target){
- s.journal.unshift({id:s.seq++,text,pic,day:s.day,time:s.today.minutes,...(target?{target}:{})})
+ s.journal.unshift({id:s.seq++,text:recordLabel(text),pic,day:s.day,time:s.today.minutes,...(target?{target}:{})})
  if(s.journal.length>70)s.journal.pop()
 }
-function prize(s,n,name,target){s.today.bonus+=n;book(s,n,name);note(s,name+' · '+n+' ₽','trophy',target)}
+function prize(s,n,name,target){s.today.bonus+=n;book(s,n,name);note(s,name+', '+n+' ₽','trophy',target)}
 function job(s,type,title,minutes,extras={},start=now(s)){
- s.jobs.push({id:s.seq++,type,title,start,end:start+minutes,route:'short',...extras})
+ const j={id:s.seq++,type,title:recordLabel(title),start,end:start+minutes,route:'short',...extras}
+ for(const key of ['name','origin'])if(typeof j[key]==='string')j[key]=recordLabel(j[key])
+ s.jobs.push(j)
  s.jobs.sort((a,b)=>a.end-b.end||a.id-b.id)
 }
 const D={...data,clamp,sum,now,maxMinutes,clean,nameLimit,level,roll,rand,book,note,prize,job}
@@ -139,9 +144,9 @@ function process(s,j){
  else if(j.type==='boxes'){
   if(j.lot.end<s.day){
    s.today.waste+=j.lot.cost
-   note(s,'Срок истек в пути. Списано '+j.qty+' ящ. · '+products[j.lot.p].name,'p'+j.lot.p)
+   note(s,'Срок истек в пути. Списано '+j.qty+' ящ., '+products[j.lot.p].name,'p'+j.lot.p)
   }else{
-   s.lots.push(j.lot);note(s,j.qty+' ящ. на складе · '+products[j.lot.p].name,'p'+j.lot.p)
+   s.lots.push(j.lot);note(s,j.qty+' ящ. на складе, '+products[j.lot.p].name,'p'+j.lot.p)
   }
  }
  else if(j.type==='order'||j.type==='sale')D.arrive(s,j)
@@ -214,7 +219,7 @@ function closeDay(s){
  if(s.nextGrid){s.today.grid=s.nextGrid;delete s.nextGrid}
  D.moveMorning(s);D.morningStory(s);D.nextMarket(s,t);D.nextVisit(s)
  for(const d of s.due.filter(d=>d.day<=s.day)){
-  book(s,d.value,'Поступление · '+d.name);note(s,d.name+' · получена оплата '+d.value+' ₽','coin')
+  book(s,d.value,'Поступление, '+d.name);note(s,d.name+', получена оплата '+d.value+' ₽','coin')
  }
  s.due=s.due.filter(d=>d.day>s.day)
  D.suppliesMorning(s);D.villageMorning(s);D.leagueMorning(s)

@@ -29,7 +29,7 @@ const DairyFleet=D=>{
    const batch=D.loadFor(inventory,o,keep,arrival,loss,true)
    const quality=Math.max(0,batch.quality-loss)
    const expires=available>=o.q&&batch.missing>0
-   const problem=batch.missing&&!expires?(keep?'Часть товара уже обещана. Не хватает ящиков · ':'Не хватает ящиков нужного качества · ')+batch.missing:
+   const problem=batch.missing&&!expires?(keep?'Часть товара уже обещана. Не хватает ящиков, ':'Не хватает ящиков нужного качества, ')+batch.missing:
     arrival>o.until?'Не успеем до закрытия':expires?'Истечет срок':
     quality<standard?'Качество упадет до '+quality+' из '+standard+'. Выберите шоссе или поменяйте порядок':''
    Object.assign(d,{batch,quality,missing:batch.missing,problem})
@@ -46,7 +46,7 @@ const DairyFleet=D=>{
   const mode=local&&!free?'pool':'own',seats=mode==='pool'?3:D.seats(s)
   let why=s.day<2||!s.total.ship?'Сначала выполните первый заказ':
     mode==='own'&&!s.buildings.garage?'Без гаража можно везти до трех ящиков в два ближних магазина':
-    qty>seats?'Освободите места в машине · '+(qty-seats):
+    qty>seats?'Освободите места в машине, '+(qty-seats):
     mode==='own'&&!free?s.today.used>=D.trips(s)?'Рейсы на сегодня закончились':'Все машины в пути':''
   const start=D.now(s),points=[]
   let minutes=0,km=0,freight=0,separate=0,net=0,revenue=0,from=depot
@@ -63,7 +63,7 @@ const DairyFleet=D=>{
    from=o.store;revenue+=value
   }
   const stops=manifest(s,points,ids).map(({batch,keep,standard,...d})=>{
-   if(!why&&d.problem)why=D.shops[d.o.store].name+' · '+d.problem
+   if(!why&&d.problem)why=D.shops[d.o.store].name+', '+d.problem
    net+=d.value-d.freight-batch.cost
    return d
   })
@@ -119,7 +119,7 @@ const DairyFleet=D=>{
   if(a.why)return false
   const start=a.start,end=a.end,id=s.seq,stores=a.stops.map(d=>d.o.store)
   if(a.mode==='own')s.today.used++
-  D.book(s,-a.freight,'Развозка · '+stores.map(i=>D.shops[i].name).join(' → '))
+  D.book(s,-a.freight,'Развозка, '+stores.map(i=>D.shops[i].name).join(' → '))
   s.today.freight+=a.freight
   const loading=manifest(s,a.stops,ids,true)
   for(const [index,d] of loading.entries()){
@@ -127,7 +127,7 @@ const DairyFleet=D=>{
    batch.quality=d.quality
    if(d.loss)batch.loss=d.loss
    const tour={id,start,end,stores,index,km:a.km,saved:a.saved}
-   D.job(s,'order',qty+' ящ. · '+name,d.end-d.start,{name,p,qty,order:o,batch,mode:a.mode,route,freight,value,lag,tour},d.start)
+   D.job(s,'order',qty+' ящ., '+name,d.end-d.start,{name,p,qty,order:o,batch,mode:a.mode,route,freight,value,lag,tour},d.start)
   }
   s.orders=s.orders.filter(o=>!ids.includes(o.id))
   if(ids.includes(s.focusOrder))delete s.focusOrder
@@ -140,7 +140,7 @@ const DairyFleet=D=>{
   record.count++;record.saved+=t.saved;record.max=Math.max(record.max,t.stores.length)
   record.last={stores:t.stores,day:s.day,km:t.km,saved:t.saved,id:t.id}
   s.xp+=10*t.stores.length
-  D.note(s,'Развозка завершена · '+t.km+' км. '+(t.saved>0?'Сэкономили '+t.saved+' ₽ на рейсах.':'Все магазины получили заказы.'),'van')
+  D.note(s,'Развозка завершена, '+t.km+' км. '+(t.saved>0?'Сэкономили '+t.saved+' ₽ на рейсах.':'Все магазины получили заказы.'),'van')
  }
  return {loadingTask,prepareTour,depot,roadLeg,drops,runOrders,readyToLoad,tourInfo,bestTour,suggestedTour,departTour,tourArrived}
 }

@@ -106,14 +106,14 @@ const DairyDispatch=E=>{
   return send(s,'order',shops[o.store].name,o.p,o.q,a,batch,o)
  }
  function send(s,type,name,p,qty,a,batch,order=null){
-  if(a.freight){book(s,-a.freight,'Рейс · '+name);s.today.freight+=a.freight}
-  E.job(s,type,qty+' ящ. · '+name,a.minutes,{name,p,qty,order,batch,mode:a.mode,route:a.route,freight:a.freight,value:a.value,lag:a.lag})
+  if(a.freight){book(s,-a.freight,'Рейс, '+name);s.today.freight+=a.freight}
+  E.job(s,type,qty+' ящ., '+name,a.minutes,{name,p,qty,order,batch,mode:a.mode,route:a.route,freight:a.freight,value:a.value,lag:a.lag})
   return true
  }
  function arrive(s,j){
   const {p,qty,batch,order:o,name,value,lag,freight}=j
   if(lag)s.due.push({id:j.id,value,day:s.day+lag,name})
-  else book(s,value,'Оплата · '+name)
+  else book(s,value,'Оплата, '+name)
   const t=s.today
   t.rev+=value;t.cogs+=batch.cost;t.sent+=qty
   s.total.qty+=qty;s.total.ship++;s.xp+=18+min(12,qty)
@@ -129,7 +129,7 @@ const DairyDispatch=E=>{
   }
   if(batch.edition)E.tasteSeries(s,p,batch)
   s.market[p].filled+=qty
-  E.note(s,name+' · '+(lag?'получим '+value+' ₽ в день '+(s.day+lag):'получено '+value+' ₽'),'coin',o?{receipt:o.id}:null)
+  E.note(s,name+', '+(lag?'получим '+value+' ₽ в день '+(s.day+lag):'получено '+value+' ₽'),'coin',o?{receipt:o.id}:null)
  }
  // The first expiry and average quality of this shipment set the ceiling.
  // Visiting a shop never draws another random number.

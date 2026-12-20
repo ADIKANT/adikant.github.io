@@ -166,7 +166,7 @@ function DairyBids(D){
   const {q,price,minUnit,store}=bid,t=D.products[p],b=D.shops[store]
   const costTable=Array.from({length:q+1},(_,n)=>n?bidQuote(s,p,n,select,bid):null)
   const m=rounds.create('trade',{quantity:q,price,minUnit,seed:s.seed,day:s.day,
-   product:t.name+' «'+t.brand+'»',buyer:b.name,priority:b.priority,costTable})
+   product:t.name+' "'+t.brand+'"',buyer:b.name,priority:b.priority,costTable})
   m.offer={unit,qty}
   return rounds.press(m,'agree')
  }

@@ -16,7 +16,7 @@ function DairyPower(D){
   const solar=key==='roof'
   const change=solar?10-Math.round(c.light*1.25):key==='market'?spot:0
   return {key,change,light:c.light,rent:solar&&(day!==s.day||!s.today.made)?92:0,
-   why:(!expert(s)&&!(s.today.made&&s.today.agreement?.grid===key))||!tariffs.includes(key)?'Только в режиме «Эксперт»':solar&&!open?'Сначала постройте свой цех':''}
+   why:(!expert(s)&&!(s.today.made&&s.today.agreement?.grid===key))||!tariffs.includes(key)?'Только в режиме "Эксперт"':solar&&!open?'Сначала постройте свой цех':''}
  }
  function tariffInfo(s,key,p,n,select=false){
   const unit=D.unitCost(s,p,select)

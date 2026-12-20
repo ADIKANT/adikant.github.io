@@ -34,9 +34,6 @@
  #welcome .menu-buttons .under-btn{font-size:min(.95rem,11.5cqi)}
  #welcome .sun-btn .resume-label small{font-size:min(.74rem,8cqi)}
 }
-.voice-text{font-size:.9rem;line-height:1.4;color:#34543c}
-.voice-text p{margin:.5em 0}
-.voice-text summary{min-height:44px;align-content:center}
 .voice-control img{width:24px;height:24px}
 .device-choice:empty{display:none}
 

@@ -254,6 +254,11 @@ const DairyMarket=E=>{
   }
   return result
  }
+ // Tonight's ordinary offers expire regardless of acceptance. Only a later
+ // free offer needs a manual hold to survive the overnight refresh.
+ function canHold(s,o){
+  return !!o&&!o.accepted&&!o.regular&&!o.festival&&!o.trial&&o.until>s.day
+ }
  function accept(s,id){
   const o=s.orders.find(a=>a.id===id)
   if(!o||o.accepted||o.trial||o.festival||E.promiseWindow(s,o).blocked)return false
@@ -286,6 +291,6 @@ const DairyMarket=E=>{
   else if(qty){other.r.won++;other.r.stock[p]=max(0,other.r.stock[p]-qty);other.r.sold[p]+=qty}
   return true
  }
- return {active,quote,demand,initRivals,compete,sharesFor,marketResults,nextMarket,outlook,replenishment,orders,accept,tender,sign,archive,offer,historicBid,historicNegotiation}
+ return {canHold,active,quote,demand,initRivals,compete,sharesFor,marketResults,nextMarket,outlook,replenishment,orders,accept,tender,sign,archive,offer,historicBid,historicNegotiation}
 }
 if(typeof module!=='undefined')module.exports=DairyMarket
